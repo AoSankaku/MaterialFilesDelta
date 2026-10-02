@@ -244,4 +244,46 @@
         <copyright>Copyright 2003 The Apache Software Foundation</copyright>
         <license>Apache Software License 2.0</license>
     </notice>
+
+    <notice>
+        <name>Cryptomator Delta Vault core (adapted)</name>
+        <url>https://www.cryptomator.org/</url>
+        <copyright>Copyright 2026 Delta Vault contributors</copyright>
+        <license>GNU Affero General Public License 3.0</license>
+    </notice>
+
+    <notice>
+        <name>Cryptomator cryptolib 2.2.0</name>
+        <url>https://github.com/cryptomator/cryptolib/tree/2.2.0</url>
+        <copyright>Copyright Cryptomator contributors</copyright>
+        <license>GNU Affero General Public License 3.0</license>
+    </notice>
+
+    <notice>
+        <name>Cryptomator siv-mode 1.5.2</name>
+        <url>https://github.com/cryptomator/siv-mode</url>
+        <copyright>Copyright 2015-2017 Cryptomator</copyright>
+        <license>MIT License</license>
+    </notice>
+
+    <notice>
+        <name>Gson 2.11.0</name>
+        <url>https://github.com/google/gson</url>
+        <copyright>Copyright Google LLC</copyright>
+        <license>Apache Software License 2.0</license>
+    </notice>
+
+    <notice>
+        <name>Guava</name>
+        <url>https://github.com/google/guava</url>
+        <copyright>Copyright Google LLC</copyright>
+        <license>Apache Software License 2.0</license>
+    </notice>
+
+    <notice>
+        <name>SLF4J API</name>
+        <url>https://github.com/qos-ch/slf4j</url>
+        <copyright>Copyright QOS.ch</copyright>
+        <license>MIT License</license>
+    </notice>
 </notices>

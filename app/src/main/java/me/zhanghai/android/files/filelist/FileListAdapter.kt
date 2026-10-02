@@ -134,6 +134,7 @@ class FileListAdapter(
 
     private fun isFileSelectable(file: FileItem): Boolean {
         val pickOptions = pickOptions ?: return true
+        if (file.isCryptomatorVault) return false
         return when (pickOptions.mode) {
             PickOptions.Mode.OPEN_FILE, PickOptions.Mode.CREATE_FILE ->
                 !file.attributes.isDirectory &&
@@ -253,14 +254,14 @@ class FileListAdapter(
             }
         }
         holder.iconLayout.setOnClickListener { selectFile(file) }
-        val iconRes = file.mimeType.iconRes
+        val iconRes = if (file.isCryptomatorVault) R.drawable.cryptomator_vault_icon_24dp else file.mimeType.iconRes
         holder.iconImage.apply {
             isVisible = true
             setImageResource(iconRes)
         }
         holder.directoryThumbnailImage?.isVisible = isDirectory
         holder.thumbnailOutlineView?.isVisible = !isDirectory
-        val supportsThumbnail = file.supportsThumbnail
+        val supportsThumbnail = !file.isCryptomatorVault && file.supportsThumbnail
         val shouldLoadThumbnailIcon = supportsThumbnail && holder.thumbnailIconImage != null &&
             file.mimeType.isApk
         val attributes = file.attributes
@@ -317,7 +318,9 @@ class FileListAdapter(
             }
         }
         holder.nameText.text = file.name
-        holder.descriptionText?.text = if (isDirectory) {
+        holder.descriptionText?.text = if (file.isCryptomatorVault) {
+            holder.itemView.context.getString(R.string.cryptomator_vault)
+        } else if (isDirectory) {
             null
         } else {
             val context = holder.descriptionText!!.context
@@ -334,6 +337,7 @@ class FileListAdapter(
         menu.findItem(R.id.action_rename).isVisible = !isReadOnly
         menu.findItem(R.id.action_extract).isVisible = file.isArchiveFile
         menu.findItem(R.id.action_archive).isVisible = !isArchivePath
+        menu.findItem(R.id.action_open_with).isVisible = !file.isCryptomatorVault
         menu.findItem(R.id.action_add_bookmark).isVisible = isDirectory
         holder.popupMenu.setOnMenuItemClickListener {
             when (it.itemId) {

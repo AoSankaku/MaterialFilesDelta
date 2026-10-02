@@ -23,6 +23,7 @@ An open source Material Design file manager, for Android 5.0+.
 - Root support: View and manage files with root access.
 - Archive support: View, extract and create common compressed files.
 - NAS support: View and manage files on FTP, SFTP, SMB and WebDAV servers.
+- Cryptomator: Open detected format 8 password vaults with a secure in-app viewer. [Usage, limits and license details](docs/CRYPTOMATOR.md).
 - Themes: Customizable UI colors, plus night mode with optional true black.
 - Linux-aware: Like [Nautilus](https://apps.gnome.org/Nautilus/), knows symbolic links, file permissions and SELinux context.
 - Robust: Uses Linux system calls under the hood, not yet another [`ls` parser](https://news.ycombinator.com/item?id=7994720).
@@ -65,6 +66,8 @@ Thank you if you choose to include Material Files in your custom ROM! However si
 - Please avoid conflict with the Play/F-Droid version of this app. App stores cannot update apps signed with a different certificate, so you can either ship an APK that's signed by me (or F-Droid) so that users will be able to update it on Play/F-Droid, or fork this project and rename the package name when you need to sign the APK with a different certificate and potentially making other changes.
 
 ## License
+
+Cryptomator vault support adds an AGPL-3.0 core component and cryptolib dependency. See [the integration license and source notes](docs/CRYPTOMATOR.md) and the bundled third-party notices.
 
     Copyright (C) 2018 Hai Zhang
 

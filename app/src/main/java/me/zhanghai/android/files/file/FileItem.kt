@@ -12,6 +12,7 @@ import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
+import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.filelist.getCollationKeyForFileName
 import me.zhanghai.android.files.filelist.name
 import me.zhanghai.android.files.provider.common.AndroidFileTypeDetector
@@ -31,7 +32,9 @@ data class FileItem(
     val symbolicLinkTarget: String?,
     private val symbolicLinkTargetAttributes: @WriteWith<ParcelableParceler> BasicFileAttributes?,
     val isHidden: Boolean,
-    val mimeType: MimeType
+    val mimeType: MimeType,
+    val isCryptomatorVault: Boolean = false,
+    val isVaultLauncher: Boolean = false
 ) : Parcelable {
     val attributes: BasicFileAttributes
         get() = symbolicLinkTargetAttributes ?: attributesNoFollowLinks
@@ -51,7 +54,10 @@ fun Path.loadFileItem(): FileItem {
     val isHidden = isHidden
     if (!attributes.isSymbolicLink) {
         val mimeType = AndroidFileTypeDetector.getMimeType(this, attributes).asMimeType()
-        return FileItem(this, nameCollationKey, attributes, null, null, isHidden, mimeType)
+        return FileItem(
+            this, nameCollationKey, attributes, null, null, isHidden, mimeType,
+            attributes.isDirectory && CryptomatorVault.isVaultRoot(this)
+        )
     }
     val symbolicLinkTarget = readSymbolicLinkByteString().toString()
     val symbolicLinkTargetAttributes = try {
@@ -65,6 +71,7 @@ fun Path.loadFileItem(): FileItem {
     ).asMimeType()
     return FileItem(
         this, nameCollationKey, attributes, symbolicLinkTarget, symbolicLinkTargetAttributes,
-        isHidden, mimeType
+        isHidden, mimeType,
+        symbolicLinkTargetAttributes != null && CryptomatorVault.findContainingVault(this) != null
     )
 }

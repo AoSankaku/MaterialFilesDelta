@@ -50,7 +50,7 @@ val FileItem.isArchiveFile: Boolean
     get() = path.isArchiveFile(mimeType)
 
 val FileItem.isListable: Boolean
-    get() = attributes.isDirectory || isArchiveFile
+    get() = !isCryptomatorVault && (attributes.isDirectory || isArchiveFile)
 
 val FileItem.listablePath: Path
     get() = if (isArchiveFile) path.createArchiveRootPath() else path
@@ -58,6 +58,7 @@ val FileItem.listablePath: Path
 // @see PathAttributesFetcher.fetch
 val FileItem.supportsThumbnail: Boolean
     get() {
+        if (isCryptomatorVault) return false
         if (path.isDocumentPath && attributes.documentSupportsThumbnail) {
             return true
         }

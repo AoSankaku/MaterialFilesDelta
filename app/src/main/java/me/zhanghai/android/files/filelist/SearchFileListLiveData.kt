@@ -7,6 +7,7 @@ package me.zhanghai.android.files.filelist
 
 import android.os.AsyncTask
 import java8.nio.file.Path
+import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.loadFileItem
 import me.zhanghai.android.files.provider.common.search
@@ -36,6 +37,11 @@ class SearchFileListLiveData(
         future = (AsyncTask.THREAD_POOL_EXECUTOR as ExecutorService).submit<Unit> {
             val fileList = mutableListOf<FileItem>()
             try {
+                val vaultRoot = CryptomatorVault.findContainingVault(path)
+                if (vaultRoot != null) {
+                    postValue(Success(listOf(vaultRoot.loadFileItem().copy(isVaultLauncher = true))))
+                    return@submit
+                }
                 path.search(query, INTERVAL_MILLIS) { paths: List<Path> ->
                     for (path in paths) {
                         val fileItem = try {

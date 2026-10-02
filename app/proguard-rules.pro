@@ -55,3 +55,6 @@
 
 # SMBJ-RPC
 -dontwarn java.rmi.UnmarshalException
+
+# Cryptomator cryptolib uses provider classes by name during unlock.
+-keep class org.cryptomator.cryptolib.** { *; }

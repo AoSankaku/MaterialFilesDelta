@@ -1,0 +1,83 @@
+package me.zhanghai.android.files.cryptomator
+
+import android.content.Context
+import android.os.Build
+import java8.nio.file.LinkOption
+import java8.nio.file.Path
+import java8.nio.file.attribute.BasicFileAttributes
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.provider.common.readAttributes
+import me.zhanghai.android.files.provider.linux.LinuxPath
+import me.zhanghai.android.files.provider.linux.syscall.Syscall
+import me.zhanghai.android.files.provider.linux.syscall.SyscallException
+import me.zhanghai.android.files.util.showToast
+import java.io.IOException
+
+/** Detection is only a routing hint. VaultSession authenticates all metadata before use. */
+object CryptomatorVault {
+    private val markers = listOf("vault.cryptomator", "masterkey.cryptomator")
+
+    fun isVaultRoot(path: Path): Boolean {
+        try {
+            val attributes = path.readAttributes(BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            if (attributes.isSymbolicLink) {
+                val target = resolveRealPath(path)
+                return target != path && isVaultRoot(target)
+            }
+            if (!attributes.isDirectory) return false
+            return markers.any { name ->
+                try {
+                    path.resolve(name).readAttributes(
+                        BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+                    ).isRegularFile
+                } catch (_: IOException) {
+                    false
+                }
+            }
+        } catch (_: IOException) {
+            return false
+        } catch (_: UnsupportedOperationException) {
+            return false
+        } catch (_: SecurityException) {
+            return false
+        }
+    }
+
+    /** Prevent shortcuts and manually entered ciphertext subpaths from opening the raw tree. */
+    fun findContainingVault(path: Path): Path? {
+        val resolved = try {
+            resolveRealPath(path)
+        } catch (_: IOException) {
+            path
+        } catch (_: UnsupportedOperationException) {
+            path
+        } catch (_: SecurityException) {
+            path
+        }
+        var candidate: Path? = resolved
+        while (candidate != null) {
+            if (isVaultRoot(candidate)) return candidate
+            candidate = candidate.parent
+        }
+        return null
+    }
+
+    // LinuxPath.toRealPath() is not implemented. Use the existing byte-preserving syscall.
+    private fun resolveRealPath(path: Path): Path {
+        if (path !is LinuxPath) return path.toRealPath()
+        try {
+            val absolute = path.toAbsolutePath() as LinuxPath
+            return path.fileSystem.getPath(Syscall.realpath(absolute.toByteString()))
+        } catch (e: SyscallException) {
+            throw e.toFileSystemException(path.toString())
+        }
+    }
+
+    fun open(context: Context, path: Path) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            context.showToast(R.string.cryptomator_requires_android_8)
+            return
+        }
+        context.startActivity(CryptomatorActivity.createIntent(context, findContainingVault(path) ?: path))
+    }
+}

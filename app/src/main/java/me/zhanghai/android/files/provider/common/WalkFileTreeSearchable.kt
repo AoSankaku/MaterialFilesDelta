@@ -13,6 +13,7 @@ import java8.nio.file.Files
 import java8.nio.file.LinkOption
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
+import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import java.io.IOException
 import java.io.InterruptedIOException
 
@@ -34,13 +35,21 @@ object WalkFileTreeSearchable {
                 directory: Path,
                 attributes: BasicFileAttributes
             ): FileVisitResult {
-                visit(directory)
                 throwIfInterrupted()
+                if (CryptomatorVault.findContainingVault(directory) != null) {
+                    if (CryptomatorVault.isVaultRoot(directory)) visit(directory)
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+                visit(directory)
                 return FileVisitResult.CONTINUE
             }
 
             @Throws(InterruptedIOException::class)
             override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (CryptomatorVault.findContainingVault(file) != null &&
+                    !CryptomatorVault.isVaultRoot(file)) {
+                    return FileVisitResult.SKIP_SUBTREE
+                }
                 visit(file)
                 throwIfInterrupted()
                 return FileVisitResult.CONTINUE
@@ -95,7 +104,7 @@ object WalkFileTreeSearchable {
     }
 
     // This method traverses the first level first, before diving into child directories.
-    // FileVisitResult returned from visitor may be ignored and always considered CONTINUE.
+    // The first-level visitFile callbacks preserve the breadth-first result order.
     @Throws(IOException::class)
     private fun walkFileTreeForSearch(start: Path, visitor: FileVisitor<in Path>): Path {
         val attributes = try {
@@ -112,6 +121,9 @@ object WalkFileTreeSearchable {
             visitor.visitFile(start, attributes)
             return start
         }
+        if (visitor.preVisitDirectory(start, attributes) != FileVisitResult.CONTINUE) {
+            return start
+        }
         val directoryStream = try {
             start.newDirectoryStream()
         } catch (e: IOException) {
@@ -120,7 +132,6 @@ object WalkFileTreeSearchable {
         }
         val directories = mutableListOf<Path>()
         directoryStream.use {
-            visitor.preVisitDirectory(start, attributes)
             try {
                 for (path in directoryStream) {
                     val attributes = try {
@@ -136,7 +147,7 @@ object WalkFileTreeSearchable {
                         }
                     }
                     visitor.visitFile(path, attributes)
-                    if (attributes.isDirectory) {
+                    if (attributes.isDirectory && CryptomatorVault.findContainingVault(path) == null) {
                         directories.add(path)
                     }
                 }

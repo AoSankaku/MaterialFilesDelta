@@ -5,13 +5,10 @@
  */
 package me.zhanghai.android.files.cryptomator
 
-import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.database.Cursor
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -24,11 +21,11 @@ import android.text.InputType
 import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -46,11 +43,13 @@ import me.zhanghai.android.files.provider.document.documentTreeUri
 import me.zhanghai.android.files.provider.document.documentUri
 import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.util.extraPath
+import me.zhanghai.android.files.app.AppActivity
 import org.deltavault.core.LocalStore
 import org.deltavault.core.VaultSession
+import org.deltavault.core.VaultStream
 
 /** Fixed-root Cryptomator UI. It never persists decrypted view state or credentials. */
-class CryptomatorActivity : Activity() {
+class CryptomatorActivity : AppActivity() {
     companion object {
         private const val IMPORT_REQUEST = 100
         private const val TREE_REQUEST = 101
@@ -85,6 +84,8 @@ class CryptomatorActivity : Activity() {
     private var status: TextView? = null
     private var content: LinearLayout? = null
     private var dialog: AlertDialog? = null
+    private var documentDialog: AlertDialog? = null
+    private var document: DocumentViewer? = null
     private var busy = false
     private var stopped = false
     private var importStream: InputStream? = null
@@ -95,6 +96,17 @@ class CryptomatorActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(null)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (session != null) {
+                    if (busy) lock(true)
+                    else if (parents.isNotEmpty()) {
+                        currentDirectoryId = parents.removeAt(parents.lastIndex)
+                        refresh()
+                    } else lock(true)
+                } else finish()
+            }
+        })
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         views = SecureViews(this)
@@ -117,16 +129,39 @@ class CryptomatorActivity : Activity() {
     override fun onStart() {
         super.onStart()
         stopped = false
-        // Enforce elapsedRealtime before any retained result or decrypted UI reaches the screen.
+        // Enforce the elapsed deadline before retaining any decrypted viewer state.
         autoLock.returnToApp()
         val completion = pendingCompletion
         pendingCompletion = null
         completion?.let(::deliver)
+        try {
+            document?.setForeground(true)
+        } catch (_: RuntimeException) {
+            lock(false)
+        } catch (_: LinkageError) {
+            lock(false)
+        } catch (_: OutOfMemoryError) {
+            lock(false)
+        }
     }
 
     override fun onStop() {
         stopped = true
-        autoLock.leaveApp(autoLockSettings.seconds().toLong() * 1000L)
+        var viewerFailed = false
+        try {
+            document?.setForeground(false)
+        } catch (_: RuntimeException) {
+            viewerFailed = true
+            lock(false)
+        } catch (_: LinkageError) {
+            viewerFailed = true
+            lock(false)
+        } catch (_: OutOfMemoryError) {
+            viewerFailed = true
+            lock(false)
+        }
+        if (viewerFailed) autoLock.cancel()
+        else autoLock.leaveApp(autoLockSettings.seconds().toLong() * 1000L)
         super.onStop()
     }
 
@@ -450,6 +485,8 @@ class CryptomatorActivity : Activity() {
             parents.add(currentDirectoryId)
             currentDirectoryId = node.directoryId
             refresh()
+        } else if (DocumentPreview.isPdf(node.name)) {
+            perform({ it.openStream(node) }) { stream -> previewDocument(node, stream) }
         } else {
             perform({ it.read(node) }) { file -> preview(node, file) }
         }
@@ -457,62 +494,13 @@ class CryptomatorActivity : Activity() {
 
     private fun preview(node: VaultSession.Node, file: VaultSession.ReadFile) {
         val extension = node.name.lowercase(Locale.ROOT)
-        if (extension.endsWith(".png") || extension.endsWith(".jpg")
-            || extension.endsWith(".jpeg") || extension.endsWith(".webp")
-        ) {
-            if (file.bytes.size > IMPORT_LIMIT) {
-                file.close()
-                error("画像は16 MiBまでです。")
-                return
-            }
-            val options = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-                inMutable = true
-            }
-            BitmapFactory.decodeByteArray(file.bytes, 0, file.bytes.size, options)
-            if (options.outWidth <= 0 || options.outHeight <= 0) {
-                file.close()
-                error("画像を読み取れません。")
-                return
-            }
-            options.inJustDecodeBounds = false
-            options.inSampleSize = 1
-            options.inPreferredConfig = Bitmap.Config.ARGB_8888
-            options.inMutable = true
-            while (options.outWidth / options.inSampleSize > 2048 || options.outHeight / options.inSampleSize > 2048) {
-                options.inSampleSize *= 2
-            }
-            val bitmap = BitmapFactory.decodeByteArray(file.bytes, 0, file.bytes.size, options)
-            file.close()
-            if (bitmap == null) {
-                error("画像を読み取れません。")
-                return
-            }
-            val image = ImageView(this).apply {
-                setImageBitmap(bitmap)
-                adjustViewBounds = true
-                isSaveEnabled = false
-            }
-            dialog = AlertDialog.Builder(this)
-                .setTitle(node.name)
-                .setView(image)
-                .setPositiveButton("閉じる", null)
-                .create()
-            dialog?.setOnDismissListener {
-                image.setImageDrawable(null)
-                try {
-                    if (!bitmap.isRecycled && bitmap.isMutable) bitmap.eraseColor(0)
-                } finally {
-                    if (!bitmap.isRecycled) bitmap.recycle()
-                }
-            }
-            showDialog()
+        if (DocumentPreview.isImage(node.name)) {
+            previewDocument(node, file)
             return
         }
         if (file.bytes.size > TEXT_LIMIT || !isTextExtension(extension)) {
             file.close()
-            error("この形式はアプリ内で閲覧できません。テキストは1 MiB、画像は16 MiBまでです。")
+            error("この形式はアプリ内で閲覧できません。テキストは1 MiB、画像は16 MiB、PDFは256 MiBまでです。")
             return
         }
         try {
@@ -528,6 +516,75 @@ class CryptomatorActivity : Activity() {
         }
     }
 
+    private fun previewDocument(node: VaultSession.Node, input: AutoCloseable) {
+        val generation = epoch.get()
+        var created: DocumentPreview? = null
+        var createdDialog: AlertDialog? = null
+        try {
+            val failed = Runnable {
+                val viewer = created
+                val viewerDialog = createdDialog
+                if (viewer != null && viewerDialog != null) {
+                    failDocumentPreview(generation, viewer, viewerDialog)
+                }
+            }
+            val preview = when (input) {
+                is VaultStream -> DocumentPreview(this, views, input, node.name, failed)
+                is VaultSession.ReadFile -> DocumentPreview(this, views, input, node.name, failed)
+                else -> throw IOException("Unsupported preview input")
+            }
+            created = preview
+            document = preview
+            val shown = AlertDialog.Builder(this).setTitle(node.name).setView(preview.view)
+                .setPositiveButton("閉じる", null).create()
+            createdDialog = shown
+            documentDialog = shown
+            dialog = shown
+            shown.setOnDismissListener {
+                closeDocumentViewer(preview)
+                if (document === preview) document = null
+                if (documentDialog === shown) documentDialog = null
+                if (dialog === shown) dialog = null
+            }
+            showDialog()
+            shown.window?.setLayout(-1, -1)
+        } catch (_: IOException) {
+            discardDocumentPreview(created, createdDialog, input)
+            error("画像・PDFを表示できません。")
+        } catch (_: RuntimeException) {
+            discardDocumentPreview(created, createdDialog, input)
+            error("画像・PDFを表示できません。")
+        } catch (_: LinkageError) {
+            discardDocumentPreview(created, createdDialog, input)
+            error("画像・PDFを表示できません。")
+        } catch (_: OutOfMemoryError) {
+            discardDocumentPreview(created, createdDialog, input)
+            error("画像・PDFを表示できません。")
+        }
+    }
+
+    private fun failDocumentPreview(generation: Int, viewer: DocumentViewer, shown: AlertDialog) {
+        if (epoch.get() != generation || document !== viewer || documentDialog !== shown) return
+        document = null
+        documentDialog = null
+        if (dialog === shown) dialog = null
+        closeDocumentViewer(viewer)
+        try { shown.dismiss() } catch (_: RuntimeException) { } catch (_: LinkageError) { } catch (_: OutOfMemoryError) { }
+        error("画像・PDFを表示できません。対応形式、サイズ、通信、ファイルの完全性を確認してください。")
+    }
+
+    private fun discardDocumentPreview(viewer: DocumentPreview?, shown: AlertDialog?, input: AutoCloseable) {
+        if (document === viewer) document = null
+        if (documentDialog === shown) documentDialog = null
+        if (dialog === shown) dialog = null
+        try { shown?.dismiss() } catch (_: RuntimeException) { } catch (_: LinkageError) { } catch (_: OutOfMemoryError) { }
+        if (viewer != null) closeDocumentViewer(viewer)
+        try { input.close() } catch (_: Exception) { } catch (_: LinkageError) { } catch (_: OutOfMemoryError) { }
+    }
+
+    private fun closeDocumentViewer(viewer: DocumentViewer?) {
+        try { viewer?.close() } catch (_: RuntimeException) { } catch (_: LinkageError) { } catch (_: OutOfMemoryError) { }
+    }
     private fun isTextExtension(name: String): Boolean =
         name.endsWith(".txt") || name.endsWith(".md") || name.endsWith(".csv") || name.endsWith(".json")
             || name.endsWith(".xml") || name.endsWith(".log") || name.endsWith(".yaml") || name.endsWith(".yml")
@@ -782,15 +839,20 @@ class CryptomatorActivity : Activity() {
         pendingCompletion = null
         val activeSession = session
         session = null
+        val activeViewer = document
+        document = null
+        documentDialog = null
         try { activeStore?.close() } catch (_: Exception) { }
         try { activeSession?.close() } catch (_: Exception) { }
         try { input?.close() } catch (_: IOException) { }
+        // Revoke storage and session streams before renderer teardown can wait on a read.
+        closeDocumentViewer(activeViewer)
         plaintext.forEach { Arrays.fill(it, 0) }
         passwords.forEach { Arrays.fill(it, '\u0000') }
         try { pending?.discard?.invoke() } catch (_: Exception) { }
         val activeDialog = dialog
         dialog = null
-        try { activeDialog?.dismiss() } catch (_: Exception) { }
+        try { activeDialog?.dismiss() } catch (_: Exception) { } catch (_: LinkageError) { } catch (_: OutOfMemoryError) { }
         currentDirectoryId = ""
         parents.clear()
         if (!isFinishing && !isDestroyed && ::views.isInitialized) showLocked()
@@ -833,16 +895,4 @@ class CryptomatorActivity : Activity() {
         return chars
     }
 
-    @Deprecated("Deprecated in Android")
-    override fun onBackPressed() {
-        if (session != null) {
-            if (busy) lock(true)
-            else if (parents.isNotEmpty()) {
-                currentDirectoryId = parents.removeAt(parents.lastIndex)
-                refresh()
-            } else lock(true)
-        } else {
-            super.onBackPressed()
-        }
-    }
 }

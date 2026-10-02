@@ -286,4 +286,32 @@
         <copyright>Copyright QOS.ch</copyright>
         <license>MIT License</license>
     </notice>
+
+    <notice>
+        <name>libavif Android 1.3.0.841110fd and JNI bindings</name>
+        <url>https://github.com/AOMediaCodec/libavif</url>
+        <copyright>Copyright 2019 Joe Drago and upstream component authors</copyright>
+        <license>BSD 2-Clause License</license>
+    </notice>
+
+    <notice>
+        <name>dav1d AVIF decoder</name>
+        <url>https://code.videolan.org/videolan/dav1d</url>
+        <copyright>Copyright 2018-2019 VideoLAN and dav1d authors</copyright>
+        <license>BSD 2-Clause License</license>
+    </notice>
+
+    <notice>
+        <name>libyuv AVIF pixel conversion</name>
+        <url>https://chromium.googlesource.com/libyuv/libyuv/</url>
+        <copyright>Copyright 2011 The LibYuv Project Authors</copyright>
+        <license>BSD 3-Clause License</license>
+    </notice>
+
+    <notice>
+        <name>Android NDK cpufeatures for AVIF</name>
+        <url>https://android.googlesource.com/platform/ndk/</url>
+        <copyright>Copyright 2010 The Android Open Source Project</copyright>
+        <license>BSD 2-Clause License</license>
+    </notice>
 </notices>

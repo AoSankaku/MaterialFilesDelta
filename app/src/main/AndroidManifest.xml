@@ -61,6 +61,12 @@
         android:theme="@style/Theme.MaterialFiles"
         android:usesCleartextTraffic="true"
         tools:ignore="GoogleAppIndexingWarning,UnusedAttribute">
+        <service
+            android:name=".cryptomator.PreviewRendererService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":cryptomator_preview"
+            android:stopWithTask="true" />
         <activity
             android:name=".cryptomator.CryptomatorActivity"
             android:excludeFromRecents="true"

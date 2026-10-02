@@ -15,7 +15,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-final class SecureViews {
+class SecureViews {
     final int INK;
     final int ACCENT;
     final int MUTED;

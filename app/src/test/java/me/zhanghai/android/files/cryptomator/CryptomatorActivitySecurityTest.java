@@ -2,6 +2,7 @@ package me.zhanghai.android.files.cryptomator;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Application;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
@@ -9,8 +10,6 @@ import android.content.Intent;
 import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
-import android.graphics.Bitmap;
-import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
@@ -19,10 +18,6 @@ import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
-import android.widget.ImageView;
-
-import androidx.annotation.Nullable;
-
 
 import org.cryptomator.cryptolib.api.Cryptor;
 import org.cryptomator.cryptolib.api.CryptorProvider;
@@ -67,6 +62,9 @@ import java8.nio.file.spi.FileSystemProvider;
 import java8.nio.file.Paths;
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider;
 import me.zhanghai.android.files.util.IntentPathExtensionsKt;
+import me.zhanghai.android.files.app.AppProviderKt;
+import me.zhanghai.android.files.theme.custom.CustomThemeHelper;
+import me.zhanghai.android.files.theme.night.NightModeHelper;
 
 import static org.junit.Assert.*;
 
@@ -75,11 +73,21 @@ import static org.junit.Assert.*;
 public class CryptomatorActivitySecurityTest {
     private static final String ROOT = "/storage/emulated/0/Documents/secret-vault";
     private static boolean pathProviderInstalled;
+    private static Application initializedHelpersApplication;
 
-    @Before public void installDefaultPathProvider() {
+    @Before public void installDefaultPathProvider() throws Exception {
         if (!pathProviderInstalled) {
             FileSystemProvider.installDefaultProvider(LinuxFileSystemProvider.INSTANCE);
             pathProviderInstalled = true;
+        }
+        Application application = RuntimeEnvironment.getApplication();
+        Field applicationField = AppProviderKt.class.getDeclaredField("application");
+        applicationField.setAccessible(true);
+        applicationField.set(null, application);
+        if (initializedHelpersApplication != application) {
+            CustomThemeHelper.INSTANCE.initialize(application);
+            NightModeHelper.INSTANCE.initialize(application);
+            initializedHelpersApplication = application;
         }
     }
 
@@ -112,29 +120,129 @@ public class CryptomatorActivitySecurityTest {
         }
     }
 
-    @Test public void imagePreviewUsesMutableBitmapAndWipesItWhenDismissed() throws Exception {
+    @Test public void imagePreviewUsesDocumentViewerAndLockWipesItsSource() throws Exception {
         try (ActivityController<CryptomatorActivity> controller = newActivity()) {
             CryptomatorActivity activity = controller.get();
             Fixture fixture = fixture();
             setField(activity, "session", fixture.vault);
-            byte[] png = onePixelPng();
-            VaultSession.ReadFile clear = readFile(png);
-            VaultSession.Node node = fileNode(fixture.vault, "photo.png");
+            byte[] encoded = { 1, 2, 3, 4, 5, 6 };
+            VaultSession.ReadFile clear = readFile(encoded);
+            VaultSession.Node node = fileNode(fixture.vault, "photo.webp");
 
             invoke(activity, "preview", new Class<?>[]{VaultSession.Node.class, VaultSession.ReadFile.class}, node, clear);
+            DocumentViewer viewer = (DocumentViewer) field(activity, "document");
+            if (viewer != null) assertTrue("image preview must use the isolated document viewer", viewer instanceof DocumentPreview);
 
-            AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
-            assertNotNull(dialog);
-            assertTrue(dialog.isShowing());
-            ImageView image = findImage(dialog.getWindow().getDecorView());
-            assertNotNull(image);
-            Bitmap bitmap = ((BitmapDrawable) image.getDrawable()).getBitmap();
-            assertTrue("decoded plaintext bitmap must be erasable", bitmap.isMutable());
-            assertArrayEquals(new byte[png.length], png);
+            // Robolectric does not provide the production proxy-FD renderer. Either source
+            // construction fails closed or lock revokes a viewer that was successfully created.
+            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            assertArrayEquals("image source must be wiped on construction failure or lock", new byte[encoded.length], encoded);
+            assertNull(field(activity, "document"));
+        }
+    }
 
-            dialog.dismiss();
+    @Test public void pdfOpenUsesBoundedStreamWithoutReadingFileIntoMemory() throws Exception {
+        try (ActivityController<CryptomatorActivity> controller = newActivity()) {
+            CryptomatorActivity activity = controller.get();
+            Fixture fixture = fixture();
+            setField(activity, "session", fixture.vault);
+            VaultSession.Node node = fileNode(fixture.vault, "large.pdf");
+
+            invoke(activity, "open", new Class<?>[]{VaultSession.Node.class}, node);
+            ExecutorService io = (ExecutorService) field(activity, "io");
+            io.submit(() -> { }).get(5, TimeUnit.SECONDS);
             ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idle();
-            assertTrue("dismiss must erase and recycle the decrypted bitmap", bitmap.isRecycled());
+
+            assertEquals("PDF preview must use the seekable bounded stream path", 1, fixture.store.openReaderCount.get());
+            assertEquals("PDF preview must not allocate a ReadFile", 0, fixture.store.getCount.get());
+            assertNull("failed test reader must not leave a preview attached", field(activity, "document"));
+        }
+    }
+
+    @Test public void documentViewerFollowsActivityForegroundAndClosesOnLock() throws Exception {
+        try (ActivityController<CryptomatorActivity> controller = newActivity()) {
+            CryptomatorActivity activity = controller.get();
+            RecordingViewer viewer = new RecordingViewer();
+            setField(activity, "document", viewer);
+
+            controller.pause().stop();
+            assertEquals(List.of(false), viewer.foregroundEvents);
+            controller.start().resume();
+            assertEquals(List.of(false, true), viewer.foregroundEvents);
+            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            assertEquals(1, viewer.closeCalls);
+        }
+    }
+
+    @Test public void systemBackPopsUnlockedParentThenRevokesAtVaultRootAndFinishesWhenLocked() throws Exception {
+        try (ActivityController<CryptomatorActivity> controller = newActivity()) {
+            CryptomatorActivity activity = controller.get();
+            Fixture fixture = fixture();
+            setField(activity, "session", fixture.vault);
+            setField(activity, "currentDirectoryId", "selected-directory");
+            @SuppressWarnings("unchecked")
+            List<String> parents = (List<String>) field(activity, "parents");
+            parents.add("");
+
+            activity.getOnBackPressedDispatcher().onBackPressed();
+            assertEquals("parent back should navigate to the vault root", "", field(activity, "currentDirectoryId"));
+            assertSame("navigating to a parent must keep the session unlocked", fixture.vault, field(activity, "session"));
+            assertFalse(fixture.key.isDestroyed());
+
+            ExecutorService io = (ExecutorService) field(activity, "io");
+            io.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idle();
+            activity.getOnBackPressedDispatcher().onBackPressed();
+            assertNull("back at the vault root must revoke the session", field(activity, "session"));
+            assertTrue(fixture.key.isDestroyed());
+            assertFalse("the locked screen remains available after revocation", activity.isFinishing());
+
+            activity.getOnBackPressedDispatcher().onBackPressed();
+            assertTrue("back from the locked screen should finish the activity", activity.isFinishing());
+        }
+    }
+
+    @Test public void viewerCleanupFailureCannotPreventSessionRevocation() throws Exception {
+        try (ActivityController<CryptomatorActivity> controller = newActivity()) {
+            CryptomatorActivity activity = controller.get();
+            Fixture fixture = fixture();
+            RecordingViewer viewer = new RecordingViewer();
+            viewer.throwOnClose = true;
+            setField(activity, "session", fixture.vault);
+            setField(activity, "document", viewer);
+            setField(activity, "dialog", new AlertDialog(activity) {
+                @Override public void dismiss() { throw new IllegalStateException("simulated dialog cleanup failure"); }
+            });
+
+            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            assertTrue("store must close even when preview cleanup fails", fixture.store.closed);
+            assertTrue("session key must be destroyed even when UI cleanup fails", fixture.key.isDestroyed());
+            assertNull(field(activity, "session"));
+            assertNull(field(activity, "document"));
+        }
+    }
+
+    @Test public void staleDocumentFailureCannotDismissOrCloseNewViewer() throws Exception {
+        try (ActivityController<CryptomatorActivity> controller = newActivity()) {
+            CryptomatorActivity activity = controller.get();
+            RecordingViewer current = new RecordingViewer();
+            RecordingViewer stale = new RecordingViewer();
+            AlertDialog currentDialog = new AlertDialog.Builder(activity).setTitle("current").create();
+            AlertDialog staleDialog = new AlertDialog.Builder(activity).setTitle("stale").create();
+            currentDialog.show();
+            setField(activity, "document", current);
+            setField(activity, "documentDialog", currentDialog);
+            setField(activity, "dialog", currentDialog);
+            int generation = ((java.util.concurrent.atomic.AtomicInteger) field(activity, "epoch")).get();
+
+            invoke(activity, "failDocumentPreview", new Class<?>[]{int.class, DocumentViewer.class, AlertDialog.class},
+                    generation, stale, staleDialog);
+
+            assertTrue("late callback must not dismiss the new preview", currentDialog.isShowing());
+            assertSame(current, field(activity, "document"));
+            assertEquals(0, current.closeCalls);
+            assertEquals(0, stale.closeCalls);
+            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
         }
     }
 
@@ -311,15 +419,6 @@ public class CryptomatorActivitySecurityTest {
         return constructor.newInstance(bytes, "\"sha256-test\"");
     }
 
-    private static byte[] onePixelPng() {
-        Bitmap bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-        bitmap.setPixel(0, 0, 0xff336699);
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
-        bitmap.recycle();
-        return output.toByteArray();
-    }
-
     private static Object field(Object target, String name) throws Exception {
         Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
@@ -347,24 +446,38 @@ public class CryptomatorActivitySecurityTest {
         return result;
     }
 
-    @Nullable private static ImageView findImage(View root) {
-        if (root instanceof ImageView image && image.getDrawable() instanceof BitmapDrawable) return image;
-        if (root instanceof ViewGroup group) {
-            for (int i = 0; i < group.getChildCount(); i++) {
-                ImageView image = findImage(group.getChildAt(i));
-                if (image != null) return image;
-            }
-        }
-        return null;
-    }
-
     private record Fixture(VaultSession vault, TrackingStore store, Masterkey key) { }
+
+    private static final class RecordingViewer implements DocumentViewer {
+        final List<Boolean> foregroundEvents = new ArrayList<>();
+        boolean foreground = true;
+        int closeCalls;
+        boolean throwOnClose;
+        @Override public void setForeground(boolean foreground) {
+            if (this.foreground == foreground) return;
+            this.foreground = foreground;
+            foregroundEvents.add(foreground);
+        }
+        @Override public void close() {
+            closeCalls++;
+            if (throwOnClose) throw new IllegalStateException("simulated preview cleanup failure");
+        }
+    }
 
     private static final class TrackingStore implements RemoteStore {
         final AtomicInteger putCount = new AtomicInteger();
+        final AtomicInteger getCount = new AtomicInteger();
+        final AtomicInteger openReaderCount = new AtomicInteger();
         volatile String lastPutPath;
         volatile boolean closed;
-        @Override public Blob get(String path, int maxBytes) throws IOException { throw new IOException("No test object"); }
+        @Override public Blob get(String path, int maxBytes) throws IOException {
+            getCount.incrementAndGet();
+            throw new IOException("No test object");
+        }
+        @Override public Reader openReader(String path) throws IOException {
+            openReaderCount.incrementAndGet();
+            throw new IOException("No test reader");
+        }
         @Override public List<Entry> list(String path) throws IOException { return Collections.emptyList(); }
         @Override public void put(String path, byte[] bytes, String expectedEtag, boolean createOnly) throws IOException {
             if (closed) throw new IOException("Closed");

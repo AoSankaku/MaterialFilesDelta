@@ -10,7 +10,7 @@ Open a detected vault root in Material Files. The first time a local external-st
 
 Use **Import file** to encrypt a selected file into the current vault folder. If the app locks while the system file picker is open, it asks for the password again and resumes the import into the folder you originally selected. **Auto-lock settings** lets you lock immediately or after 15, 30, 60, 120, or 300 seconds in the background. Manual lock and background lock revoke open streams and clear decrypted screen contents.
 
-The in-app viewer supports UTF-8 text up to 1 MiB and PNG/JPEG/WebP images up to 16 MiB. Imports are limited to 16 MiB; each directory listing is limited to 10,000 entries. Text files can be created or edited, and folders can be created. Other file types stay encrypted in the vault and are not passed to another app.
+The in-app viewer supports UTF-8 text up to 1 MiB, PNG/JPEG/WebP/AVIF images up to 16 MiB, and PDF files up to 256 MiB. Image and PDF parsing runs in a keyless isolated Android process; the viewer receives only bounded rendered bitmaps. PDF controls let you move between pages and zoom images or pages. Imports are limited to 16 MiB; each directory listing is limited to 10,000 entries. Text files can be created or edited, and folders can be created. Other file types stay encrypted in the vault and are not passed to another app.
 
 ## Storage and compatibility
 
@@ -20,6 +20,8 @@ Do not modify the vault concurrently from another app or device while Material F
 
 Only Cryptomator format 8 password vaults are supported. The supported authenticated cipher combinations are `SIV_GCM` and `SIV_CTRMAC`. Legacy formats, Hub-key vaults, network/WebDAV vaults, and video playback are not supported by this integration.
 
+AVIF uses the bundled libavif Android decoder with dav1d and libyuv. The native dependency's license inventory, component notices, libyuv patent grant, and NDK cpufeatures notice are bundled under `app/src/main/assets/licenses/` and listed in the app's license dialog.
+
 ## License and provenance
 
-`cryptomator-core/` contains adapted files from the local `cryptomator-delta` project, with its AGPL-3.0 `LICENSE` and core tests. The core also depends on Cryptomator cryptolib, licensed under AGPL-3.0. Material Files contains GPL-3.0 code; distributions containing this linked integration must satisfy the applicable GPL-3.0 and AGPL-3.0 source and license obligations, including providing the corresponding source. Bundled third-party notices are listed in `app/src/main/res/raw/licenses.xml`.
+`cryptomator-core/` contains adapted files from the local `cryptomator-delta` project, with its AGPL-3.0 `LICENSE` and core tests. The isolated preview classes and AIDL interfaces in the app module are also adapted from that project under AGPL-3.0. The core also depends on Cryptomator cryptolib, licensed under AGPL-3.0. Material Files contains GPL-3.0 code; distributions containing this linked integration must satisfy the applicable GPL-3.0 and AGPL-3.0 source and license obligations, including providing the corresponding source. Bundled third-party notices are listed in `app/src/main/res/raw/licenses.xml`.

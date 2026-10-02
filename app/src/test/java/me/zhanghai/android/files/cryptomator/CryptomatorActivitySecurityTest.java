@@ -59,11 +59,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import java8.nio.file.Path;
-import java8.nio.file.spi.FileSystemProvider;
 import java8.nio.file.Paths;
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider;
 import me.zhanghai.android.files.util.IntentPathExtensionsKt;
 import me.zhanghai.android.files.app.AppProviderKt;
+import me.zhanghai.android.files.TestFileSystemProvider;
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper;
 import me.zhanghai.android.files.theme.night.NightModeHelper;
 
@@ -75,14 +75,10 @@ import static org.mockito.Mockito.verify;
 @Config(sdk = 28, qualifiers = "night")
 public class CryptomatorActivitySecurityTest {
     private static final String ROOT = "/storage/emulated/0/Documents/secret-vault";
-    private static boolean pathProviderInstalled;
     private static Application initializedHelpersApplication;
 
     @Before public void installDefaultPathProvider() throws Exception {
-        if (!pathProviderInstalled) {
-            FileSystemProvider.installDefaultProvider(LinuxFileSystemProvider.INSTANCE);
-            pathProviderInstalled = true;
-        }
+        TestFileSystemProvider.INSTANCE.install();
         Application application = RuntimeEnvironment.getApplication();
         Field applicationField = AppProviderKt.class.getDeclaredField("application");
         applicationField.setAccessible(true);
@@ -426,15 +422,13 @@ public class CryptomatorActivitySecurityTest {
             CryptomatorSessions sessions = (CryptomatorSessions) field(activity, "sessionOwner");
             sessions.onActivityStarted(activity);
             LocalStore retainedStore = mock(LocalStore.class);
+            AutoLockSettings settings = (AutoLockSettings) field(activity, "autoLockSettings");
+            settings.setSeconds(0);
             CryptomatorSessions.Entry entry = sessions.create(
-                    Paths.get(ROOT), old.vault, retainedStore, 30, activity);
+                    Paths.get(ROOT), old.vault, retainedStore, settings.seconds(), activity);
             setField(activity, "sessionEntry", entry);
             setField(activity, "session", old.vault);
             setField(activity, "store", retainedStore);
-            AutoLockSettings settings = (AutoLockSettings) field(activity, "autoLockSettings");
-            settings.setSeconds(0);
-            sessions.updateTimeoutSeconds(0);
-
             invoke(activity, "chooseImport", new Class<?>[0]);
             controller.pause().stop();
             sessions.onActivityStopped(activity);

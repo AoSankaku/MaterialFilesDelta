@@ -344,12 +344,6 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         } else if (expectedTreeUri != null) {
             content?.addView(views.button("保管庫フォルダーへのアクセスを許可", ::requestTreeAccess))
         }
-        content?.addView(
-            views.button(
-                "自動ロック設定（${AutoLockSettings.label(autoLockSettings.seconds())}）",
-                ::configureAutoLock
-            )
-        )
         content?.addView(views.text("復号したファイルはアプリ内でのみ表示します。", 14, views.MUTED))
     }
 
@@ -377,28 +371,6 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
                 unlock(secret)
             }
         }
-        showDialog()
-    }
-
-    private fun configureAutoLock() {
-        if (busy || stopped) return
-        val choices = AutoLockSettings.choices()
-        val labels = choices.map(AutoLockSettings::label).toTypedArray()
-        val selected = choices.indexOf(autoLockSettings.seconds()).coerceAtLeast(0)
-        dialog = AlertDialog.Builder(this)
-            .setTitle("アプリを離れてから自動ロック")
-            .setSingleChoiceItems(labels, selected) { shown, which ->
-                try {
-                    autoLockSettings.setSeconds(choices[which])
-                    sessionOwner.updateTimeoutSeconds(choices[which])
-                    shown.dismiss()
-                    showLocked()
-                } catch (_: IOException) {
-                    error("自動ロック設定を保存できません。")
-                }
-            }
-            .setNegativeButton("閉じる", null)
-            .create()
         showDialog()
     }
 

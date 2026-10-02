@@ -12,6 +12,7 @@ import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.MimeType
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.file.getBrokenSymbolicLinkName
 import me.zhanghai.android.files.file.getName
 import me.zhanghai.android.files.file.isApk
@@ -58,7 +59,7 @@ val FileItem.listablePath: Path
 // @see PathAttributesFetcher.fetch
 val FileItem.supportsThumbnail: Boolean
     get() {
-        if (isCryptomatorVault) return false
+        if (isCryptomatorVault || path.isCryptomatorPath) return false
         if (path.isDocumentPath && attributes.documentSupportsThumbnail) {
             return true
         }

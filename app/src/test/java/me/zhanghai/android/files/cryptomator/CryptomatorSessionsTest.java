@@ -229,7 +229,7 @@ public class CryptomatorSessionsTest {
         verify(secondSession).close();
     }
 
-    @Test public void changingAutoLockChoiceUpdatesDetachedSessionAndNextBackground() {
+    @Test public void changingAutoLockChoiceOnlyAppliesToNextUnlockedSession() throws Exception {
         CryptomatorSessions sessions = sessions(new FakeClock());
         Path root = root("/settings");
         VaultSession session = mock(VaultSession.class);
@@ -238,16 +238,22 @@ public class CryptomatorSessionsTest {
         CryptomatorSessions.Entry entry = sessions.create(root, session, store, 300, listener);
         sessions.detach(entry, listener);
 
-        sessions.updateTimeoutSeconds(0);
-        assertEquals(0, entry.timeoutSeconds);
+        AutoLockSettings settings = new AutoLockSettings(org.robolectric.RuntimeEnvironment.getApplication());
+        settings.setSeconds(0);
+        assertEquals(300, entry.timeoutSeconds);
         sessions.onAppBackgrounded();
-
+        assertTrue(sessions.hasUnlockedSessions());
+        sessions.revoke(entry, false);
+        CryptomatorSessions.Entry next = sessions.create(root, mock(VaultSession.class), mock(LocalStore.class),
+                new AutoLockSettings(org.robolectric.RuntimeEnvironment.getApplication()).seconds(), listener);
+        assertEquals(0, next.timeoutSeconds);
+        sessions.onAppBackgrounded();
         assertFalse(sessions.hasUnlockedSessions());
         verify(store).close();
         verify(session).close();
     }
 
-    @Test public void changingTimeoutWhileBackgroundedNeverExtendsExistingDeadline() {
+    @Test public void changingTimeoutWhileBackgroundedPreservesExistingDeadline() throws Exception {
         FakeClock clock = new FakeClock();
         CryptomatorSessions sessions = sessions(clock);
         Path root = root("/deadline-not-extended");
@@ -259,7 +265,8 @@ public class CryptomatorSessionsTest {
         sessions.onAppBackgrounded();
         clock.now += 5_000;
 
-        sessions.updateTimeoutSeconds(300);
+        new AutoLockSettings(org.robolectric.RuntimeEnvironment.getApplication()).setSeconds(300);
+        assertEquals(15, entry.timeoutSeconds);
         clock.now += 10_000;
         assertNull(sessions.attach(root, ignored -> fail("Existing deadline was extended")));
         verify(store).close();

@@ -11,6 +11,8 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.util.ParcelableListParceler
 import me.zhanghai.android.files.util.ParcelableState
 
@@ -85,6 +87,7 @@ class TrailData private constructor(
         }
 
         private fun createTrail(path: Path): MutableList<Path> {
+            val vaultParent = if (path.isCryptomatorPath) path.cryptomatorVaultRoot.parent else null
             var path = path
             val trail = mutableListOf<Path>()
             val archiveFile = if (path.isArchivePath) path.archiveFile else null
@@ -93,6 +96,7 @@ class TrailData private constructor(
                 path = path.parent ?: break
             }
             trail.reverse()
+            if (vaultParent != null) trail.addAll(0, createTrail(vaultParent))
             if (archiveFile != null) {
                 val archiveFileParent = archiveFile.parent
                 if (archiveFileParent != null) {

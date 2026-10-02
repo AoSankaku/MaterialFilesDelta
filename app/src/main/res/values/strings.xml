@@ -839,4 +839,23 @@
     <string name="cryptomator_stage_retained">An incomplete encrypted folder may remain at %1$s. Check the original folder and any sibling recovery copy before retrying.</string>
     <string name="cryptomator_backup_explanation">After encryption and verification, the original unencrypted folder is kept as a separate recovery copy outside the vault. Delete that copy when you no longer need it. Avoid changing the source folder during conversion.</string>
     <string name="cryptomator_recovery_required">The conversion outcome could not be confirmed. Before retrying or deleting anything, inspect the unencrypted recovery folder %1$s and the original location %2$s.</string>
+    <string name="cryptomator_unlock">Unlock vault</string>
+    <string name="cryptomator_unlock_action">Unlock</string>
+    <string name="cryptomator_password">Vault password</string>
+    <string name="cryptomator_password_required">Enter the vault password.</string>
+    <string name="cryptomator_unlocking">Unlocking vault…</string>
+    <string name="cryptomator_unlock_failed">Could not unlock the vault. Check the password, folder access and vault format.</string>
+    <string name="cryptomator_grant_access">Allow folder access</string>
+    <string name="cryptomator_grant_exact_root">Select the vault folder itself and allow read and write access.</string>
+    <string name="cryptomator_access_unavailable">Secure vault access is unavailable at this location.</string>
+    <string name="cryptomator_auto_lock_title">Vault auto-lock</string>
+    <string name="cryptomator_auto_lock_immediately">Immediately</string>
+    <string name="cryptomator_auto_lock_seconds">%1$d seconds</string>
+    <string name="cryptomator_auto_lock_summary">%1$s after leaving the app. Changes apply the next time a vault is unlocked.</string>
+    <string name="cryptomator_auto_lock_save_failed">Could not save the auto-lock setting.</string>
+    <string name="cryptomator_lock">Lock vaults</string>
+    <string name="cryptomator_operation_unsupported">This operation is unavailable inside a vault.</string>
+    <string name="cryptomator_preview_failed">Could not preview this file. Supported formats include UTF-8 text (1 MiB), images (16 MiB) and PDF (256 MiB).</string>
+    <string name="cryptomator_conflict_title">File conflict in vault</string>
+    <string name="cryptomator_conflict_message">Open the app to review the file operation.</string>
 </resources>

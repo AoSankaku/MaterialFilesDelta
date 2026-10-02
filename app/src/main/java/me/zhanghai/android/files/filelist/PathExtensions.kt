@@ -13,11 +13,21 @@ import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.provider.document.resolver.DocumentResolver
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 
 val Path.name: String
-    get() = fileName?.toString() ?: if (isArchivePath) archiveFile.fileName.toString() else "/"
+    get() = fileName?.toString() ?: when {
+        isCryptomatorPath -> cryptomatorVaultRoot.fileName?.toString() ?: "/"
+        isArchivePath -> archiveFile.fileName.toString()
+        else -> "/"
+    }
 
-fun Path.toUserFriendlyString(): String = if (isLinuxPath) toFile().path else toUri().toString()
+fun Path.toUserFriendlyString(): String = when {
+    isCryptomatorPath -> cryptomatorVaultRoot.toUserFriendlyString() + toString()
+    isLinuxPath -> toFile().path
+    else -> toUri().toString()
+}
 
 fun Path.isArchiveFile(mimeType: MimeType): Boolean = !isArchivePath && mimeType.isSupportedArchive
 

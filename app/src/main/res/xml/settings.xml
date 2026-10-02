@@ -57,6 +57,10 @@
 
     <PreferenceCategory android:title="@string/settings_behavior_title">
 
+        <me.zhanghai.android.files.settings.CryptomatorAutoLockPreference
+            android:key="cryptomator_auto_lock"
+            android:title="@string/cryptomator_auto_lock_title" />
+
         <me.zhanghai.android.files.settings.DefaultDirectoryPreference
             android:key="@string/pref_key_file_list_default_directory"
             android:title="@string/settings_default_directory_title"

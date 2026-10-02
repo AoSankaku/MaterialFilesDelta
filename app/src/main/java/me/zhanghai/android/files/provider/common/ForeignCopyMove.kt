@@ -17,6 +17,8 @@ import java8.nio.file.attribute.BasicFileAttributeView
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import java.io.IOException
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 
 internal object ForeignCopyMove {
     @Throws(IOException::class)
@@ -40,7 +42,7 @@ internal object ForeignCopyMove {
         }
         when {
             sourceAttributes.isRegularFile -> {
-                if (copyOptions.replaceExisting) {
+                if (copyOptions.replaceExisting && !target.isCryptomatorPath) {
                     target.deleteIfExists()
                 }
                 val openOptions = if (copyOptions.noFollowLinks) {
@@ -49,9 +51,14 @@ internal object ForeignCopyMove {
                     emptyArray()
                 }
                 source.newInputStream(*openOptions).use { inputStream ->
-                    val outputStream = target.newOutputStream(
-                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
-                    )
+                    val outputOptions = if (copyOptions.replaceExisting && target.isCryptomatorPath)
+                        arrayOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                            StandardOpenOption.TRUNCATE_EXISTING)
+                    else arrayOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                    // Keep the abortable vault stream exposed until the transfer is committed.
+                    val outputStream = if (target.isCryptomatorPath)
+                        CryptomatorFileSystemProvider.newOutputStream(target, *outputOptions)
+                    else target.newOutputStream(*outputOptions)
                     var successful = false
                     try {
                         inputStream.copyTo(
@@ -60,10 +67,13 @@ internal object ForeignCopyMove {
                         )
                         successful = true
                     } finally {
+                        if (!successful && target.isCryptomatorPath) {
+                            CryptomatorFileSystemProvider.abortOutputStream(outputStream)
+                        }
                         try {
                             outputStream.close()
                         } finally {
-                            if (!successful) {
+                            if (!successful && !target.isCryptomatorPath) {
                                 try {
                                     target.deleteIfExists()
                                 } catch (e: IOException) {

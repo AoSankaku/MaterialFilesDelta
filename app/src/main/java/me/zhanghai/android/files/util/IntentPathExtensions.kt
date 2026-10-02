@@ -8,18 +8,22 @@ package me.zhanghai.android.files.util
 import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
+import android.os.Parcelable
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import me.zhanghai.android.files.BuildConfig
 import me.zhanghai.android.files.compat.DocumentsContractCompat
 import me.zhanghai.android.files.storage.createOrLog
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import java.io.Serializable
 import java.net.URI
 
 private const val EXTRA_PATH_URI = "${BuildConfig.APPLICATION_ID}.extra.PATH_URI"
+private const val EXTRA_PRIVATE_VAULT_PATH = "${BuildConfig.APPLICATION_ID}.extra.PRIVATE_VAULT_PATH"
 
 var Intent.extraPath: Path?
     get() {
+        getParcelableExtraSafe<Parcelable>(EXTRA_PRIVATE_VAULT_PATH)?.let { return it as? Path }
         val extraPathUri = getStringExtra(EXTRA_PATH_URI)
         extraPathUri?.let { URI::class.createOrLog(it) }?.let { return Paths.get(it) }
         data?.toPathOrNull()?.let { return it }
@@ -31,6 +35,12 @@ var Intent.extraPath: Path?
         return null
     }
     set(value) {
+        if (value?.isCryptomatorPath == true) {
+            removeExtra(EXTRA_PATH_URI)
+            putExtra(EXTRA_PRIVATE_VAULT_PATH, value as Parcelable)
+            return
+        }
+        removeExtra(EXTRA_PRIVATE_VAULT_PATH)
         // We cannot put Path into intent here, otherwise we will crash other apps unmarshalling it.
         // We cannot put URI into intent here either, because ShortcutInfo uses PersistableBundle
         // which doesn't support Serializable.

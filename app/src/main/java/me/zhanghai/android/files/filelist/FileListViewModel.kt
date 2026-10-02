@@ -12,6 +12,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.map
 import java8.nio.file.Path
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.filelist.FileSortOptions.By
 import me.zhanghai.android.files.filelist.FileSortOptions.Order
@@ -263,6 +264,13 @@ class FileListViewModel : ViewModel() {
 
     companion object {
         private val _pasteStateLiveData = MutableLiveData(PasteState())
+
+        internal fun clearLockedVaultPasteState() {
+            val state = _pasteStateLiveData.valueCompat
+            if (state.files.removeAll { it.path.isLockedCryptomatorPath }) {
+                _pasteStateLiveData.value = state
+            }
+        }
     }
 
     private class FileListSwitchMapLiveData(

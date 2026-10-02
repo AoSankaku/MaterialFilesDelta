@@ -10,6 +10,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper
 import me.zhanghai.android.files.theme.night.NightModeHelper
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
+import android.view.WindowManager
 
 abstract class AppActivity : AppCompatActivity() {
     private var isDelegateCreated = false
@@ -35,5 +37,12 @@ abstract class AppActivity : AppCompatActivity() {
             finish()
         }
         return true
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (CryptomatorSessions.hasUnlockedSessions(application)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 }

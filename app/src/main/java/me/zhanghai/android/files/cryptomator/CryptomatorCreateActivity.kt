@@ -382,7 +382,7 @@ class CryptomatorCreateActivity : AppActivity() {
                     }
                     Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
                     if (resumed && !isFinishing) {
-                        startActivity(CryptomatorActivity.createIntent(this, destination))
+                        CryptomatorVault.open(this, destination)
                         finish()
                     } else {
                         statusView?.text = message

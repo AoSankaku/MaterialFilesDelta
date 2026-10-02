@@ -46,6 +46,8 @@ import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.loadFileItem
 import me.zhanghai.android.files.filelist.OpenFileAsDialogActivity
 import me.zhanghai.android.files.filelist.OpenFileAsDialogFragment
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveWriter
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
@@ -167,7 +169,9 @@ private fun FileJob.showToast(text: CharSequence, duration: Int = Toast.LENGTH_S
 }
 
 private fun FileJob.getFileName(path: Path): String =
-    if (path.isAbsolute && path.nameCount == 0) {
+    if (path.isCryptomatorPath) {
+        path.cryptomatorVaultRoot.fileName?.toString() ?: getString(R.string.cryptomator_vault)
+    } else if (path.isAbsolute && path.nameCount == 0) {
         path.fileSystem.separator
     } else {
         path.fileName.toString()
@@ -560,8 +564,12 @@ private fun FileJob.showConflictDialog(
                         ) { action, name, all ->
                             continuation.resume(ConflictResult(action, name, all))
                         }
-                    ), FileJobConflictDialogFragment.getTitle(sourceFile, targetFile, service),
-                    FileJobConflictDialogFragment.getMessage(sourceFile, targetFile, type, service),
+                    ), if (sourceFile.path.isCryptomatorPath || targetFile.path.isCryptomatorPath)
+                        getString(R.string.cryptomator_conflict_title)
+                    else FileJobConflictDialogFragment.getTitle(sourceFile, targetFile, service),
+                    if (sourceFile.path.isCryptomatorPath || targetFile.path.isCryptomatorPath)
+                        getString(R.string.cryptomator_conflict_message)
+                    else FileJobConflictDialogFragment.getMessage(sourceFile, targetFile, type, service),
                     service
                 )
             }

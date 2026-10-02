@@ -13,12 +13,14 @@ import android.os.Parcel
 import java.io.File
 import java.net.URI
 import java8.nio.file.Path
+import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
 import me.zhanghai.android.files.util.use
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -29,6 +31,11 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class FilePaneStateStoreTest {
+
+    @Before
+    fun installDefaultPathProvider() {
+        TestFileSystemProvider.install()
+    }
 
     @get:Rule
     val temporaryFolder = TemporaryFolder()

@@ -6,6 +6,7 @@ import java8.nio.file.LinkOption
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.provider.linux.syscall.Syscall
@@ -18,6 +19,7 @@ object CryptomatorVault {
     private val markers = listOf("vault.cryptomator", "masterkey.cryptomator")
 
     fun isVaultRoot(path: Path): Boolean {
+        if (path.isCryptomatorPath) return false
         try {
             val attributes = path.readAttributes(BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
             if (attributes.isSymbolicLink) {
@@ -45,6 +47,7 @@ object CryptomatorVault {
 
     /** Prevent shortcuts and manually entered ciphertext subpaths from opening the raw tree. */
     fun findContainingVault(path: Path): Path? {
+        if (path.isCryptomatorPath) return null
         val resolved = try {
             resolveRealPath(path)
         } catch (_: IOException) {
@@ -78,6 +81,6 @@ object CryptomatorVault {
             context.showToast(R.string.cryptomator_requires_android_8)
             return
         }
-        context.startActivity(CryptomatorActivity.createIntent(context, findContainingVault(path) ?: path))
+        context.startActivity(FileListActivity.createViewIntent(findContainingVault(path) ?: path))
     }
 }

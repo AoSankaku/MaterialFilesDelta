@@ -17,6 +17,8 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.appcompat.widget.ListPopupWindow
 import androidx.fragment.app.commitNow
+import androidx.activity.viewModels
+import androidx.lifecycle.ViewModel
 import java8.nio.file.Path
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.AppActivity
@@ -25,16 +27,22 @@ import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.putArgs
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
+import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 
 class FileListActivity : AppActivity() {
     private var fragment: FileListFragment? = null
     private var panes = FilePaneNavigation()
-    private val paneStates = mutableMapOf<Long, FilePaneDescriptor>()
+    private val paneMemory by viewModels<FilePaneMemory>()
+    private val paneStates get() = paneMemory.paneStates
     // Cache-only snapshots stay authoritative during a live session, even when cache I/O fails.
-    private val fileListStates = mutableMapOf<Long, FileListSavedState>()
+    private val fileListStates get() = paneMemory.fileListStates
     private var panePopup: ListPopupWindow? = null
     private lateinit var paneStateStore: FilePaneStateStore
     private lateinit var paneSessionId: String
+    private val lockListener = Runnable { purgeLockedVaults() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The Bundle only carries this small key. The ordered pane descriptors and each pane's
@@ -52,7 +60,7 @@ class FileListActivity : AppActivity() {
         // Calls ensureSubDecor().
         findViewById<View>(android.R.id.content)
         savedSession?.let {
-            it.panes.forEach { pane -> paneStates[pane.id] = pane }
+            it.panes.forEach { pane -> paneStates.putIfAbsent(pane.id, pane) }
             panes = FilePaneNavigation(it.panes.map { pane -> pane.id }, it.selectedId, it.nextId)
         }
         fragment = (supportFragmentManager.findFragmentByTag(paneTag(panes.selectedId))
@@ -86,19 +94,30 @@ class FileListActivity : AppActivity() {
         if (fragment == null) {
             displayPane(null, 0)
         }
+        CryptomatorSessions.forApplication(application).addLockListener(lockListener)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         saveCurrentPane()
         paneStateStore.writeSession(
             paneSessionId,
-            FilePaneSession(panes.ids.map { paneStates.getValue(it) }, panes.selectedId, panes.nextId)
+            FilePaneSession(panes.ids.map { id ->
+                val pane = paneStates.getValue(id)
+                val sensitive = fileListStates[id]?.trailData?.trail?.firstOrNull { it.isCryptomatorPath }
+                if (sensitive != null) {
+                    val current = fileListStates.getValue(id).trailData.currentPath
+                    val root = if (current.isCryptomatorPath) sensitive.cryptomatorVaultRoot else current
+                    FilePaneDescriptor(id, intent = createViewIntent(root), title = root.name,
+                        path = root.toUserFriendlyString(), state = null)
+                } else pane
+            }, panes.selectedId, panes.nextId)
         )
         outState.putString(STATE_PANE_SESSION_ID, paneSessionId)
         super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {
+        CryptomatorSessions.forApplication(application).removeLockListener(lockListener)
         super.onDestroy()
         if (isFinishing && !isChangingConfigurations) {
             paneStateStore.deleteSession(paneSessionId)
@@ -109,6 +128,25 @@ class FileListActivity : AppActivity() {
         panePopup?.dismiss()
         panePopup = null
         super.onStop()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        purgeLockedVaults()
+    }
+
+    private fun purgeLockedVaults() {
+        FileListViewModel.clearLockedVaultPasteState()
+        fileListStates.entries.toList().forEach { (id, state) ->
+            val locked = state.trailData.trail.firstOrNull { it.isLockedCryptomatorPath } ?: return@forEach
+            val path = if (state.trailData.currentPath.isCryptomatorPath) locked.cryptomatorVaultRoot
+                else state.trailData.currentPath
+            fileListStates[id] = FileListSavedState(TrailData.of(path), false, "", false, "",
+                FileItemSet(), state.isStorageAccessRequested, state.isNotificationPermissionRequested)
+            paneStates[id] = FilePaneDescriptor(id, createViewIntent(path), path.name, path.toUserFriendlyString())
+            paneStateStore.deletePaneState(paneSessionId, id)
+        }
+        if (!supportFragmentManager.isStateSaved) fragment?.resetLockedVault()
     }
 
     fun onPanePathChanged(source: FileListFragment, path: Path) {
@@ -347,5 +385,16 @@ class FileListActivity : AppActivity() {
 
         override fun parseResult(resultCode: Int, intent: Intent?): Path? =
             if (resultCode == RESULT_OK) intent?.extraPath else null
+    }
+}
+
+/** Decrypted pane snapshots survive configuration changes only in process memory. */
+internal class FilePaneMemory : ViewModel() {
+    val paneStates = mutableMapOf<Long, FilePaneDescriptor>()
+    val fileListStates = mutableMapOf<Long, FileListSavedState>()
+
+    override fun onCleared() {
+        paneStates.clear()
+        fileListStates.clear()
     }
 }

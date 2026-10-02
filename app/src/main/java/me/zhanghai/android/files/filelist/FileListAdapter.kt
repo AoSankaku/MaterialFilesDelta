@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import me.zhanghai.android.fastscroll.PopupTextProvider
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.coil.AppIconPackageName
 import me.zhanghai.android.files.compat.foregroundCompat
 import me.zhanghai.android.files.compat.getDrawableCompat
@@ -246,7 +247,7 @@ class FileListAdapter(
         val menu = holder.popupMenu.menu
         val path = file.path
         val hasPickOptions = pickOptions != null
-        val isReadOnly = path.fileSystem.isReadOnly
+        val isReadOnly = path.fileSystem.isReadOnly || path.isCryptomatorPath
         menu.findItem(R.id.action_cut).isVisible = !hasPickOptions && !isReadOnly
         menu.findItem(R.id.action_copy).isVisible = !hasPickOptions
         val checked = file in selectedFiles
@@ -290,7 +291,7 @@ class FileListAdapter(
         }
         holder.directoryThumbnailImage?.isVisible = isDirectory
         holder.thumbnailOutlineView?.isVisible = !isDirectory
-        val supportsThumbnail = !file.isCryptomatorVault && file.supportsThumbnail
+        val supportsThumbnail = !file.isCryptomatorVault && !path.isCryptomatorPath && file.supportsThumbnail
         val shouldLoadThumbnailIcon = supportsThumbnail && holder.thumbnailIconImage != null &&
             file.mimeType.isApk
         val attributes = file.attributes
@@ -360,6 +361,15 @@ class FileListAdapter(
         menu.findItem(R.id.action_archive).isVisible = !isArchivePath
         menu.findItem(R.id.action_open_with).isVisible = !file.isCryptomatorVault
         menu.findItem(R.id.action_add_bookmark).isVisible = isDirectory
+        listOf(R.id.action_share, R.id.action_copy_path, R.id.action_create_shortcut,
+            R.id.action_properties).forEach { menu.findItem(it)?.isVisible = !path.isCryptomatorPath }
+        if (path.isCryptomatorPath) {
+            listOf(R.id.action_cut, R.id.action_delete, R.id.action_rename, R.id.action_extract,
+                R.id.action_archive, R.id.action_share, R.id.action_copy_path, R.id.action_add_bookmark,
+                R.id.action_create_shortcut, R.id.action_open_with, R.id.action_properties).forEach {
+                menu.findItem(it)?.isVisible = false
+            }
+        }
         holder.popupMenu.setOnMenuItemClickListener {
             when (it.itemId) {
                 R.id.action_open_with -> {

@@ -32,6 +32,10 @@ import me.zhanghai.android.files.coil.AppIconPackageName
 import me.zhanghai.android.files.compat.requireViewByIdCompat
 import me.zhanghai.android.files.databinding.FileJobConflictDialogViewBinding
 import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
+import me.zhanghai.android.files.cryptomator.VaultFileItemParceler
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.file.iconRes
@@ -60,6 +64,29 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
     private lateinit var binding: FileJobConflictDialogViewBinding
 
     private var isListenerNotified = false
+    private val lockListener = Runnable {
+        binding.nameEdit.text?.clear()
+        notifyListenerOnce(FileJobConflictAction.CANCELED, null, false)
+        dismissAllowingStateLoss()
+        activity?.finish()
+    }
+
+    private fun configureVaultSecurity() {
+        if (args.sourceFile.path.isCryptomatorPath || args.targetFile.path.isCryptomatorPath) {
+            dialog?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            binding.root.isSaveFromParentEnabled = false
+            binding.nameEdit.isSaveEnabled = false
+            CryptomatorSessions.forApplication(requireActivity().application).addLockListener(lockListener)
+            if (args.sourceFile.path.isLockedCryptomatorPath || args.targetFile.path.isLockedCryptomatorPath) {
+                lockListener.run()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        CryptomatorSessions.forApplication(requireActivity().application).removeLockListener(lockListener)
+        super.onDestroy()
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -258,6 +285,7 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
             val linearLayout = scrollView.getChildAt(0) as LinearLayout
             linearLayout.addView(binding.root)
         }
+        configureVaultSecurity()
     }
 
     override fun onCancel(dialog: DialogInterface) {
@@ -316,8 +344,8 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
 
     @Parcelize
     class Args(
-        val sourceFile: FileItem,
-        val targetFile: FileItem,
+        val sourceFile: @WriteWith<VaultFileItemParceler> FileItem,
+        val targetFile: @WriteWith<VaultFileItemParceler> FileItem,
         val type: CopyMoveType,
         val listener: @WriteWith<ListenerParceler>()
         (FileJobConflictAction, String?, Boolean) -> Unit

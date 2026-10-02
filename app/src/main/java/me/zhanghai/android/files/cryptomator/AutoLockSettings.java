@@ -16,7 +16,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 
 /** Persists only the user's background auto-lock timeout in app-private, non-backed-up storage. */
-final class AutoLockSettings {
+public final class AutoLockSettings {
     static final int DEFAULT_SECONDS = 30;
     private static final int MAX_FILE_BYTES = 1024;
     private static final int[] ALLOWED_SECONDS = {0, 15, 30, 60, 120, 300};
@@ -25,12 +25,12 @@ final class AutoLockSettings {
     private final AtomicFile file;
     private int seconds;
 
-    AutoLockSettings(Context context) {
+    public AutoLockSettings(Context context) {
         file = new AtomicFile(new File(context.getNoBackupFilesDir(), "auto-lock.json"));
         seconds = readSeconds();
     }
 
-    static int[] choices() {
+    public static int[] choices() {
         return ALLOWED_SECONDS.clone();
     }
 
@@ -44,11 +44,11 @@ final class AutoLockSettings {
         return seconds + "秒";
     }
 
-    int seconds() {
+    public int seconds() {
         return seconds;
     }
 
-    void setSeconds(int seconds) throws IOException {
+    public void setSeconds(int seconds) throws IOException {
         if (!isAllowed(seconds)) {
             throw new IllegalArgumentException("Unsupported auto-lock timeout");
         }

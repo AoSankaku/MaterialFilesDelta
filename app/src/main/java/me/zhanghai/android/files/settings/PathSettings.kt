@@ -10,6 +10,8 @@ import java8.nio.file.Path
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filelist.FileSortOptions
 import me.zhanghai.android.files.filelist.FileViewType
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 
 object PathSettings {
     private const val NAME_SUFFIX = "path"
@@ -17,12 +19,16 @@ object PathSettings {
     @Suppress("UNCHECKED_CAST")
     fun getFileListViewType(path: Path): SettingLiveData<FileViewType?> =
         EnumSettingLiveData(
-            NAME_SUFFIX, R.string.pref_key_file_list_view_type, path.toString(),
+            NAME_SUFFIX, R.string.pref_key_file_list_view_type, path.preferencePathKey,
             ResourcesCompat.ID_NULL, FileViewType::class.java
         ) as SettingLiveData<FileViewType?>
 
     fun getFileListSortOptions(path: Path): SettingLiveData<FileSortOptions?> =
         ParcelValueSettingLiveData(
-            NAME_SUFFIX, R.string.pref_key_file_list_sort_options, path.toString(), null
+            NAME_SUFFIX, R.string.pref_key_file_list_sort_options, path.preferencePathKey, null
         )
+
+    // Only the encrypted root may identify a persistent preference, never a decrypted subpath.
+    private val Path.preferencePathKey: String
+        get() = if (isCryptomatorPath) cryptomatorVaultRoot.toUri().toString() else toString()
 }

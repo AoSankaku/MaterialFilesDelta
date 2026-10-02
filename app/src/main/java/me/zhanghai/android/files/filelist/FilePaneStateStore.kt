@@ -20,6 +20,9 @@ import me.zhanghai.android.files.app.appClassLoader
 import me.zhanghai.android.files.util.ParcelableListParceler
 import me.zhanghai.android.files.util.ParcelableState
 import me.zhanghai.android.files.util.use
+import me.zhanghai.android.files.util.extraPath
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 
 /** A compact activity reference points to the pane descriptors kept in the cache. */
 @Parcelize
@@ -75,7 +78,15 @@ internal class FilePaneStateStore internal constructor(private val root: File) {
             Log.w(TAG, "Ignoring invalid pane session write")
             return
         }
-        write(sessionFile(sessionId)!!, session)
+        val safeSession = FilePaneSession(panes = session.panes.map { pane ->
+            val path = pane.intent.extraPath
+            if (path?.isCryptomatorPath == true) {
+                val root = path.cryptomatorVaultRoot
+                FilePaneDescriptor(pane.id, intent = FileListActivity.createViewIntent(root), title = root.name,
+                    path = root.toUserFriendlyString(), state = null)
+            } else pane
+        }, session.selectedId, session.nextId, session.version)
+        write(sessionFile(sessionId)!!, safeSession)
         touchSessionDirectory(sessionId)
     }
 
@@ -87,6 +98,10 @@ internal class FilePaneStateStore internal constructor(private val root: File) {
     }
 
     fun writePaneState(sessionId: String, paneId: Long, state: FileListSavedState) {
+        if (state.containsCryptomatorState) {
+            deletePaneState(sessionId, paneId)
+            return
+        }
         val file = paneStateFile(sessionId, paneId) ?: return
         write(file, state)
         touchSessionDirectory(sessionId)

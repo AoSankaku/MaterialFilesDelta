@@ -32,6 +32,9 @@ import java8.nio.file.FileSystemLoopException
 import java8.nio.file.NoSuchFileException
 import java8.nio.file.OpenOption
 import java8.nio.file.Path
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.archive.archiveFile
 import java8.nio.file.Paths
 import java8.nio.file.StandardOpenOption
 import me.zhanghai.android.files.BuildConfig
@@ -59,6 +62,14 @@ import java.nio.ByteBuffer
 import java.nio.channels.ClosedByInterruptException
 
 class FileProvider : ContentProvider() {
+    private val Uri.checkedFileProviderPath: Path
+        get() = fileProviderPath.also {
+            var source = it
+            while (source.isArchivePath) source = source.archiveFile
+            if (source.isCryptomatorPath && Binder.getCallingUid() != Process.myUid()) {
+                throw SecurityException("Vault files may only be opened inside this app")
+            }
+        }
     private lateinit var callbackThread: HandlerThread
     private lateinit var callbackHandler: Handler
 
@@ -93,7 +104,7 @@ class FileProvider : ContentProvider() {
     ): Cursor? {
         // ContentProvider has already checked granted permissions
         val projectionColumns = projection ?: getDefaultProjection()
-        val path = uri.fileProviderPath
+        val path = uri.checkedFileProviderPath
         val columns = mutableListOf<String>()
         val values = mutableListOf<Any?>()
         loop@ for (column in projectionColumns) {
@@ -159,7 +170,7 @@ class FileProvider : ContentProvider() {
         }
 
     override fun getType(uri: Uri): String? {
-        val path = uri.fileProviderPath
+        val path = uri.checkedFileProviderPath
         return MimeType.guessFromPath(path.toString()).value
     }
 
@@ -187,7 +198,7 @@ class FileProvider : ContentProvider() {
     @Throws(FileNotFoundException::class)
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
         // ContentProvider has already checked granted permissions
-        val path = uri.fileProviderPath
+        val path = uri.checkedFileProviderPath
         val modeBits = ParcelFileDescriptor.parseMode(mode)
         if (path.canOpenDirectly(modeBits)) {
             return ParcelFileDescriptor.open(path.toFile(), modeBits)

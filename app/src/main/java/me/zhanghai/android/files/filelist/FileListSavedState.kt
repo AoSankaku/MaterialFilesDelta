@@ -7,6 +7,7 @@ package me.zhanghai.android.files.filelist
 
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.util.ParcelableState
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 
 @Parcelize
 class FileListSavedState(
@@ -19,3 +20,6 @@ class FileListSavedState(
     val isStorageAccessRequested: Boolean,
     val isNotificationPermissionRequested: Boolean
 ) : ParcelableState
+
+internal val FileListSavedState.containsCryptomatorState: Boolean
+    get() = trailData.trail.any { it.isCryptomatorPath } || selectedFiles.any { it.path.isCryptomatorPath }

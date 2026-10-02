@@ -675,4 +675,23 @@
     <string name="cryptomator_stage_retained">%1$s に未完了の暗号化フォルダーが残っている場合があります。再実行する前に、元のフォルダーと同じ場所にある復旧用コピーを確認してください。</string>
     <string name="cryptomator_backup_explanation">暗号化と照合の成功後も、元の平文フォルダーは保管庫の外に復旧用コピーとして残します。不要になったら削除してください。変換中は元のフォルダーを変更しないでください。</string>
     <string name="cryptomator_recovery_required">変換の結果を確認できませんでした。再実行や削除の前に、平文の復旧用フォルダー %1$s と元の場所 %2$s を確認してください。</string>
+    <string name="cryptomator_unlock">保管庫を解除</string>
+    <string name="cryptomator_unlock_action">解除</string>
+    <string name="cryptomator_password">保管庫パスワード</string>
+    <string name="cryptomator_password_required">保管庫パスワードを入力してください。</string>
+    <string name="cryptomator_unlocking">保管庫を解除しています…</string>
+    <string name="cryptomator_unlock_failed">保管庫を解除できません。パスワード、フォルダーのアクセス権、対応形式を確認してください。</string>
+    <string name="cryptomator_grant_access">フォルダーへのアクセスを許可</string>
+    <string name="cryptomator_grant_exact_root">保管庫そのものを選択し、読み書きアクセスを許可してください。</string>
+    <string name="cryptomator_access_unavailable">この場所では安全な保管庫アクセスを利用できません。</string>
+    <string name="cryptomator_auto_lock_title">保管庫の自動ロック</string>
+    <string name="cryptomator_auto_lock_immediately">すぐに</string>
+    <string name="cryptomator_auto_lock_seconds">%1$d秒後</string>
+    <string name="cryptomator_auto_lock_summary">アプリを離れた後のロック：%1$s。変更は次の解除から適用されます。</string>
+    <string name="cryptomator_auto_lock_save_failed">自動ロック設定を保存できません。</string>
+    <string name="cryptomator_lock">保管庫をロック</string>
+    <string name="cryptomator_operation_unsupported">保管庫内ではこの操作を利用できません。</string>
+    <string name="cryptomator_preview_failed">このファイルを表示できません。UTF-8テキスト（1 MiB）、画像（16 MiB）、PDF（256 MiB）などに対応しています。</string>
+    <string name="cryptomator_conflict_title">保管庫内のファイルの競合</string>
+    <string name="cryptomator_conflict_message">アプリを開いてファイル操作を確認してください。</string>
 </resources>

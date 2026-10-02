@@ -74,6 +74,12 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_lock_vaults"
+        android:orderInCategory="100"
+        android:title="@string/cryptomator_lock"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_navigate_up"
         android:orderInCategory="100"
         android:title="@string/file_list_action_navigate_up"

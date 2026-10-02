@@ -7,8 +7,30 @@ package me.zhanghai.android.files.filelist
 
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.util.asFileNameOrNull
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 
 abstract class FileNameDialogFragment : NameDialogFragment() {
+    private val lockListener = Runnable {
+        binding.nameEdit.text.clear()
+        dismissAllowingStateLoss()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if ((parentFragment as? FileListFragment)?.currentPath?.isCryptomatorPath == true) {
+            dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            binding.nameEdit.isSaveEnabled = false
+            binding.root.isSaveFromParentEnabled = false
+            me.zhanghai.android.files.cryptomator.CryptomatorSessions.forApplication(
+                requireActivity().application).addLockListener(lockListener)
+        }
+    }
+
+    override fun onDestroy() {
+        me.zhanghai.android.files.cryptomator.CryptomatorSessions.forApplication(
+            requireActivity().application).removeLockListener(lockListener)
+        super.onDestroy()
+    }
     override val listener: Listener
         get() = super.listener as Listener
 

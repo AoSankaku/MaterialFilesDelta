@@ -60,6 +60,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     private final LongSupplier elapsedClock;
     private final Map<String, Entry> entries = new HashMap<>();
     private final Set<Activity> startedActivities = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<Runnable> lockListeners = new java.util.HashSet<>();
     private final Runnable confirmBackground = this::confirmBackground;
     private boolean foreground;
     private long pendingBackgroundAt = NO_BACKGROUND;
@@ -204,7 +205,10 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
             entry.markRevoked();
         }
         entry.closeResources();
+        CryptomatorFileSystemProvider.INSTANCE.unmount(entry);
+        VaultFileItemParceler.INSTANCE.clearLocked();
         if (listener != null) listener.onSessionRevoked(entry);
+        for (Runnable callback : new ArrayList<>(lockListeners)) callback.run();
     }
 
     @MainThread
@@ -213,15 +217,22 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     }
 
     @MainThread
-    void updateTimeoutSeconds(int timeoutSeconds) {
-        if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
-        for (Entry entry : snapshot()) {
-            entry.autoLock.expireIfDue();
-            if (entry.revoked) continue;
-            entry.timeoutSeconds = timeoutSeconds;
-            if (foreground) entry.autoLock.cancel();
-            else entry.autoLock.shortenDeadline(timeoutSeconds * 1000L);
-        }
+    public void lockAll() {
+        revokeAll(true);
+    }
+
+    @MainThread
+    public void addLockListener(Runnable listener) {
+        lockListeners.add(listener);
+    }
+
+    @MainThread
+    public void removeLockListener(Runnable listener) {
+        lockListeners.remove(listener);
+    }
+
+    public static CryptomatorSessions forApplication(Application application) {
+        return get(application);
     }
 
     @MainThread
@@ -269,12 +280,12 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         final String key;
         final VaultSession session;
         final LocalStore store;
-        volatile int timeoutSeconds;
+        final int timeoutSeconds;
         final BackgroundAutoLock autoLock;
         private WeakReference<Listener> listener = new WeakReference<>(null);
         private String currentDirectoryId = "";
         private List<String> parents = Collections.emptyList();
-        private boolean revoked;
+        volatile boolean revoked;
         private final Runnable onTimeout;
 
         Entry(String key, VaultSession session, LocalStore store, int timeoutSeconds,

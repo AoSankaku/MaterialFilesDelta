@@ -138,4 +138,16 @@
             android:src="@drawable/more_vertical_icon_white_24dp"
             app:tint="?colorControlNormal" />
     </LinearLayout>
+
+    <me.zhanghai.android.files.ui.AutoGoneTextView
+        android:id="@+id/descriptionText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/screen_edge_margin"
+        android:layout_marginEnd="@dimen/screen_edge_margin"
+        android:layout_marginBottom="@dimen/screen_edge_margin_minus_8dp"
+        android:duplicateParentState="true"
+        android:gravity="center"
+        android:textAppearance="?textAppearanceListItemSecondary"
+        android:textColor="?android:textColorSecondary" />
 </me.zhanghai.android.files.ui.CheckableForegroundLinearLayout>

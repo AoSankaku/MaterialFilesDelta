@@ -1,0 +1,61 @@
+/*
+ * Copyright (c) 2026 Hai Zhang <dreaming.in.code.zh@gmail.com>
+ * All Rights Reserved.
+ */
+
+package me.zhanghai.android.files.filelist
+
+import androidx.annotation.WorkerThread
+import java.io.InterruptedIOException
+import java8.nio.file.FileVisitResult
+import java8.nio.file.Files
+import java8.nio.file.Path
+import java8.nio.file.SimpleFileVisitor
+import java8.nio.file.attribute.BasicFileAttributes
+
+data class DirectoryContents(val fileCount: Long, val size: Long)
+
+@WorkerThread
+fun Path.readDirectoryContents(): DirectoryContents {
+    checkNotInterrupted()
+
+    var fileCount = 0L
+    var size = 0L
+    val visitor = object : SimpleFileVisitor<Path>() {
+        override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+            checkNotInterrupted()
+            return FileVisitResult.CONTINUE
+        }
+
+        override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+            checkNotInterrupted()
+            fileCount++
+            size += attrs.size()
+            return FileVisitResult.CONTINUE
+        }
+
+        override fun visitFileFailed(file: Path, exc: java.io.IOException): FileVisitResult {
+            checkNotInterrupted()
+            return super.visitFileFailed(file, exc)
+        }
+
+        override fun postVisitDirectory(dir: Path, exc: java.io.IOException?): FileVisitResult {
+            checkNotInterrupted()
+            return super.postVisitDirectory(dir, exc)
+        }
+    }
+    Files.newDirectoryStream(this).use { directoryStream ->
+        for (child in directoryStream) {
+            checkNotInterrupted()
+            Files.walkFileTree(child, visitor)
+        }
+    }
+    checkNotInterrupted()
+    return DirectoryContents(fileCount, size)
+}
+
+private fun checkNotInterrupted() {
+    if (Thread.currentThread().isInterrupted) {
+        throw InterruptedIOException("Directory contents calculation was interrupted")
+    }
+}

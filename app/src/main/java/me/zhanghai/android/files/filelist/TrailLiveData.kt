@@ -10,6 +10,16 @@ import androidx.lifecycle.LiveData
 import java8.nio.file.Path
 
 class TrailLiveData : LiveData<TrailData>() {
+    fun saveState(currentState: Parcelable?): TrailData? = value?.snapshot(currentState)
+
+    fun restoreState(trailData: TrailData) {
+        value = trailData.snapshot()
+    }
+
+    fun saveScrollState(currentState: Parcelable?) {
+        value?.saveScrollState(currentState)
+    }
+
     fun navigateTo(lastState: Parcelable, path: Path) {
         val oldTrailData = value
         if (oldTrailData == null) {

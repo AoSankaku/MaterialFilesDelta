@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
 import java8.nio.file.Path
+import kotlinx.coroutines.CoroutineScope
 import me.zhanghai.android.fastscroll.PopupTextProvider
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.coil.AppIconPackageName
@@ -27,6 +28,7 @@ import me.zhanghai.android.files.compat.isSingleLineCompat
 import me.zhanghai.android.files.databinding.FileItemGridBinding
 import me.zhanghai.android.files.databinding.FileItemListBinding
 import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.file.asFileSize
 import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.file.iconRes
@@ -37,13 +39,16 @@ import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.ui.AnimatedListAdapter
 import me.zhanghai.android.files.ui.CheckableForegroundLinearLayout
 import me.zhanghai.android.files.ui.CheckableItemBackground
+import me.zhanghai.android.files.util.Loading
+import me.zhanghai.android.files.util.getQuantityString
 import me.zhanghai.android.files.util.isMaterial3Theme
 import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.valueCompat
 import java.util.Locale
 
 class FileListAdapter(
-    private val listener: Listener
+    private val listener: Listener,
+    scope: CoroutineScope
 ) : AnimatedListAdapter<FileItem, FileListAdapter.ViewHolder>(CALLBACK), PopupTextProvider {
     private var isSearching = false
 
@@ -78,6 +83,10 @@ class FileListAdapter(
     private val selectedFiles = fileItemSetOf()
 
     private val filePositionMap = mutableMapOf<Path, Int>()
+
+    private val directoryContentsLoader = DirectoryContentsLoader(scope) { path ->
+        filePositionMap[path]?.let { notifyItemChanged(it, PAYLOAD_DIRECTORY_CONTENTS_CHANGED) }
+    }
 
     private lateinit var _nameEllipsize: TextUtils.TruncateAt
     var nameEllipsize: TextUtils.TruncateAt
@@ -144,6 +153,7 @@ class FileListAdapter(
     }
 
     override fun clear() {
+        directoryContentsLoader.clear()
         super.clear()
 
         rebuildFilePositionMap()
@@ -157,9 +167,24 @@ class FileListAdapter(
     fun replaceListAndIsSearching(list: List<FileItem>, isSearching: Boolean) {
         val clear = this.isSearching != isSearching
         this.isSearching = isSearching
+        if (clear) {
+            directoryContentsLoader.clear()
+        }
+        directoryContentsLoader.retain(
+            list.filter { it.attributes.isDirectory }.mapTo(mutableSetOf()) { it.path }
+        )
         val sortedList = if (!isSearching) list.sortedWith(sortOptions.createComparator()) else list
         super.replace(sortedList, clear)
         rebuildFilePositionMap()
+    }
+
+    fun invalidateDirectoryContents() {
+        directoryContentsLoader.clear()
+        for (index in 0..<itemCount) {
+            if (getItem(index).attributes.isDirectory) {
+                notifyItemChanged(index, PAYLOAD_DIRECTORY_CONTENTS_CHANGED)
+            }
+        }
     }
 
     private fun rebuildFilePositionMap() {
@@ -233,6 +258,9 @@ class FileListAdapter(
             }
         }
         if (payloads.isNotEmpty()) {
+            if (PAYLOAD_DIRECTORY_CONTENTS_CHANGED in payloads) {
+                bindDescription(holder, file)
+            }
             return
         }
         bindViewHolderAnimation(holder)
@@ -318,18 +346,7 @@ class FileListAdapter(
             }
         }
         holder.nameText.text = file.name
-        holder.descriptionText?.text = if (file.isCryptomatorVault) {
-            holder.itemView.context.getString(R.string.cryptomator_vault)
-        } else if (isDirectory) {
-            null
-        } else {
-            val context = holder.descriptionText!!.context
-            val lastModificationTime = attributes.lastModifiedTime().toInstant()
-                .formatShort(context)
-            val size = attributes.fileSize.formatHumanReadable(context)
-            val descriptionSeparator = context.getString(R.string.file_item_description_separator)
-            listOf(lastModificationTime, size).joinToString(descriptionSeparator)
-        }
+        bindDescription(holder, file)
         val isArchivePath = path.isArchivePath
         menu.findItem(R.id.action_copy)
             .setTitle(if (isArchivePath) R.string.file_item_action_extract else R.string.copy)
@@ -394,6 +411,44 @@ class FileListAdapter(
         }
     }
 
+    private fun bindDescription(holder: ViewHolder, file: FileItem) {
+        if (file.isCryptomatorVault) {
+            holder.descriptionText.setText(R.string.cryptomator_vault)
+            return
+        }
+        if (!file.attributes.isDirectory && holder.directoryThumbnailImage != null) {
+            holder.descriptionText.text = null
+            return
+        }
+        val context = holder.descriptionText.context
+        val attributes = file.attributes
+        val lastModificationTime = attributes.lastModifiedTime().toInstant().formatShort(context)
+        val separator = context.getString(R.string.file_item_description_separator)
+        val description = if (attributes.isDirectory) {
+            val state = directoryContentsLoader.load(file.path)
+            val contents = state.value
+            if (contents != null) {
+                val size = contents.size.asFileSize().formatHumanReadable(context)
+                val count = context.getQuantityString(
+                    R.plurals.file_list_subtitle_file_count_format,
+                    contents.fileCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                    contents.fileCount
+                )
+                val contentsSeparator = if (holder.directoryThumbnailImage != null) "\n" else separator
+                "$size$contentsSeparator$count\n$lastModificationTime"
+            } else {
+                val status = context.getString(
+                    if (state is Loading) R.string.loading else R.string.unknown
+                )
+                "$status\n$lastModificationTime"
+            }
+        } else {
+            listOf(lastModificationTime, attributes.fileSize.formatHumanReadable(context))
+                .joinToString(separator)
+        }
+        holder.descriptionText.text = description
+    }
+
     override fun getPopupText(view: View, position: Int): CharSequence {
         val file = getItem(position)
         return when (sortOptions.by) {
@@ -410,6 +465,7 @@ class FileListAdapter(
 
     companion object {
         private val PAYLOAD_STATE_CHANGED = Any()
+        private val PAYLOAD_DIRECTORY_CONTENTS_CHANGED = Any()
 
         private val CALLBACK = object : DiffUtil.ItemCallback<FileItem>() {
             override fun areItemsTheSame(oldItem: FileItem, newItem: FileItem): Boolean =
@@ -432,7 +488,7 @@ class FileListAdapter(
         val appIconBadgeImage: ImageView,
         val badgeImage: ImageView,
         val nameText: TextView,
-        val descriptionText: TextView?,
+        val descriptionText: TextView,
         val menuButton: ImageButton
     ) : RecyclerView.ViewHolder(root) {
         constructor(binding: FileItemListBinding) : this(
@@ -463,7 +519,7 @@ class FileListAdapter(
             binding.appIconBadgeImage,
             binding.badgeImage,
             binding.nameText,
-            null,
+            binding.descriptionText,
             binding.menuButton
         )
 

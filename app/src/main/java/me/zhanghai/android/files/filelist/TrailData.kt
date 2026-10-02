@@ -7,14 +7,19 @@ package me.zhanghai.android.files.filelist
 
 import android.os.Parcelable
 import java8.nio.file.Path
+import kotlinx.parcelize.Parcelize
+import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.util.ParcelableListParceler
+import me.zhanghai.android.files.util.ParcelableState
 
+@Parcelize
 class TrailData private constructor(
-    val trail: List<Path>,
+    val trail: @WriteWith<ParcelableListParceler> List<Path>,
     private val states: MutableList<Parcelable?>,
     val currentIndex: Int
-) {
+) : ParcelableState {
     fun navigateTo(lastState: Parcelable, path: Path): TrailData {
         val newTrail = createTrail(path)
         val newStates = mutableListOf<Parcelable?>()
@@ -54,6 +59,22 @@ class TrailData private constructor(
 
     val currentPath: Path
         get() = trail[currentIndex]
+
+    /** Returns an independent copy, optionally recording the visible list's current scroll state. */
+    fun snapshot(currentState: Parcelable? = null): TrailData {
+        val snapshotStates = states.toMutableList()
+        if (currentState != null) {
+            snapshotStates[currentIndex] = currentState
+        }
+        return TrailData(trail.toList(), snapshotStates, currentIndex)
+    }
+
+    /** Records the visible list's current scroll state without changing the trail or its index. */
+    fun saveScrollState(currentState: Parcelable?) {
+        if (currentState != null) {
+            states[currentIndex] = currentState
+        }
+    }
 
     companion object {
         fun of(path: Path): TrailData {

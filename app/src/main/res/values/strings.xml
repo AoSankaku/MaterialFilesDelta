@@ -265,6 +265,14 @@
     <string name="file_create_directory_title">New folder</string>
 
     <string name="file_list_title">Files</string>
+    <string name="file_pane_title_format">%1$d/%2$d · %3$s</string>
+    <string name="file_pane_menu_title_format">%1$d. %2$s</string>
+    <string name="file_pane_switch">Switch folder pane</string>
+    <string name="file_pane_add">New pane</string>
+    <string name="file_pane_close">Close pane</string>
+    <string name="file_pane_close_description_format">Close pane %1$d: %2$s</string>
+    <string name="file_pane_close_confirm_title">Close pane?</string>
+    <string name="file_pane_close_confirm_message_format">Close “%1$s”? The folder and its files will remain on your device.</string>
     <plurals name="file_list_title_open_file">
         <item quantity="one">Select a file</item>
         <item quantity="other">Select files</item>

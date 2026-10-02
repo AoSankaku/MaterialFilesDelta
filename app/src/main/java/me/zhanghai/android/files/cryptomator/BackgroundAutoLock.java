@@ -23,18 +23,39 @@ final class BackgroundAutoLock {
     }
 
     void leaveApp(long timeoutMillis) {
+        leaveAppAt(elapsedClock.getAsLong(), timeoutMillis);
+    }
+
+    void leaveAppAt(long backgroundAt, long timeoutMillis) {
+        if (timeoutMillis < 0 || timeoutMillis > MAX_DELAY_MILLIS || backgroundAt < 0) {
+            throw new IllegalArgumentException("Unsupported background deadline");
+        }
+        cancel();
+        deadline = backgroundAt > Long.MAX_VALUE - timeoutMillis
+                ? Long.MAX_VALUE : backgroundAt + timeoutMillis;
+        long remaining = deadline - elapsedClock.getAsLong();
+        if (remaining <= 0) {
+            expireIfDue();
+        } else {
+            handler.postDelayed(timerCheck, remaining);
+        }
+    }
+
+    /** A background settings change may shorten a deadline, but must never extend it. */
+    void shortenDeadline(long timeoutMillis) {
         if (timeoutMillis < 0 || timeoutMillis > MAX_DELAY_MILLIS) {
             throw new IllegalArgumentException("Unsupported background timeout");
         }
-        cancel();
-        if (timeoutMillis == 0) {
-            onLock.run();
-            return;
-        }
-
+        if (deadline == NO_DEADLINE) return;
         long now = elapsedClock.getAsLong();
-        deadline = now > Long.MAX_VALUE - timeoutMillis ? Long.MAX_VALUE : now + timeoutMillis;
-        handler.postDelayed(timerCheck, timeoutMillis);
+        long candidate = timeoutMillis == 0 ? now
+                : now > Long.MAX_VALUE - timeoutMillis ? Long.MAX_VALUE : now + timeoutMillis;
+        if (candidate < deadline) {
+            deadline = candidate;
+            handler.removeCallbacks(timerCheck);
+            handler.postDelayed(timerCheck, Math.max(0L, deadline - now));
+            expireIfDue();
+        }
     }
 
     /** Cancels the deadline on return, or locks first if the elapsed-time deadline has passed. */

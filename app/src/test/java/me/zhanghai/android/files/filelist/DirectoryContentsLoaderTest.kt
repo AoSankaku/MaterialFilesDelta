@@ -139,7 +139,14 @@ class DirectoryContentsLoaderTest {
     private fun emptyDirectory(): Pair<Path, FileSystemProvider> {
         val path = mock(Path::class.java)
         val fileSystem = mock(FileSystem::class.java)
-        val provider = mock(FileSystemProvider::class.java)
+        val provider = mock(FileSystemProvider::class.java) { invocation ->
+            if (invocation.method.name == "readAttributes") {
+                throw IOException("No vault markers in this empty-directory fixture")
+            }
+            org.mockito.Mockito.RETURNS_DEFAULTS.answer(invocation)
+        }
+        org.mockito.Mockito.doThrow(UnsupportedOperationException("No real path for a fixture"))
+            .`when`(path).toRealPath()
         `when`(path.fileSystem).thenReturn(fileSystem)
         `when`(fileSystem.provider()).thenReturn(provider)
         `when`(provider.newDirectoryStream(eq(path), any())).thenAnswer {

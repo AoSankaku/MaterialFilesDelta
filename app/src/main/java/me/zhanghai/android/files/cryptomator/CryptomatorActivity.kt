@@ -14,7 +14,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.InputType
@@ -49,7 +48,7 @@ import org.deltavault.core.VaultSession
 import org.deltavault.core.VaultStream
 
 /** Fixed-root Cryptomator UI. It never persists decrypted view state or credentials. */
-class CryptomatorActivity : AppActivity() {
+class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
     companion object {
         private const val IMPORT_REQUEST = 100
         private const val TREE_REQUEST = 101
@@ -67,9 +66,11 @@ class CryptomatorActivity : AppActivity() {
     private val connectionGate = Any()
     private val trackedPlaintext = Collections.newSetFromMap(IdentityHashMap<ByteArray, Boolean>())
     private val trackedPasswords = Collections.newSetFromMap(IdentityHashMap<CharArray, Boolean>())
-    private val autoLock = BackgroundAutoLock(main, SystemClock::elapsedRealtime) { lock(false) }
 
+    private lateinit var sessionOwner: CryptomatorSessions
     private lateinit var autoLockSettings: AutoLockSettings
+    private var sessionEntry: CryptomatorSessions.Entry? = null
+    private var detachedForPaneReturn = false
     private lateinit var views: SecureViews
     private var root: Path? = null
     private var expectedTreeUri: Uri? = null
@@ -96,14 +97,16 @@ class CryptomatorActivity : AppActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(null)
+        sessionOwner = CryptomatorSessions.get(application)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (session != null) {
-                    if (busy) lock(true)
+                    if (busy) error("処理中は別ペインへ戻れません。")
                     else if (parents.isNotEmpty()) {
                         currentDirectoryId = parents.removeAt(parents.lastIndex)
+                        saveNavigation()
                         refresh()
-                    } else lock(true)
+                    } else returnToFileBrowser()
                 } else finish()
             }
         })
@@ -123,14 +126,30 @@ class CryptomatorActivity : AppActivity() {
             return
         }
         initializeStorageAccess(root!!)
-        showLocked()
+        val retained = sessionOwner.attach(root!!, this)
+        if (retained != null && selectedTreeUri != null) {
+            sessionEntry = retained
+            session = retained.session
+            store = retained.store
+            currentDirectoryId = retained.currentDirectoryId()
+            parents.clear()
+            parents.addAll(retained.parents())
+            refresh()
+        } else {
+            if (retained != null) sessionOwner.revoke(retained, false)
+            showLocked()
+        }
+    }
+
+    override fun onSessionRevoked(entry: CryptomatorSessions.Entry) {
+        if (sessionEntry === entry) lock(false, sessionAlreadyRevoked = true)
     }
 
     override fun onStart() {
         super.onStart()
         stopped = false
-        // Enforce the elapsed deadline before retaining any decrypted viewer state.
-        autoLock.returnToApp()
+        // Enforce elapsed time before any pending work or viewer can expose decrypted content.
+        sessionEntry?.autoLock?.expireIfDue()
         val completion = pendingCompletion
         pendingCompletion = null
         completion?.let(::deliver)
@@ -147,26 +166,21 @@ class CryptomatorActivity : AppActivity() {
 
     override fun onStop() {
         stopped = true
-        var viewerFailed = false
         try {
             document?.setForeground(false)
         } catch (_: RuntimeException) {
-            viewerFailed = true
             lock(false)
         } catch (_: LinkageError) {
-            viewerFailed = true
             lock(false)
         } catch (_: OutOfMemoryError) {
-            viewerFailed = true
             lock(false)
         }
-        if (viewerFailed) autoLock.cancel()
-        else autoLock.leaveApp(autoLockSettings.seconds().toLong() * 1000L)
+        if (session == null && busy) lock(false)
         super.onStop()
     }
 
     override fun onDestroy() {
-        lock(false)
+        if (!detachedForPaneReturn) lock(false)
         importPickerDestination = null
         pendingImportUri = null
         pendingImportDestination = null
@@ -215,7 +229,7 @@ class CryptomatorActivity : AppActivity() {
     }
 
     private fun deliver(completion: Completion) {
-        autoLock.expireIfDue()
+        sessionEntry?.autoLock?.expireIfDue()
         if (completion.generation != epoch.get() || isFinishing || isDestroyed) {
             completion.discard()
         } else if (stopped) {
@@ -226,9 +240,74 @@ class CryptomatorActivity : AppActivity() {
         }
     }
 
+    private fun saveNavigation() {
+        sessionOwner.updateNavigation(sessionEntry, currentDirectoryId, parents)
+    }
+
+    /** Leaves this Activity while keeping only the encrypted-root session in process memory. */
+    private fun returnToFileBrowser() {
+        val entry = sessionEntry
+        if (entry == null || session == null || store == null) {
+            lock(false)
+            finish()
+            return
+        }
+        if (busy) {
+            error("処理中は別ペインへ戻れません。")
+            return
+        }
+        saveNavigation()
+        sessionOwner.detach(entry, this)
+        sessionEntry = null
+        detachedForPaneReturn = true
+
+        val input: InputStream?
+        val plaintext: List<ByteArray>
+        val passwords: List<CharArray>
+        synchronized(connectionGate) {
+            epoch.incrementAndGet()
+            input = importStream
+            importStream = null
+            importPlain = null
+            plaintext = ArrayList(trackedPlaintext)
+            trackedPlaintext.clear()
+            passwords = ArrayList(trackedPasswords)
+            trackedPasswords.clear()
+        }
+        busy = false
+        val pending = pendingCompletion
+        pendingCompletion = null
+        try { pending?.discard?.invoke() } catch (_: Exception) { }
+        val activeViewer = document
+        document = null
+        closeDocumentViewer(activeViewer)
+        val dialogs = listOfNotNull(documentDialog, dialog).distinct()
+        documentDialog = null
+        dialog = null
+        dialogs.forEach {
+            try { it.dismiss() } catch (_: RuntimeException) { } catch (_: LinkageError) { } catch (_: OutOfMemoryError) { }
+        }
+        try { input?.close() } catch (_: IOException) { }
+        plaintext.forEach { Arrays.fill(it, 0) }
+        passwords.forEach { Arrays.fill(it, '\u0000') }
+        // Drop all decrypted names and views before returning to the file panes.
+        session = null
+        store = null
+        currentDirectoryId = ""
+        parents.clear()
+        pendingImportUri = null
+        pendingImportDestination = null
+        importPickerDestination = null
+        status = null
+        content = null
+        root = null
+        setContentView(View(this))
+        finish()
+    }
+
     private fun whenStarted(action: () -> Unit) {
         main.post {
-            autoLock.expireIfDue()
+            sessionEntry?.autoLock?.expireIfDue()
             deliver(Completion(epoch.get(), action) {})
         }
     }
@@ -239,7 +318,10 @@ class CryptomatorActivity : AppActivity() {
         shell.addView(views.text("CRYPTOMATOR", 12, views.ACCENT))
         shell.addView(views.title(title))
         shell.addView(views.text(subtitle, 14, views.MUTED))
-        if (session != null) shell.addView(views.button("すべてロック", ::lockVisible))
+        if (session != null) {
+            shell.addView(views.button("別ペインへ戻る", ::returnToFileBrowser))
+            shell.addView(views.button("すべてロック", ::lockVisible))
+        }
         status = views.text(if (busy) "処理中…" else "", 14, views.MUTED)
         shell.addView(status)
         val scroll = ScrollView(this)
@@ -308,6 +390,7 @@ class CryptomatorActivity : AppActivity() {
             .setSingleChoiceItems(labels, selected) { shown, which ->
                 try {
                     autoLockSettings.setSeconds(choices[which])
+                    sessionOwner.updateTimeoutSeconds(choices[which])
                     shown.dismiss()
                     showLocked()
                 } catch (_: IOException) {
@@ -338,7 +421,7 @@ class CryptomatorActivity : AppActivity() {
                 if (epoch.get() != generation) throw IOException("The vault was locked.")
                 val grantedTree = uri ?: throw IOException("Missing vault folder permission")
                 val vaultDocumentId = documentId ?: throw IOException("Missing vault document ID")
-                val openedStore = LocalStore(SafDocumentTree(contentResolver, grantedTree, vaultDocumentId))
+                val openedStore = LocalStore(SafDocumentTree(application.contentResolver, grantedTree, vaultDocumentId))
                 candidate = openedStore
                 synchronized(connectionGate) {
                     if (epoch.get() != generation) throw IOException("The vault was locked.")
@@ -352,12 +435,28 @@ class CryptomatorActivity : AppActivity() {
                         Completion(
                             generation,
                             {
-                                session = successfulSession
-                                store = successfulStore
-                                currentDirectoryId = ""
-                                parents.clear()
-                                busy = false
-                                if (pendingImportUri != null) resumePendingImport() else refresh()
+                                val vaultRoot = root ?: throw IOException("Missing vault root")
+                                val entry = sessionOwner.create(
+                                    vaultRoot, successfulSession, successfulStore,
+                                    autoLockSettings.seconds(), this
+                                )
+                                if (entry == null) {
+                                    successfulStore.close()
+                                    successfulSession.close()
+                                    if (store === successfulStore) store = null
+                                    busy = false
+                                    showLocked()
+                                    error("保管庫セッションを開始できません。")
+                                } else {
+                                    sessionEntry = entry
+                                    session = entry.session
+                                    store = entry.store
+                                    currentDirectoryId = entry.currentDirectoryId()
+                                    parents.clear()
+                                    parents.addAll(entry.parents())
+                                    busy = false
+                                    if (pendingImportUri != null) resumePendingImport() else refresh()
+                                }
                             },
                             { successfulSession.close() }
                         )
@@ -460,6 +559,7 @@ class CryptomatorActivity : AppActivity() {
                 views.button("上のフォルダー") {
                     if (busy) return@button
                     currentDirectoryId = parents.removeAt(parents.lastIndex)
+                    saveNavigation()
                     refresh()
                 }
             )
@@ -484,6 +584,7 @@ class CryptomatorActivity : AppActivity() {
         if (node.directory) {
             parents.add(currentDirectoryId)
             currentDirectoryId = node.directoryId
+            saveNavigation()
             refresh()
         } else if (DocumentPreview.isPdf(node.name)) {
             perform({ it.openStream(node) }) { stream -> previewDocument(node, stream) }
@@ -812,11 +913,11 @@ class CryptomatorActivity : AppActivity() {
                     }
                 }
             },
-            done = { parents.clear(); currentDirectoryId = ""; refresh() }
+            done = { parents.clear(); currentDirectoryId = ""; saveNavigation(); refresh() }
         )
     }
 
-    private fun lock(visible: Boolean) {
+    private fun lock(visible: Boolean, sessionAlreadyRevoked: Boolean = false) {
         val activeStore: LocalStore?
         val input: InputStream?
         val plaintext: List<ByteArray>
@@ -833,7 +934,9 @@ class CryptomatorActivity : AppActivity() {
             passwords = ArrayList(trackedPasswords)
             trackedPasswords.clear()
         }
-        autoLock.cancel()
+        val activeEntry = sessionEntry
+        sessionEntry = null
+        if (!sessionAlreadyRevoked) sessionOwner.revoke(activeEntry, false)
         busy = false
         val pending = pendingCompletion
         pendingCompletion = null
@@ -859,7 +962,10 @@ class CryptomatorActivity : AppActivity() {
         if (visible) Toast.makeText(this, "保管庫をロックしました。", Toast.LENGTH_SHORT).show()
     }
 
-    private fun lockVisible() = lock(true)
+    private fun lockVisible() {
+        lock(true)
+        sessionOwner.revokeAll(true)
+    }
 
     private fun dispose(result: Any?) {
         when (result) {

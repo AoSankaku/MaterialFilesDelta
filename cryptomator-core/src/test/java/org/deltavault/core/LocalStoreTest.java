@@ -3,11 +3,16 @@ package org.deltavault.core;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.ReadableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +74,40 @@ public class LocalStoreTest {
         assertTrue(tree.writtenDocumentNames.stream().anyMatch(name -> name.matches("[0-9a-f-]{36}\\.upload")));
         assertFalse(tree.children("root").stream().anyMatch(document -> document.name.endsWith(".upload")));
         store.close();
+    }
+
+    @Test public void streamedPutPublishesVerifiedCiphertextAboveTheLegacyBound() throws Exception {
+        MemoryTree tree = new MemoryTree();
+        tree.changeIdsOnRename = true;
+        LocalStore store = new LocalStore(tree);
+        byte[] ciphertext = new byte[17 * 1024 * 1024 + 113];
+        for (int i = 0; i < ciphertext.length; i++) ciphertext[i] = (byte) (i * 17 + i / 97);
+
+        store.putStream("large.c9r", Channels.newChannel(new ByteArrayInputStream(ciphertext)), ciphertext.length);
+
+        assertArrayEquals(ciphertext, tree.dataAt("root", "large.c9r"));
+        assertTrue(tree.createdNames.stream().anyMatch(name -> name.matches("[0-9a-f-]{36}\\.upload")));
+        assertFalse(tree.children("root").stream().anyMatch(document -> document.name.endsWith(".upload")));
+        Arrays.fill(ciphertext, (byte) 0);
+        store.close();
+    }
+
+    @Test public void streamedPutRejectsSizeMismatchOrCorruptedStageAndRemovesOnlyItsStage() throws Exception {
+        MemoryTree sizeTree = new MemoryTree();
+        LocalStore sizeStore = new LocalStore(sizeTree);
+        assertThrows(IOException.class, () -> sizeStore.putStream("too-long.c9r",
+                Channels.newChannel(new ByteArrayInputStream(bytes("more"))), 3));
+        assertTrue(sizeTree.children("root").isEmpty());
+        sizeStore.close();
+
+        MemoryTree corruptTree = new MemoryTree();
+        corruptTree.truncateNextStreamWrite = true;
+        LocalStore corruptStore = new LocalStore(corruptTree);
+        assertThrows(IOException.class, () -> corruptStore.putStream("corrupt.c9r",
+                Channels.newChannel(new ByteArrayInputStream(bytes("ciphertext"))), 10));
+        assertNull(corruptTree.dataAtOrNull("root", "corrupt.c9r"));
+        assertTrue(corruptTree.children("root").isEmpty());
+        corruptStore.close();
     }
 
     @Test public void providerAutoRenameDuringStageCreationIsRejectedAndOwnedDocumentRemoved() throws Exception {
@@ -276,6 +315,7 @@ public class LocalStoreTest {
         String failRenameToName;
         String throwAfterRenameName;
         boolean throwAfterAnyRename;
+        boolean truncateNextStreamWrite;
         Runnable afterNextRename;
 
         MemoryTree() { nodes.put("root", new Node("root", "", true, null)); }
@@ -329,6 +369,38 @@ public class LocalStoreTest {
             if (node == null || node.directory) throw new IOException("not a file");
             writtenDocumentNames.add(node.name);
             node.data = ciphertext.clone();
+        }
+
+        @Override public void write(String id, ReadableByteChannel ciphertext, long size) throws IOException {
+            requireOpen();
+            Node node = nodes.get(id);
+            if (node == null || node.directory) throw new IOException("not a file");
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            try {
+                ByteBuffer target = ByteBuffer.wrap(buffer);
+                while (true) {
+                    target.clear();
+                    int count = ciphertext.read(target);
+                    if (count < 0) break;
+                    if (count == 0) continue;
+                    output.write(buffer, 0, count);
+                }
+                byte[] bytes = output.toByteArray();
+                try {
+                    if (truncateNextStreamWrite) {
+                        truncateNextStreamWrite = false;
+                        node.data = Arrays.copyOf(bytes, Math.max(0, bytes.length - 1));
+                    } else {
+                        node.data = bytes.clone();
+                    }
+                } finally {
+                    Arrays.fill(bytes, (byte) 0);
+                    writtenDocumentNames.add(node.name);
+                }
+            } finally {
+                Arrays.fill(buffer, (byte) 0);
+            }
         }
 
         @Override public LocalStore.Document create(String parentId, String name, boolean directory) throws IOException {

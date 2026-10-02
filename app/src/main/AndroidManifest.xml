@@ -68,6 +68,12 @@
             android:process=":cryptomator_preview"
             android:stopWithTask="true" />
         <activity
+            android:name=".cryptomator.CryptomatorCreateActivity"
+            android:exported="false" />
+        <activity
+            android:name=".viewer.video.VideoPreviewActivity"
+            android:exported="false" />
+        <activity
             android:name=".cryptomator.CryptomatorActivity"
             android:excludeFromRecents="true"
             android:exported="false"

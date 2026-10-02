@@ -3,6 +3,8 @@ package org.deltavault.core;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.ReadableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -22,6 +24,7 @@ import java.util.regex.Pattern;
 public final class LocalStore implements RemoteStore {
     private static final int MAX_LIST_ENTRIES = 10_000;
     private static final int MAX_CIPHERTEXT_BYTES = 17 * 1024 * 1024;
+    private static final long MAX_STREAM_CIPHERTEXT_BYTES = 1L << 40;
     private static final int MAX_BASENAME_BYTES = 255;
     private static final int MAX_BACKUP_SOURCE_BYTES = 220;
     private static final int BACKUP_SUFFIX_BYTES = 24; // "." + 16 hex + ".backup"
@@ -47,6 +50,10 @@ public final class LocalStore implements RemoteStore {
         String rootId();
         List<Document> children(String id) throws IOException;
         InputStream read(String id) throws IOException;
+        /** Consumes exactly size bytes and EOF into the existing staged document. */
+        default void write(String id, ReadableByteChannel ciphertext, long size) throws IOException {
+            throw new IOException("This folder provider does not support streamed writes");
+        }
         default Reader openReader(String id) throws IOException {
             throw new IOException("This folder provider does not support seekable files");
         }
@@ -210,6 +217,58 @@ public final class LocalStore implements RemoteStore {
         }
     }
 
+    /** Creates a large ciphertext object through a verified, same-folder upload stage. */
+    @Override public void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
+        ensureOpen();
+        validatePath(path, false);
+        if (ciphertext == null || ciphertextSize < 0 || ciphertextSize > MAX_STREAM_CIPHERTEXT_BYTES) {
+            throw new IOException("Invalid or oversized ciphertext stream");
+        }
+        mutationGate.lock();
+        try {
+            ensureOpen();
+            String parentPath = parentPath(path);
+            String basename = basename(path);
+            Document parent = parentPath.isEmpty() ? new Document(rootId, "", true) : resolve(parentPath, true);
+            if (!parent.directory) throw new IOException("The requested parent is not a folder.");
+            List<Document> before = children(parent.id);
+            if (findByName(before, basename) != null) throw new IOException("An entry with this name already exists.");
+
+            String stageName = UUID.randomUUID().toString() + ".upload";
+            Document stage = createOwned(parent.id, stageName, false, children(parent.id));
+            boolean published = false;
+            String sourceDigest = null;
+            try {
+                sourceDigest = writeStreamAndVerify(stage.id, ciphertext, ciphertextSize);
+                ensureOpen();
+                if (findByName(children(parent.id), basename) != null) {
+                    throw new IOException("The destination already exists.");
+                }
+                String expectedEtag = etagForDigest(sourceDigest);
+                try {
+                    stage = renameExact(parent.id, stage, basename);
+                    published = true;
+                } catch (RenameFailure renameFailure) {
+                    Document completed = findPublishedCipher(parent.id, basename, expectedEtag, renameFailure, ciphertextSize);
+                    if (completed == null) throw renameFailure;
+                    stage = completed;
+                    published = true;
+                }
+            } catch (IOException | RuntimeException failure) {
+                if (!published && failure instanceof RenameFailure renameFailure
+                        && renameFailure.actual != null && !renameFailure.actual.directory
+                        && sourceDigest != null && etagForDigest(sourceDigest).equals(safeDigest(renameFailure.actual.id, failure, ciphertextSize))) {
+                    stage = renameFailure.actual;
+                }
+                if (!published) deleteOwned(stage.id, failure);
+                if (failure instanceof IOException io) throw io;
+                throw new IOException("Local storage operation failed.", failure);
+            }
+        } finally {
+            mutationGate.unlock();
+        }
+    }
+
     @Override public void mkdir(String path) throws IOException {
         ensureOpen();
         validatePath(path, true);
@@ -317,6 +376,24 @@ public final class LocalStore implements RemoteStore {
         finally { Arrays.fill(copy, (byte) 0); }
         ensureOpen();
         if (!digest(stage.id).equals(digest(ciphertext))) throw new IOException("The staged encrypted file did not match the bytes written.");
+    }
+
+    private String writeStreamAndVerify(String id, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
+        ensureOpen();
+        DigestingChannel input = new DigestingChannel(ciphertext, ciphertextSize);
+        try {
+            tree.write(id, input, ciphertextSize);
+            input.requireComplete();
+            ensureOpen();
+            String sourceDigest = input.digest();
+            String stagedDigest = digest(id, ciphertextSize, true);
+            if (!sourceDigest.equals(stagedDigest)) {
+                throw new IOException("The staged encrypted file did not match the streamed bytes.");
+            }
+            return sourceDigest;
+        } finally {
+            input.close();
+        }
     }
 
     private Document createOwned(String parentId, String requestedName, boolean directory, List<Document> before) throws IOException {
@@ -484,6 +561,10 @@ public final class LocalStore implements RemoteStore {
     }
 
     private String digest(String id) throws IOException {
+        return digest(id, MAX_CIPHERTEXT_BYTES, false);
+    }
+
+    private String digest(String id, long maxBytes, boolean requireExactSize) throws IOException {
         ensureOpen();
         MessageDigest digest = sha256();
         InputStream stream = tree.read(id);
@@ -495,13 +576,14 @@ public final class LocalStore implements RemoteStore {
             int count;
             while ((count = input.read(buffer)) != -1) {
                 ensureOpen();
-                if (count > MAX_CIPHERTEXT_BYTES - total) throw new IOException("The encrypted file exceeds the supported size limit.");
+                if (count > maxBytes - total) throw new IOException("The encrypted file exceeds the supported size limit.");
                 if (count > 0) {
                     digest.update(buffer, 0, count);
                     total += count;
                 }
             }
             ensureOpen();
+            if (requireExactSize && total != maxBytes) throw new IOException("The staged encrypted file has an unexpected size.");
             return Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest());
         } finally {
             Arrays.fill(buffer, (byte) 0);
@@ -517,12 +599,29 @@ public final class LocalStore implements RemoteStore {
         catch (IOException | RuntimeException e) { failure.addSuppressed(e); return null; }
     }
 
+    private String safeDigest(String id, Throwable failure, long exactSize) {
+        try { return etagForDigest(digest(id, exactSize, true)); }
+        catch (IOException | RuntimeException e) { failure.addSuppressed(e); return null; }
+    }
+
     private Document findPublishedCipher(String parentId, String name, String expectedEtag, RenameFailure failure) {
         Document candidate = failure.actual;
         try {
             if (candidate == null || !name.equals(candidate.name)) candidate = findByName(children(parentId), name);
             if (candidate != null && !candidate.directory && name.equals(candidate.name)
                     && expectedEtag.equals(safeDigest(candidate.id, failure))) return candidate;
+        } catch (IOException | RuntimeException lookupFailure) {
+            failure.addSuppressed(lookupFailure);
+        }
+        return null;
+    }
+
+    private Document findPublishedCipher(String parentId, String name, String expectedEtag, RenameFailure failure, long exactSize) {
+        Document candidate = failure.actual;
+        try {
+            if (candidate == null || !name.equals(candidate.name)) candidate = findByName(children(parentId), name);
+            if (candidate != null && !candidate.directory && name.equals(candidate.name)
+                    && expectedEtag.equals(safeDigest(candidate.id, failure, exactSize))) return candidate;
         } catch (IOException | RuntimeException lookupFailure) {
             failure.addSuppressed(lookupFailure);
         }
@@ -599,6 +698,82 @@ public final class LocalStore implements RemoteStore {
         WipingOutput(int capacity) { super(Math.max(0, capacity)); }
         byte[] copyBytes() { return Arrays.copyOf(buf, count); }
         void wipe() { Arrays.fill(buf, (byte) 0); reset(); }
+    }
+
+    /** Bounded adapter that hashes bytes as a provider consumes them and validates exact EOF. */
+    private final class DigestingChannel implements ReadableByteChannel {
+        private final ReadableByteChannel source;
+        private final long expectedSize;
+        private final byte[] buffer = new byte[8192];
+        private final MessageDigest digest = sha256();
+        private long total;
+        private int zeroReads;
+        private boolean eof;
+        private boolean closed;
+
+        DigestingChannel(ReadableByteChannel source, long expectedSize) {
+            this.source = source;
+            this.expectedSize = expectedSize;
+        }
+
+        @Override public int read(ByteBuffer destination) throws IOException {
+            ensureOpen();
+            if (closed) throw new IOException("Stream is closed.");
+            if (!destination.hasRemaining()) return 0;
+            if (eof) return -1;
+            ByteBuffer scratch = ByteBuffer.wrap(buffer);
+            scratch.clear();
+            if (total == expectedSize) {
+                scratch.limit(1);
+                int count = source.read(scratch);
+                if (count < 0) {
+                    eof = true;
+                    zeroReads = 0;
+                    return -1;
+                }
+                ensureOpen();
+                if (count == 0) {
+                    if (++zeroReads > 64) throw new IOException("Ciphertext stream made no progress.");
+                    return 0;
+                }
+                throw new IOException("Ciphertext stream exceeded its declared size.");
+            }
+            int allowed = (int) Math.min((long) Math.min(destination.remaining(), buffer.length), expectedSize - total);
+            scratch.limit(allowed);
+            int count = source.read(scratch);
+            if (count < 0) {
+                eof = true;
+                zeroReads = 0;
+                return -1;
+            }
+            ensureOpen();
+            if (count == 0) {
+                if (++zeroReads > 64) throw new IOException("Ciphertext stream made no progress.");
+                return 0;
+            }
+            zeroReads = 0;
+            digest.update(buffer, 0, count);
+            destination.put(buffer, 0, count);
+            total += count;
+            ensureOpen();
+            return count;
+        }
+
+        void requireComplete() throws IOException {
+            if (closed || total != expectedSize || !eof) throw new IOException("Ciphertext stream was not consumed exactly.");
+        }
+
+        String digest() {
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest());
+        }
+
+        @Override public boolean isOpen() { return !closed; }
+
+        @Override public void close() {
+            if (closed) return;
+            closed = true;
+            Arrays.fill(buffer, (byte) 0);
+        }
     }
 
     private static final class RenameFailure extends IOException {

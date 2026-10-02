@@ -50,6 +50,23 @@ class DirectoryContentsTest {
     }
 
     @Test
+    fun vaultsAreExcludedFromOrdinaryFolderStatistics() {
+        val fs = DirectoryContentsTestFileSystem()
+        val root = fs.directory("root")
+        val ordinary = fs.file("ordinary", size = 7)
+        val vault = fs.directory("vault")
+        val marker = fs.file("vault.cryptomator", size = 20)
+        val ciphertext = fs.file("ciphertext.c9r", size = 100)
+        fs.setChildren(root, ordinary, vault)
+        fs.setChildren(vault, marker, ciphertext)
+
+        assertEquals(DirectoryContents(1, 7), root.readDirectoryContents())
+        assertFalse(fs.openedDirectories.contains(vault))
+        assertEquals(DirectoryContents(0, 0), vault.readDirectoryContents())
+        assertFalse(fs.openedDirectories.contains(vault))
+    }
+
+    @Test
     fun doesNotFollowDescendantSymbolicLinkCycle() {
         val fileSystem = DirectoryContentsTestFileSystem()
         val root = fileSystem.directory("root")
@@ -160,6 +177,7 @@ internal class DirectoryContentsTestFileSystem {
 
     private val attributes = mutableMapOf<Path, BasicFileAttributes>()
     private val children = mutableMapOf<Path, List<Path>>()
+    private val resolvedPaths = mutableMapOf<Pair<Path, String>, Path>()
     private val directoryFailures = mutableMapOf<Path, IOException>()
     val openedDirectories = mutableListOf<Path>()
     var beforeReadAttributes: ((Path) -> Unit)? = null
@@ -198,6 +216,15 @@ internal class DirectoryContentsTestFileSystem {
             Mockito.doThrow(UnsupportedOperationException("toRealPath is unavailable"))
                 .`when`(path).toRealPath()
             Mockito.`when`(path.toString()).thenReturn(name)
+            Mockito.`when`(path.resolve(Mockito.anyString())).thenAnswer { invocation ->
+                val childName = invocation.getArgument<String>(0)
+                children[path]?.firstOrNull { it.toString() == childName } ?:
+                    resolvedPaths.getOrPut(path to childName) {
+                        Mockito.mock(Path::class.java).also {
+                            Mockito.`when`(it.fileSystem).thenReturn(fileSystem)
+                        }
+                    }
+            }
             attributes[path] = fileAttributes
         }
 

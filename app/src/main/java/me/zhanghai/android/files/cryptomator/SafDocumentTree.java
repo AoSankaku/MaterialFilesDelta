@@ -21,9 +21,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.FileDescriptor;
+import java.nio.ByteBuffer;
+import java.nio.channels.ReadableByteChannel;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
+import java8.nio.file.Path;
 import java.util.Set;
 
 /** Accesses only ciphertext and format metadata through the selected SAF tree grant. */
@@ -36,12 +42,22 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     private final Uri tree;
     private final String root;
     private final String grantRoot;
+    private final boolean writableRoot;
+    private final Map<String, Path> sourcePaths;
     private final CancellationSignal cancellation = new CancellationSignal();
     private final Object gate = new Object();
     private final Set<Closeable> streams = new HashSet<>();
     private volatile boolean closed;
 
     SafDocumentTree(ContentResolver resolver, Uri tree, String vaultRoot) throws IOException {
+        this(resolver, tree, vaultRoot, true, null);
+    }
+
+    /** Source scopes reject aliases using separately supplied paths, never interpreted document IDs. */
+    SafDocumentTree(ContentResolver resolver, Uri tree, String vaultRoot,
+                    boolean writableRoot, Path sourceRootPath) throws IOException {
+        this.writableRoot = writableRoot;
+        this.sourcePaths = sourceRootPath == null ? null : new HashMap<>();
         if (tree == null || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree)
                 || tree.getAuthority() == null || tree.getQuery() != null || tree.getFragment() != null) {
             throw new IOException("有効な保管庫フォルダーを選択してください。");
@@ -49,6 +65,11 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         this.resolver = resolver; this.tree = tree; grantRoot = DocumentsContract.getTreeDocumentId(tree);
         if (vaultRoot == null || vaultRoot.isEmpty()) throw new IOException("Invalid vault folder.");
         root = vaultRoot;
+        if (sourceRootPath != null) {
+            if (writableRoot) throw new IOException("Plaintext source scopes must be read-only.");
+            SourcePathChecks.requireDocument(sourceRootPath, true);
+            sourcePaths.put(root, sourceRootPath.toAbsolutePath().normalize());
+        }
         // A vault may be nested in a granted tree; prove that it is inside the grant where the API supports it.
         if (Build.VERSION.SDK_INT < 29 && !root.equals(grantRoot)) {
             throw new IOException("On this Android version, select the vault itself as the granted folder.");
@@ -71,7 +92,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
             // Query only after MainActivity has registered this cancellable connection.
             Record rootRecord = record(root);
             if (!rootRecord.document.directory) throw new IOException("保管庫のフォルダーを選択してください。");
-            requireFlag(rootRecord, DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE);
+            if (writableRoot) requireFlag(rootRecord, DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE);
         }
         documentUri(id);
         List<LocalStore.Document> result = new ArrayList<>();
@@ -85,6 +106,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
                 if ((record.flags & DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT) != 0) {
                     throw new IOException("Virtual documents are not supported in a Cryptomator vault.");
                 }
+                registerSourceChild(id, record.document);
                 result.add(record.document);
             }
             return result;
@@ -176,6 +198,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     }
 
     @Override public void write(String id, byte[] ciphertext) throws IOException {
+        requireWritableScope();
         Record record = record(id);
         if (record.document.directory || (record.flags & DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT) != 0) {
             throw new IOException("ファイルの保存先が不正です。");
@@ -196,7 +219,52 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         } catch (RuntimeException e) { throw providerFailure(e); }
     }
 
+    /** Writes only LocalStore's owned staging document, with bounded ciphertext memory. */
+    @Override public void write(String id, ReadableByteChannel ciphertext, long expectedSize) throws IOException {
+        requireWritableScope();
+        if (expectedSize < 0) throw new IOException("Invalid ciphertext size.");
+        Record record = record(id);
+        if (record.document.directory || (record.flags & DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT) != 0) {
+            throw new IOException("ファイルの保存先が不正です。");
+        }
+        requireFlag(record, DocumentsContract.Document.FLAG_SUPPORTS_WRITE);
+        byte[] bytes = new byte[8192];
+        try (AssetFileDescriptor descriptor = resolver.openAssetFileDescriptor(documentUri(id), "wt", cancellation)) {
+            if (descriptor == null) throw new IOException("ファイルを書き込めません。");
+            try (OutputStream output = descriptor.createOutputStream()) {
+                track(output);
+                try {
+                    ByteBuffer buffer = ByteBuffer.wrap(bytes);
+                    long written = 0;
+                    int idleReads = 0;
+                    while (true) {
+                        ensureOpen();
+                        buffer.clear();
+                        int count = ciphertext.read(buffer);
+                        ensureOpen();
+                        if (count < 0) break;
+                        if (count == 0) {
+                            if (++idleReads > 64) throw new IOException("Ciphertext stream made no progress.");
+                            continue;
+                        }
+                        idleReads = 0;
+                        if (count > expectedSize - written) throw new IOException("Ciphertext exceeds its declared size.");
+                        output.write(bytes, 0, count);
+                        written += count;
+                        Arrays.fill(bytes, (byte) 0);
+                    }
+                    if (written != expectedSize) throw new IOException("Ciphertext stream is truncated.");
+                    ensureOpen();
+                    output.flush();
+                } finally { untrack(output); }
+            }
+            ensureOpen();
+        } catch (RuntimeException e) { throw providerFailure(e); }
+        finally { Arrays.fill(bytes, (byte) 0); }
+    }
+
     @Override public LocalStore.Document create(String parentId, String name, boolean directory) throws IOException {
+        requireWritableScope();
         Record parent = record(parentId);
         if (!parent.document.directory) throw new IOException("保存先がフォルダーではありません。");
         requireFlag(parent, DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE);
@@ -209,6 +277,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     }
 
     @Override public LocalStore.Document rename(String id, String name) throws IOException {
+        requireWritableScope();
         requireFlag(record(id), DocumentsContract.Document.FLAG_SUPPORTS_RENAME);
         try {
             ensureOpen();
@@ -217,6 +286,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     }
 
     @Override public void delete(String id) throws IOException {
+        requireWritableScope();
         if (root.equals(id)) throw new IOException("保管庫ルートは削除できません。");
         requireFlag(record(id), DocumentsContract.Document.FLAG_SUPPORTS_DELETE);
         try {
@@ -231,8 +301,51 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         }
         return record(DocumentsContract.getDocumentId(uri)).document;
     }
+    private void requireWritableScope() throws IOException {
+        if (!writableRoot) throw new IOException("Plaintext source access is read-only.");
+    }
+
+    private void registerSourceChild(String parentId, LocalStore.Document document) throws IOException {
+        if (sourcePaths == null) return;
+        String name = document.name;
+        if (name.isEmpty() || name.equals(".") || name.equals("..") || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            throw new IOException("The source provider returned an unsafe filename.");
+        }
+        for (int i = 0; i < name.length(); i++) {
+            if (Character.isISOControl(name.charAt(i))) throw new IOException("The source provider returned an unsafe filename.");
+        }
+        Path parent;
+        synchronized (gate) {
+            ensureOpen();
+            parent = sourcePaths.get(parentId);
+        }
+        if (parent == null) throw new IOException("Unknown source folder identity.");
+        Path child = parent.resolve(name).toAbsolutePath().normalize();
+        if (!parent.equals(child.getParent())) throw new IOException("Source folder escape rejected.");
+        SourcePathChecks.requireDocument(child, document.directory);
+        synchronized (gate) {
+            ensureOpen();
+            Path previous = sourcePaths.get(document.id);
+            if (previous != null && !previous.equals(child)) throw new IOException("Repeated source document identity.");
+            sourcePaths.put(document.id, child);
+        }
+    }
+
+    private void checkSourcePath(String id) throws IOException {
+        if (sourcePaths == null) return;
+        Path path;
+        synchronized (gate) {
+            ensureOpen();
+            path = sourcePaths.get(id);
+        }
+        if (path == null) throw new IOException("Unknown source document identity.");
+        SourcePathChecks.requireUnaliased(path);
+        ensureOpen();
+    }
+
     private Uri documentUri(String id) throws IOException {
         ensureOpen();
+        checkSourcePath(id);
         Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
         // Document IDs are opaque: never turn them into filesystem paths or concatenate URLs.
         // Before API 29 the framework enforces the tree grant when these URIs are opened.
@@ -284,7 +397,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     private void untrack(Closeable stream) { synchronized (gate) { streams.remove(stream); } }
     @Override public void close() {
         List<Closeable> owned;
-        synchronized (gate) { closed = true; owned = new ArrayList<>(streams); streams.clear(); }
+        synchronized (gate) { closed = true; owned = new ArrayList<>(streams); streams.clear(); if (sourcePaths != null) sourcePaths.clear(); }
         try { cancellation.cancel(); } catch (RuntimeException ignored) { /* Still close every owned descriptor. */ }
         for (Closeable stream : owned) try { stream.close(); } catch (IOException | RuntimeException ignored) { }
     }

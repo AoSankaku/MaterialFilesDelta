@@ -3,9 +3,11 @@ package org.deltavault.core;
 import com.google.common.io.BaseEncoding;
 import org.cryptomator.cryptolib.api.Cryptor;
 import org.cryptomator.cryptolib.api.CryptorProvider;
+import org.cryptomator.cryptolib.api.FileContentCryptor;
+import org.cryptomator.cryptolib.api.FileHeader;
+import org.cryptomator.cryptolib.api.FileHeaderCryptor;
 import org.cryptomator.cryptolib.api.Masterkey;
 import org.cryptomator.cryptolib.common.DecryptingReadableByteChannel;
-import org.cryptomator.cryptolib.common.EncryptingReadableByteChannel;
 import org.cryptomator.cryptolib.common.MasterkeyFileAccess;
 
 import java.io.ByteArrayInputStream;
@@ -20,6 +22,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import javax.security.auth.DestroyFailedException;
+import javax.security.auth.Destroyable;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -38,6 +42,7 @@ public final class VaultSession implements AutoCloseable {
 	private static final int MAX_CONFIG_BYTES = 16 * 1024;
 	private static final int MAX_PLAINTEXT_BYTES = 16 * 1024 * 1024;
 	private static final int MAX_CIPHERTEXT_BYTES = MAX_PLAINTEXT_BYTES + 1024 * 1024;
+	private static final long MAX_STREAM_CIPHERTEXT_BYTES = 1L << 40;
 	private static final int MAX_PLAINTEXT_NAME_BYTES = 255;
 	private static final int MAX_CIPHERTEXT_NAME_BYTES = 16 * 1024;
 	private static final int MAX_DIRECTORY_ENTRIES = 10_000;
@@ -51,6 +56,8 @@ public final class VaultSession implements AutoCloseable {
 	private final Object streamsGate = new Object();
 	private final Object closeGate = new Object();
 	private final Set<VaultStream> activeStreams = new HashSet<>();
+	private final Set<RemoteStore.Reader> activeWriters = new HashSet<>();
+	private final Set<WipingCryptomatorEncryptingChannel> activeEncryptionChannels = new HashSet<>();
 	private volatile boolean closed;
 
 	private VaultSession(RemoteStore store, Masterkey masterkey, Cryptor cryptor, int shorteningThreshold) {
@@ -280,6 +287,73 @@ public final class VaultSession implements AutoCloseable {
 		}
 	}
 
+	/** Encrypts a fixed-length plaintext source to a create-only encrypted object without buffering the file. */
+	public void writeNew(String directoryId, String name, RemoteStore.Reader plaintext) throws IOException {
+		if (plaintext == null) throw new IOException("Plaintext source is required");
+		try {
+			synchronized (streamsGate) {
+				ensureOpen();
+				activeWriters.add(plaintext);
+			}
+		} catch (IOException | RuntimeException failure) {
+			try { plaintext.close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+			throw failure;
+		}
+		try (RemoteStore.Reader source = plaintext) {
+			ensureOpen();
+			validateDirectoryId(directoryId);
+			String safeName = normalizeAndValidateName(name);
+			long plaintextSize = source.size();
+			if (plaintextSize < 0 || plaintextSize > MAX_STREAM_CIPHERTEXT_BYTES) {
+				throw new IOException("Plaintext file exceeds the 1 TiB streaming limit");
+			}
+			String encryptedFullName = encryptName(safeName, directoryId);
+			String parentPath = dataDirectoryPath(directoryId);
+			String entryName = storedEntryName(encryptedFullName);
+			ensureAbsent(parentPath, entryName);
+
+			long expectedCiphertextSize;
+			try {
+				int headerSize = cryptor.fileHeaderCryptor().headerSize();
+				long contentSize = cryptor.fileContentCryptor().ciphertextSize(plaintextSize);
+				expectedCiphertextSize = Math.addExact((long) headerSize, contentSize);
+				if (headerSize <= 0 || contentSize < 0 || expectedCiphertextSize > MAX_STREAM_CIPHERTEXT_BYTES) {
+					throw new IOException("Encrypted file exceeds the 1 TiB streaming limit");
+				}
+			} catch (IllegalArgumentException | ArithmeticException e) {
+				throw new IOException("Plaintext file size cannot be represented by the Cryptomator format", e);
+			}
+
+			ReadableByteChannel plainChannel = new PlaintextReaderChannel(this, source, plaintextSize);
+			WipingCryptomatorEncryptingChannel encrypted = WipingCryptomatorEncryptingChannel.create(this, plainChannel, cryptor);
+			try (ExpectedLengthChannel ciphertext = new ExpectedLengthChannel(encrypted, expectedCiphertextSize)) {
+				if (entryName.endsWith(".c9r")) {
+					store.putStream(parentPath + "/" + entryName, ciphertext, expectedCiphertextSize);
+				} else {
+					String stagePath = createUploadStage(parentPath);
+					byte[] nameBytes = encryptedFullName.getBytes(StandardCharsets.UTF_8);
+					try {
+						store.put(stagePath + "/name.c9s", nameBytes, null, true);
+						store.putStream(stagePath + "/contents.c9r", ciphertext, expectedCiphertextSize);
+						ensureOpen();
+						store.move(stagePath, parentPath + "/" + entryName);
+					} finally {
+						Arrays.fill(nameBytes, (byte) 0);
+					}
+				}
+				ciphertext.requireComplete();
+			}
+			ensureOpen();
+			if (source.size() != plaintextSize) throw new IOException("Plaintext source size changed during encryption");
+		} catch (IOException e) {
+			throw e;
+		} catch (RuntimeException e) {
+			throw new IOException("Unable to stream encrypted file content", e);
+		} finally {
+			synchronized (streamsGate) { activeWriters.remove(plaintext); }
+		}
+	}
+
 	/** Re-encrypts and conditionally replaces a file using the strong ETag returned by read(). */
 	public void overwrite(Node node, byte[] plain, String etag) throws IOException {
 		ensureOpen();
@@ -300,6 +374,11 @@ public final class VaultSession implements AutoCloseable {
 
 	/** Creates an empty directory and stores its cleartext ID in the format-8 dir.c9r marker. */
 	public void createDirectory(String parentDirId, String name) throws IOException {
+		createDirectoryNode(parentDirId, name);
+	}
+
+	/** Creates a directory and returns its newly assigned cleartext directory ID. */
+	public Node createDirectoryNode(String parentDirId, String name) throws IOException {
 		ensureOpen();
 		validateDirectoryId(parentDirId);
 		String safeName = normalizeAndValidateName(name);
@@ -337,6 +416,8 @@ public final class VaultSession implements AutoCloseable {
 		} finally {
 			Arrays.fill(idBytes, (byte) 0);
 		}
+		return new Node(this, safeName, parentPath + "/" + entryName, true, newDirectoryId, null,
+				parentDirId, stripSuffix(encryptedFullName, ".c9r"));
 	}
 
 	@Override
@@ -344,10 +425,19 @@ public final class VaultSession implements AutoCloseable {
 		synchronized (closeGate) {
 			if (closed) return;
 			List<VaultStream> streams;
+			List<RemoteStore.Reader> writers;
+			List<WipingCryptomatorEncryptingChannel> encryptors;
 			synchronized (streamsGate) {
 				closed = true;
 				streams = new ArrayList<>(activeStreams);
 				activeStreams.clear();
+				writers = new ArrayList<>(activeWriters);
+				activeWriters.clear();
+				encryptors = new ArrayList<>(activeEncryptionChannels);
+				activeEncryptionChannels.clear();
+			}
+			for (RemoteStore.Reader writer : writers) {
+				try { writer.close(); } catch (RuntimeException ignored) { /* Continue revoking every in-flight plaintext source. */ }
 			}
 			for (VaultStream stream : streams) {
 				try {
@@ -356,16 +446,14 @@ public final class VaultSession implements AutoCloseable {
 					// Continue destroying session keys even if a storage provider misbehaves during close.
 				}
 			}
+			for (WipingCryptomatorEncryptingChannel encryptor : encryptors) {
+				try { encryptor.close(); } catch (IOException | RuntimeException ignored) { /* Continue revoking every file key and plaintext buffer. */ }
+			}
+			try { store.close(); } catch (RuntimeException ignored) { /* Continue destroying session keys. */ }
 			try {
 				cryptor.destroy();
 			} finally {
-				try {
-					if (!masterkey.isDestroyed()) {
-						masterkey.destroy();
-					}
-				} finally {
-					store.close();
-				}
+				if (!masterkey.isDestroyed()) masterkey.destroy();
 			}
 		}
 	}
@@ -507,7 +595,8 @@ public final class VaultSession implements AutoCloseable {
 	private byte[] encryptContent(byte[] plaintext) throws IOException {
 		WipingByteArrayOutputStream output = new WipingByteArrayOutputStream(Math.min(MAX_CIPHERTEXT_BYTES, plaintext.length + 8192), MAX_CIPHERTEXT_BYTES);
 		byte[] scratch = new byte[8192];
-		try (ReadableByteChannel encrypted = new EncryptingReadableByteChannel(Channels.newChannel(new ByteArrayInputStream(plaintext)), cryptor)) {
+		try (ReadableByteChannel encrypted = WipingCryptomatorEncryptingChannel.create(this,
+				Channels.newChannel(new ByteArrayInputStream(plaintext)), cryptor)) {
 			ByteBuffer buffer = ByteBuffer.wrap(scratch);
 			while (true) {
 				buffer.clear();
@@ -743,6 +832,318 @@ public final class VaultSession implements AutoCloseable {
 
 	private static IOException unsupportedSymlink(String name) {
 		return new IOException("Cryptomator symlinks are not supported: " + name);
+	}
+
+	private static final class PlaintextReaderChannel implements ReadableByteChannel {
+		private static final int BUFFER_SIZE = 8192;
+		private final VaultSession owner;
+		private final RemoteStore.Reader reader;
+		private final long size;
+		private final byte[] buffer = new byte[BUFFER_SIZE];
+		private long position;
+		private boolean open = true;
+
+		PlaintextReaderChannel(VaultSession owner, RemoteStore.Reader reader, long size) {
+			this.owner = owner;
+			this.reader = reader;
+			this.size = size;
+		}
+
+		@Override public int read(ByteBuffer destination) throws IOException {
+			if (!open) throw new IOException("Plaintext source channel is closed");
+			owner.ensureOpen();
+			if (!destination.hasRemaining()) return 0;
+			if (position == size) {
+				if (reader.size() != size) throw new IOException("Plaintext source size changed during encryption");
+				return -1;
+			}
+			int count = (int) Math.min((long) Math.min(destination.remaining(), buffer.length), size - position);
+			try {
+				reader.readFully(position, buffer, 0, count);
+				owner.ensureOpen();
+				destination.put(buffer, 0, count);
+				position += count;
+				return count;
+			} finally {
+				Arrays.fill(buffer, (byte) 0);
+			}
+		}
+
+		@Override public boolean isOpen() { return open; }
+
+		@Override public void close() {
+			open = false;
+			Arrays.fill(buffer, (byte) 0);
+		}
+	}
+
+	/** Format-8 header/chunk writer that owns and wipes its transient cleartext chunk buffer. */
+	private static final class WipingCryptomatorEncryptingChannel implements ReadableByteChannel {
+		private final VaultSession owner;
+		private final ReadableByteChannel delegate;
+		private final FileContentCryptor contentCryptor;
+		private final ByteBuffer plaintextBuffer;
+		private final byte[] plaintextBytes;
+		private final byte[] headerBytes;
+		private final ByteBuffer headerBuffer;
+		private final byte[] ciphertextBytes;
+		private final ByteBuffer ciphertextBuffer;
+		private FileHeader header;
+		private long chunkIndex;
+		private boolean reachedEof;
+		private boolean open = true;
+
+		static WipingCryptomatorEncryptingChannel create(VaultSession owner, ReadableByteChannel delegate, Cryptor cryptor) throws IOException {
+			FileHeader header = null;
+			ByteBuffer encryptedHeader = null;
+			byte[] headerBytes = null;
+			byte[] plaintextBytes = null;
+			byte[] ciphertextBytes = null;
+			WipingCryptomatorEncryptingChannel result = null;
+			boolean success = false;
+			try {
+				FileHeaderCryptor headerCryptor = cryptor.fileHeaderCryptor();
+				FileContentCryptor contentCryptor = cryptor.fileContentCryptor();
+				int headerSize = headerCryptor.headerSize();
+				int clearChunkSize = contentCryptor.cleartextChunkSize();
+				int cipherChunkSize = contentCryptor.ciphertextChunkSize();
+				if (headerSize <= 0 || clearChunkSize <= 0 || cipherChunkSize < clearChunkSize) {
+					throw new IOException("Cryptolib returned invalid file encryption bounds");
+				}
+				header = headerCryptor.create();
+				encryptedHeader = headerCryptor.encryptHeader(header);
+				if (encryptedHeader == null || encryptedHeader.remaining() != headerSize) {
+					throw new IOException("Cryptolib returned an invalid encrypted file header");
+				}
+				headerBytes = new byte[headerSize];
+				encryptedHeader.get(headerBytes);
+				plaintextBytes = new byte[clearChunkSize];
+				ciphertextBytes = new byte[cipherChunkSize];
+				result = new WipingCryptomatorEncryptingChannel(
+						owner, delegate, contentCryptor, header, headerBytes, plaintextBytes, ciphertextBytes);
+				synchronized (owner.streamsGate) {
+					owner.ensureOpen();
+					owner.activeEncryptionChannels.add(result);
+				}
+				success = true;
+				return result;
+			} catch (IOException e) {
+				throw e;
+			} catch (RuntimeException e) {
+				throw new IOException("Unable to initialize Cryptomator file encryption", e);
+			} finally {
+				wipeBuffer(encryptedHeader);
+				if (!success) {
+					if (result != null) {
+						try { result.close(); } catch (IOException ignored) { /* Preserve the initialization error. */ }
+					} else {
+						if (headerBytes != null) Arrays.fill(headerBytes, (byte) 0);
+						if (plaintextBytes != null) Arrays.fill(plaintextBytes, (byte) 0);
+						if (ciphertextBytes != null) Arrays.fill(ciphertextBytes, (byte) 0);
+						destroyHeader(header);
+						try { delegate.close(); } catch (IOException ignored) { /* Preserve the initialization error. */ }
+					}
+				}
+			}
+		}
+
+		private WipingCryptomatorEncryptingChannel(VaultSession owner, ReadableByteChannel delegate, FileContentCryptor contentCryptor,
+				FileHeader header, byte[] headerBytes, byte[] plaintextBytes, byte[] ciphertextBytes) {
+			this.owner = owner;
+			this.delegate = delegate;
+			this.contentCryptor = contentCryptor;
+			this.header = header;
+			this.headerBytes = headerBytes;
+			this.headerBuffer = ByteBuffer.wrap(headerBytes);
+			this.plaintextBytes = plaintextBytes;
+			this.plaintextBuffer = ByteBuffer.wrap(plaintextBytes);
+			this.ciphertextBytes = ciphertextBytes;
+			this.ciphertextBuffer = ByteBuffer.wrap(ciphertextBytes);
+			this.ciphertextBuffer.limit(0);
+		}
+
+		@Override public synchronized int read(ByteBuffer destination) throws IOException {
+			if (!open) throw new IOException("Cryptomator encryption channel is closed");
+			if (!destination.hasRemaining()) return 0;
+			int written = 0;
+			while (destination.hasRemaining()) {
+				if (headerBuffer.hasRemaining()) {
+					written += copy(headerBuffer, destination);
+					if (!headerBuffer.hasRemaining()) {
+						Arrays.fill(headerBytes, (byte) 0);
+						headerBuffer.limit(0);
+					}
+					continue;
+				}
+				if (ciphertextBuffer.hasRemaining()) {
+					written += copy(ciphertextBuffer, destination);
+					if (!ciphertextBuffer.hasRemaining()) {
+						Arrays.fill(ciphertextBytes, (byte) 0);
+						ciphertextBuffer.limit(0);
+						if (reachedEof) {
+							destroyHeader(header);
+							header = null;
+						}
+					}
+					continue;
+				}
+				if (reachedEof || !loadNextChunk()) break;
+			}
+			return written > 0 ? written : reachedEof ? -1 : 0;
+		}
+
+		private boolean loadNextChunk() throws IOException {
+			plaintextBuffer.clear();
+			int zeroReads = 0;
+			try {
+				while (plaintextBuffer.hasRemaining()) {
+					int read = delegate.read(plaintextBuffer);
+					if (read < 0) {
+						reachedEof = true;
+						break;
+					}
+					if (read == 0) {
+						if (++zeroReads > 64) throw new IOException("Plaintext source made no progress");
+					} else {
+						zeroReads = 0;
+					}
+				}
+				int cleartextSize = plaintextBuffer.position();
+				if (cleartextSize == 0) {
+					reachedEof = true;
+					ciphertextBuffer.limit(0);
+					destroyHeader(header);
+					header = null;
+					return false;
+				}
+				plaintextBuffer.flip();
+				ciphertextBuffer.clear();
+				contentCryptor.encryptChunk(plaintextBuffer, ciphertextBuffer, chunkIndex, header);
+				ciphertextBuffer.flip();
+				if (ciphertextBuffer.remaining() != contentCryptor.ciphertextSize(cleartextSize)) {
+					throw new IOException("Cryptolib returned an unexpected encrypted chunk size");
+				}
+				chunkIndex = Math.addExact(chunkIndex, 1);
+				return true;
+			} catch (IOException e) {
+				throw e;
+			} catch (RuntimeException e) {
+				throw new IOException("Unable to encrypt Cryptomator file chunk", e);
+			} finally {
+				Arrays.fill(plaintextBytes, (byte) 0);
+			}
+		}
+
+		@Override public boolean isOpen() { return open; }
+
+		@Override public synchronized void close() throws IOException {
+			if (!open) return;
+			open = false;
+			IOException closeFailure = null;
+			try { delegate.close(); } catch (IOException e) { closeFailure = e; }
+			finally {
+				Arrays.fill(plaintextBytes, (byte) 0);
+				Arrays.fill(ciphertextBytes, (byte) 0);
+				Arrays.fill(headerBytes, (byte) 0);
+				plaintextBuffer.clear();
+				ciphertextBuffer.limit(0);
+				headerBuffer.limit(0);
+				FileHeader oldHeader = header;
+				header = null;
+				destroyHeader(oldHeader);
+				synchronized (owner.streamsGate) { owner.activeEncryptionChannels.remove(this); }
+			}
+			if (closeFailure != null) throw closeFailure;
+		}
+
+		private static int copy(ByteBuffer source, ByteBuffer destination) {
+			int count = Math.min(source.remaining(), destination.remaining());
+			int oldLimit = source.limit();
+			source.limit(source.position() + count);
+			try { destination.put(source); }
+			finally { source.limit(oldLimit); }
+			return count;
+		}
+
+		private static void wipeBuffer(ByteBuffer buffer) {
+			if (buffer == null) return;
+			if (buffer.hasArray()) {
+				Arrays.fill(buffer.array(), (byte) 0);
+			} else if (!buffer.isReadOnly()) {
+				ByteBuffer duplicate = buffer.duplicate();
+				duplicate.clear();
+				while (duplicate.hasRemaining()) duplicate.put((byte) 0);
+			}
+		}
+
+		private static void destroyHeader(FileHeader header) {
+			if (header instanceof Destroyable destroyable) {
+				try { destroyable.destroy(); } catch (DestroyFailedException ignored) { /* Continue clearing owned buffers. */ }
+			}
+		}
+	}
+
+	/** Bounds cryptolib output to its calculated length and confirms the stream ends exactly there. */
+	private static final class ExpectedLengthChannel implements ReadableByteChannel {
+		private final ReadableByteChannel source;
+		private final long expected;
+		private final byte[] probe = new byte[1];
+		private long count;
+		private int zeroReads;
+		private boolean eof;
+		private boolean open = true;
+
+		ExpectedLengthChannel(ReadableByteChannel source, long expected) {
+			this.source = source;
+			this.expected = expected;
+		}
+
+		@Override public int read(ByteBuffer destination) throws IOException {
+			if (!open) throw new IOException("Ciphertext channel is closed");
+			if (!destination.hasRemaining()) return 0;
+			if (eof) return -1;
+			int read;
+			if (count == expected) {
+				ByteBuffer oneByte = ByteBuffer.wrap(probe);
+				read = source.read(oneByte);
+				Arrays.fill(probe, (byte) 0);
+				if (read < 0) {
+					eof = true;
+					zeroReads = 0;
+					return -1;
+				}
+				if (read > 0) throw new IOException("Cryptolib produced more ciphertext than expected");
+			} else {
+				int allowed = (int) Math.min((long) destination.remaining(), expected - count);
+				int oldLimit = destination.limit();
+				destination.limit(destination.position() + allowed);
+				try { read = source.read(destination); }
+				finally { destination.limit(oldLimit); }
+				if (read < 0) throw new IOException("Cryptolib produced less ciphertext than expected");
+				if (read > 0) count += read;
+			}
+			if (read == 0 && ++zeroReads > 64) throw new IOException("Cryptolib ciphertext channel made no progress");
+			if (read > 0) zeroReads = 0;
+			return read;
+		}
+
+		void requireComplete() throws IOException {
+			if (!open || count != expected) throw new IOException("Encrypted stream was not consumed completely");
+			while (!eof) {
+				int read = read(ByteBuffer.wrap(probe));
+				Arrays.fill(probe, (byte) 0);
+				if (read > 0) throw new IOException("Cryptolib produced more ciphertext than expected");
+			}
+		}
+
+		@Override public boolean isOpen() { return open; }
+
+		@Override public void close() throws IOException {
+			if (!open) return;
+			open = false;
+			Arrays.fill(probe, (byte) 0);
+			source.close();
+		}
 	}
 
 	private void ensureOpen() throws IOException {

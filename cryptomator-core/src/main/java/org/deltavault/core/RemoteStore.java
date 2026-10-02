@@ -1,6 +1,7 @@
 package org.deltavault.core;
 
 import java.io.IOException;
+import java.nio.channels.ReadableByteChannel;
 import java.util.List;
 
 /** Paths are relative to the selected vault root, never URLs or absolute paths. */
@@ -36,6 +37,15 @@ public interface RemoteStore extends AutoCloseable {
     List<Entry> list(String path) throws IOException;
     /** createOnly uses If-None-Match: *, updates require a strong expected ETag. */
     void put(String path, byte[] bytes, String expectedEtag, boolean createOnly) throws IOException;
+    /**
+     * Creates a new object from exactly {@code ciphertextSize} streamed bytes. Implementations
+     * must not overwrite an existing object and must consume through EOF before returning.
+     * The caller owns and closes the channel. Providers that cannot guarantee bounded streaming
+     * and create-only publication must leave the default unsupported implementation in place.
+     */
+    default void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
+        throw new IOException("This storage provider does not support streamed create-only writes");
+    }
     void mkdir(String path) throws IOException;
     /** Publish a completed staged object atomically; never replace a destination. */
     void move(String sourcePath, String destinationPath) throws IOException;

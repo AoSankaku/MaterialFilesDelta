@@ -55,6 +55,9 @@ import java8.nio.file.Paths
 import kotlin.math.roundToInt
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
+import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.app.clipboardManager
@@ -302,6 +305,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             when (it.id) {
                 R.id.action_create_file -> showCreateFileDialog()
                 R.id.action_create_directory -> showCreateDirectoryDialog()
+                R.id.action_create_vault -> createVault()
             }
             // Returning false causes the speed dial to close without animation.
             //return false
@@ -1354,6 +1358,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun openFileWithIntent(file: FileItem, withChooser: Boolean) {
         val path = file.path
         val mimeType = file.mimeType
+        if (!withChooser && !path.isArchivePath &&
+            CryptomatorSessions.hasUnlockedSessions(requireActivity().application)) {
+            if (VideoPreviewActivity.isSupported(path, mimeType)) {
+                startActivitySafe(VideoPreviewActivity.createIntent(requireContext(), path, mimeType))
+                return
+            }
+            if (mimeType.isImage) {
+                val intent = path.fileProviderUri.createViewIntent(mimeType)
+                    .setClass(requireContext(), ImageViewerActivity::class.java)
+                    .apply {
+                        extraPath = path
+                        maybeAddImageViewerActivityExtras(this, path, mimeType)
+                    }
+                startActivitySafe(intent)
+                return
+            }
+        }
         if (path.isArchivePath) {
             val imageViewerExtras = if (mimeType.isImage) {
                 Intent().apply { maybeAddImageViewerActivityExtras(this, path, mimeType) }.extras
@@ -1534,6 +1555,25 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!requireOrdinaryDirectory()) return
         val path = currentPath.resolve(name)
         FileJobService.create(path, false, requireContext())
+    }
+
+    private fun createVault() {
+        if (!requireOrdinaryDirectory()) return
+        if (!CryptomatorCreateActivity.isSupported(currentPath)) {
+            showToast(R.string.cryptomator_create_unsupported)
+            return
+        }
+        startActivitySafe(CryptomatorCreateActivity.createIntent(requireContext(), currentPath))
+    }
+
+    override fun encryptFolder(file: FileItem) {
+        if (!requireOrdinaryDirectory()) return
+        if (!CryptomatorCreateActivity.isSupported(file.path) ||
+            file.path.parent?.let { CryptomatorCreateActivity.isSupported(it) } != true) {
+            showToast(R.string.cryptomator_create_unsupported)
+            return
+        }
+        startActivitySafe(CryptomatorCreateActivity.encryptIntent(requireContext(), file.path))
     }
 
     private fun showCreateDirectoryDialog() {

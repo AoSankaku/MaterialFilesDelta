@@ -21,6 +21,7 @@ import java8.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
 import me.zhanghai.android.fastscroll.PopupTextProvider
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.coil.AppIconPackageName
 import me.zhanghai.android.files.compat.foregroundCompat
 import me.zhanghai.android.files.compat.getDrawableCompat
@@ -352,6 +353,9 @@ class FileListAdapter(
             .setTitle(if (isArchivePath) R.string.file_item_action_extract else R.string.copy)
         menu.findItem(R.id.action_delete).isVisible = !isReadOnly
         menu.findItem(R.id.action_rename).isVisible = !isReadOnly
+        menu.findItem(R.id.action_encrypt_folder).isVisible = !isReadOnly && isDirectory &&
+            !file.isCryptomatorVault && CryptomatorCreateActivity.isSupported(path) &&
+            path.parent?.let { CryptomatorCreateActivity.isSupported(it) } == true
         menu.findItem(R.id.action_extract).isVisible = file.isArchiveFile
         menu.findItem(R.id.action_archive).isVisible = !isArchivePath
         menu.findItem(R.id.action_open_with).isVisible = !file.isCryptomatorVault
@@ -376,6 +380,10 @@ class FileListAdapter(
                 }
                 R.id.action_rename -> {
                     listener.showRenameFileDialog(file)
+                    true
+                }
+                R.id.action_encrypt_folder -> {
+                    listener.encryptFolder(file)
                     true
                 }
                 R.id.action_extract -> {
@@ -536,6 +544,7 @@ class FileListAdapter(
         fun copyFile(file: FileItem)
         fun confirmDeleteFile(file: FileItem)
         fun showRenameFileDialog(file: FileItem)
+        fun encryptFolder(file: FileItem)
         fun extractFile(file: FileItem)
         fun showCreateArchiveDialog(file: FileItem)
         fun shareFile(file: FileItem)

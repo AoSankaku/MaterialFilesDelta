@@ -1,0 +1,333 @@
+/*
+ * Copyright (c) 2026 Cryptomator vault integration contributors.
+ */
+package me.zhanghai.android.files.cryptomator;
+
+import android.app.Activity;
+import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.os.Bundle;
+
+import androidx.annotation.MainThread;
+
+import org.deltavault.core.LocalStore;
+import org.deltavault.core.VaultSession;
+
+import java8.nio.file.Path;
+
+import java.lang.ref.WeakReference;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.LongSupplier;
+
+/** Process-memory owner for unlocked vaults that must survive in-app Activity transitions. */
+public final class CryptomatorSessions implements Application.ActivityLifecycleCallbacks {
+    interface Listener {
+        void onSessionRevoked(Entry entry);
+    }
+
+    private static final long NO_BACKGROUND = -1L;
+    // A blocked main loop must not turn a deferred internal transition into unlimited retention.
+    private static final long MAX_UNCONFIRMED_TRANSITION_MILLIS = 1_000L;
+    private static volatile CryptomatorSessions instance;
+
+    public static synchronized void initialize(Application application) {
+        if (instance != null) return;
+        CryptomatorSessions sessions = new CryptomatorSessions(
+                new Handler(Looper.getMainLooper()), SystemClock::elapsedRealtime);
+        application.registerActivityLifecycleCallbacks(sessions);
+        instance = sessions;
+    }
+
+    static synchronized CryptomatorSessions get(Application application) {
+        initialize(application);
+        return instance;
+    }
+
+    public static boolean hasUnlockedSessions(Application application) {
+        return get(application).hasUnlockedSessions();
+    }
+
+    private final Handler handler;
+    private final LongSupplier elapsedClock;
+    private final Map<String, Entry> entries = new HashMap<>();
+    private final Set<Activity> startedActivities = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Runnable confirmBackground = this::confirmBackground;
+    private boolean foreground;
+    private long pendingBackgroundAt = NO_BACKGROUND;
+
+    CryptomatorSessions(Handler handler, LongSupplier elapsedClock) {
+        this.handler = handler;
+        this.elapsedClock = elapsedClock;
+    }
+
+    @Override public void onActivityStarted(Activity activity) {
+        expirePendingDeadlines();
+        if (!startedActivities.add(activity)) return;
+        if (startedActivities.size() != 1) return;
+
+        // Activity-to-Activity transitions can report the old stop before the new start.
+        // Expire any previously established deadline before canceling it on foreground return.
+        if (pendingBackgroundAt != NO_BACKGROUND) {
+            pendingBackgroundAt = NO_BACKGROUND;
+            handler.removeCallbacks(confirmBackground);
+            foreground = true;
+            return;
+        }
+        onAppForegrounded();
+    }
+
+    @Override public void onActivityStopped(Activity activity) {
+        if (!startedActivities.remove(activity)) return;
+        if (startedActivities.isEmpty()) scheduleBackgroundConfirmation();
+    }
+
+    @Override public void onActivityDestroyed(Activity activity) {
+        // Defensive cleanup for test hosts or unusual lifecycle paths that omit onStop.
+        if (startedActivities.remove(activity) && startedActivities.isEmpty()) {
+            scheduleBackgroundConfirmation();
+        }
+    }
+
+    @Override public void onActivityCreated(Activity activity, Bundle state) { }
+    @Override public void onActivityResumed(Activity activity) { }
+    @Override public void onActivityPaused(Activity activity) { }
+    @Override public void onActivitySaveInstanceState(Activity activity, Bundle outState) { }
+
+    private void scheduleBackgroundConfirmation() {
+        pendingBackgroundAt = elapsedClock.getAsLong();
+        handler.removeCallbacks(confirmBackground);
+        // Defer to the end of this main-loop turn so an in-app Activity transition can start.
+        handler.post(confirmBackground);
+    }
+
+    /** Positive deadlines remain authoritative even if the end-of-loop callback has not run. */
+    private void expirePendingDeadlines() {
+        if (pendingBackgroundAt == NO_BACKGROUND || !startedActivities.isEmpty()) return;
+        long now = elapsedClock.getAsLong();
+        for (Entry entry : snapshot()) {
+            long delay = entry.timeoutSeconds * 1000L;
+            // Zero seconds normally locks in confirmBackground() at the end of this turn.
+            // If that callback is stalled, only a bounded internal transition remains eligible.
+            long pendingLimit = delay == 0 ? MAX_UNCONFIRMED_TRANSITION_MILLIS : delay;
+            if (now >= pendingBackgroundAt && now - pendingBackgroundAt >= pendingLimit) {
+                revoke(entry, true);
+            }
+        }
+    }
+
+    private void confirmBackground() {
+        if (pendingBackgroundAt == NO_BACKGROUND || !startedActivities.isEmpty()) return;
+        long stoppedAt = pendingBackgroundAt;
+        pendingBackgroundAt = NO_BACKGROUND;
+        foreground = false;
+        for (Entry entry : snapshot()) {
+            entry.autoLock.leaveAppAt(stoppedAt, entry.timeoutSeconds * 1000L);
+        }
+    }
+
+    /** Test hook modeling a confirmed app background event at the current elapsed time. */
+    @MainThread
+    void onAppBackgrounded() {
+        pendingBackgroundAt = NO_BACKGROUND;
+        handler.removeCallbacks(confirmBackground);
+        foreground = false;
+        long stoppedAt = elapsedClock.getAsLong();
+        for (Entry entry : snapshot()) {
+            entry.autoLock.leaveAppAt(stoppedAt, entry.timeoutSeconds * 1000L);
+        }
+    }
+
+    /** Test hook and Activity callback path for returning from a confirmed background state. */
+    @MainThread
+    void onAppForegrounded() {
+        expirePendingDeadlines();
+        foreground = true;
+        pendingBackgroundAt = NO_BACKGROUND;
+        handler.removeCallbacks(confirmBackground);
+        for (Entry entry : snapshot()) {
+            entry.autoLock.returnToApp();
+        }
+    }
+
+    @MainThread
+    Entry attach(Path root, Listener listener) {
+        expirePendingDeadlines();
+        Entry entry = find(root);
+        if (entry == null || entry.revoked) return null;
+        // Check elapsed time before exposing decrypted directory state to a new Activity.
+        entry.autoLock.expireIfDue();
+        if (entry.revoked || entry.isAttachedToOther(listener)) return null;
+        entry.attach(listener);
+        if (foreground) entry.autoLock.returnToApp();
+        return entry.revoked ? null : entry;
+    }
+
+    @MainThread
+    Entry create(Path root, VaultSession session, LocalStore store, int timeoutSeconds, Listener listener) {
+        if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
+        String key = key(root);
+        synchronized (entries) {
+            if (entries.containsKey(key)) return null;
+            Entry entry = new Entry(key, session, store, timeoutSeconds, handler, elapsedClock,
+                    revoked -> revoke(revoked, true));
+            entry.attach(listener);
+            entries.put(key, entry);
+            return entry;
+        }
+    }
+
+    @MainThread
+    void detach(Entry entry, Listener listener) {
+        if (entry == null) return;
+        synchronized (entries) {
+            if (entries.get(entry.key) == entry) entry.detach(listener);
+        }
+    }
+
+    @MainThread
+    void revoke(Entry entry, boolean notifyListener) {
+        if (entry == null) return;
+        Listener listener;
+        synchronized (entries) {
+            if (entries.get(entry.key) != entry || entry.revoked) return;
+            entries.remove(entry.key);
+            listener = notifyListener ? entry.listener() : null;
+            entry.markRevoked();
+        }
+        entry.closeResources();
+        if (listener != null) listener.onSessionRevoked(entry);
+    }
+
+    @MainThread
+    void revokeAll(boolean notifyListeners) {
+        for (Entry entry : snapshot()) revoke(entry, notifyListeners);
+    }
+
+    @MainThread
+    void updateTimeoutSeconds(int timeoutSeconds) {
+        if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
+        for (Entry entry : snapshot()) {
+            entry.autoLock.expireIfDue();
+            if (entry.revoked) continue;
+            entry.timeoutSeconds = timeoutSeconds;
+            if (foreground) entry.autoLock.cancel();
+            else entry.autoLock.shortenDeadline(timeoutSeconds * 1000L);
+        }
+    }
+
+    @MainThread
+    void updateNavigation(Entry entry, String directoryId, List<String> parents) {
+        if (entry == null || entry.revoked) return;
+        entry.setNavigation(directoryId, parents);
+    }
+
+    @MainThread
+    public boolean hasUnlockedSessions() {
+        expirePendingDeadlines();
+        for (Entry entry : snapshot()) entry.autoLock.expireIfDue();
+        synchronized (entries) {
+            return !entries.isEmpty();
+        }
+    }
+
+    @MainThread
+    Entry find(Path root) {
+        synchronized (entries) {
+            return entries.get(key(root));
+        }
+    }
+
+    private List<Entry> snapshot() {
+        synchronized (entries) {
+            return new ArrayList<>(entries.values());
+        }
+    }
+
+    private static boolean isSupportedTimeout(int timeoutSeconds) {
+        for (int seconds : AutoLockSettings.choices()) {
+            if (seconds == timeoutSeconds) return true;
+        }
+        return false;
+    }
+
+    private static String key(Path root) {
+        if (root == null) throw new IllegalArgumentException("Vault root is required");
+        URI uri = root.toAbsolutePath().normalize().toUri().normalize();
+        return uri.toString();
+    }
+
+    public static final class Entry {
+        final String key;
+        final VaultSession session;
+        final LocalStore store;
+        volatile int timeoutSeconds;
+        final BackgroundAutoLock autoLock;
+        private WeakReference<Listener> listener = new WeakReference<>(null);
+        private String currentDirectoryId = "";
+        private List<String> parents = Collections.emptyList();
+        private boolean revoked;
+        private final Runnable onTimeout;
+
+        Entry(String key, VaultSession session, LocalStore store, int timeoutSeconds,
+              Handler handler, LongSupplier elapsedClock, java.util.function.Consumer<Entry> timeout) {
+            this.key = key;
+            this.session = session;
+            this.store = store;
+            this.timeoutSeconds = timeoutSeconds;
+            onTimeout = () -> timeout.accept(this);
+            autoLock = new BackgroundAutoLock(handler, elapsedClock, onTimeout);
+        }
+
+        synchronized boolean isAttachedToOther(Listener candidate) {
+            Listener attached = listener.get();
+            return attached != null && attached != candidate;
+        }
+
+        synchronized void attach(Listener value) {
+            listener = new WeakReference<>(value);
+        }
+
+        synchronized void detach(Listener value) {
+            if (listener.get() == value) listener.clear();
+        }
+
+        synchronized Listener listener() {
+            return listener.get();
+        }
+
+        synchronized String currentDirectoryId() {
+            return currentDirectoryId;
+        }
+
+        synchronized List<String> parents() {
+            return new ArrayList<>(parents);
+        }
+
+        synchronized void setNavigation(String directoryId, List<String> parentIds) {
+            currentDirectoryId = directoryId == null ? "" : directoryId;
+            parents = new ArrayList<>(parentIds);
+        }
+
+        synchronized void markRevoked() {
+            revoked = true;
+            listener.clear();
+            autoLock.cancel();
+            currentDirectoryId = "";
+            parents = Collections.emptyList();
+        }
+
+        void closeResources() {
+            try { store.close(); } catch (RuntimeException | LinkageError | OutOfMemoryError ignored) { }
+            try { session.close(); } catch (RuntimeException | LinkageError | OutOfMemoryError ignored) { }
+        }
+    }
+}

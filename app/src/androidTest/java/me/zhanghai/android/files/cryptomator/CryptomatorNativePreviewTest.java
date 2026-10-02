@@ -223,9 +223,9 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
     private void lock() {
         getInstrumentation().runOnMainSync(() -> {
             try {
-                Method method = CryptomatorActivity.class.getDeclaredMethod("lock", boolean.class);
+                Method method = CryptomatorActivity.class.getDeclaredMethod("lock", boolean.class, boolean.class);
                 method.setAccessible(true);
-                method.invoke(activity, false);
+                method.invoke(activity, false, false);
             } catch (Exception e) { throw new RuntimeException(e); }
         });
     }

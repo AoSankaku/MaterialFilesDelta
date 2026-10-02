@@ -22,6 +22,7 @@ import android.widget.EditText;
 import org.cryptomator.cryptolib.api.Cryptor;
 import org.cryptomator.cryptolib.api.CryptorProvider;
 import org.cryptomator.cryptolib.api.Masterkey;
+import org.deltavault.core.LocalStore;
 import org.deltavault.core.RemoteStore;
 import org.deltavault.core.VaultSession;
 import org.junit.Before;
@@ -67,6 +68,8 @@ import me.zhanghai.android.files.theme.custom.CustomThemeHelper;
 import me.zhanghai.android.files.theme.night.NightModeHelper;
 
 import static org.junit.Assert.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = 28, qualifiers = "night")
@@ -135,7 +138,7 @@ public class CryptomatorActivitySecurityTest {
 
             // Robolectric does not provide the production proxy-FD renderer. Either source
             // construction fails closed or lock revokes a viewer that was successfully created.
-            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            invoke(activity, "lock", new Class<?>[]{boolean.class, boolean.class}, false, false);
             assertArrayEquals("image source must be wiped on construction failure or lock", new byte[encoded.length], encoded);
             assertNull(field(activity, "document"));
         }
@@ -169,36 +172,105 @@ public class CryptomatorActivitySecurityTest {
             assertEquals(List.of(false), viewer.foregroundEvents);
             controller.start().resume();
             assertEquals(List.of(false, true), viewer.foregroundEvents);
-            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            invoke(activity, "lock", new Class<?>[]{boolean.class, boolean.class}, false, false);
             assertEquals(1, viewer.closeCalls);
         }
     }
 
-    @Test public void systemBackPopsUnlockedParentThenRevokesAtVaultRootAndFinishesWhenLocked() throws Exception {
+    @Test public void systemBackPopsUnlockedParentThenDetachesAtVaultRoot() throws Exception {
         try (ActivityController<CryptomatorActivity> controller = newActivity()) {
             CryptomatorActivity activity = controller.get();
             Fixture fixture = fixture();
+            CryptomatorSessions sessions = (CryptomatorSessions) field(activity, "sessionOwner");
+            Path root = Paths.get(ROOT);
+            LocalStore localStore = mock(LocalStore.class);
+            int timeout = ((AutoLockSettings) field(activity, "autoLockSettings")).seconds();
+            CryptomatorSessions.Entry entry = sessions.create(root, fixture.vault, localStore, timeout, activity);
+            assertNotNull(entry);
+            setField(activity, "sessionEntry", entry);
             setField(activity, "session", fixture.vault);
+            setField(activity, "store", localStore);
             setField(activity, "currentDirectoryId", "selected-directory");
             @SuppressWarnings("unchecked")
             List<String> parents = (List<String>) field(activity, "parents");
             parents.add("");
 
-            activity.getOnBackPressedDispatcher().onBackPressed();
-            assertEquals("parent back should navigate to the vault root", "", field(activity, "currentDirectoryId"));
-            assertSame("navigating to a parent must keep the session unlocked", fixture.vault, field(activity, "session"));
-            assertFalse(fixture.key.isDestroyed());
+            try {
+                activity.getOnBackPressedDispatcher().onBackPressed();
+                assertEquals("parent back should navigate to the vault root", "", field(activity, "currentDirectoryId"));
+                assertSame("navigating to a parent must keep the session unlocked", fixture.vault, field(activity, "session"));
+                assertFalse(fixture.key.isDestroyed());
 
-            ExecutorService io = (ExecutorService) field(activity, "io");
-            io.submit(() -> { }).get(5, TimeUnit.SECONDS);
-            ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idle();
-            activity.getOnBackPressedDispatcher().onBackPressed();
-            assertNull("back at the vault root must revoke the session", field(activity, "session"));
+                ExecutorService io = (ExecutorService) field(activity, "io");
+                io.submit(() -> { }).get(5, TimeUnit.SECONDS);
+                ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idle();
+                activity.getOnBackPressedDispatcher().onBackPressed();
+                assertNull("pane return must drop decrypted Activity state", field(activity, "session"));
+                assertTrue("pane return finishes the vault Activity", activity.isFinishing());
+                assertFalse("pane return retains the in-memory key", fixture.key.isDestroyed());
+                assertSame(entry, sessions.find(root));
+                assertEquals("", entry.currentDirectoryId());
+                assertTrue(entry.parents().isEmpty());
+
+                CryptomatorSessions.Listener reopenedOwner = ignored -> fail("unexpected revoke");
+                assertSame("opening the same vault root restores its session", entry, sessions.attach(root, reopenedOwner));
+                assertEquals("", entry.currentDirectoryId());
+                sessions.detach(entry, reopenedOwner);
+            } finally {
+                sessions.revoke(entry, false);
+            }
             assertTrue(fixture.key.isDestroyed());
-            assertFalse("the locked screen remains available after revocation", activity.isFinishing());
+        }
+    }
 
-            activity.getOnBackPressedDispatcher().onBackPressed();
-            assertTrue("back from the locked screen should finish the activity", activity.isFinishing());
+    @Test public void paneReturnWithoutRegisteredEntryFailsClosed() throws Exception {
+        try (ActivityController<CryptomatorActivity> controller = newActivity()) {
+            CryptomatorActivity activity = controller.get();
+            Fixture fixture = fixture();
+            LocalStore store = mock(LocalStore.class);
+            setField(activity, "session", fixture.vault);
+            setField(activity, "store", store);
+
+            invoke(activity, "returnToFileBrowser", new Class<?>[0]);
+
+            assertNull(field(activity, "session"));
+            assertTrue(fixture.key.isDestroyed());
+            assertTrue(activity.isFinishing());
+            verify(store).close();
+        }
+    }
+
+    @Test public void explicitLockRevokesEveryUnlockedVaultAndNotifiesOtherOwners() throws Exception {
+        try (ActivityController<CryptomatorActivity> controller = newActivity()) {
+            CryptomatorActivity activity = controller.get();
+            Fixture current = fixture();
+            CryptomatorSessions sessions = (CryptomatorSessions) field(activity, "sessionOwner");
+            Path currentRoot = Paths.get(ROOT);
+            LocalStore currentStore = mock(LocalStore.class);
+            int timeout = ((AutoLockSettings) field(activity, "autoLockSettings")).seconds();
+            CryptomatorSessions.Entry currentEntry = sessions.create(
+                    currentRoot, current.vault, currentStore, timeout, activity);
+            setField(activity, "sessionEntry", currentEntry);
+            setField(activity, "session", current.vault);
+            setField(activity, "store", currentStore);
+
+            VaultSession otherSession = mock(VaultSession.class);
+            LocalStore otherStore = mock(LocalStore.class);
+            AtomicInteger notifications = new AtomicInteger();
+            CryptomatorSessions.Listener otherOwner = ignored -> notifications.incrementAndGet();
+            Path otherRoot = Paths.get(ROOT + "/second-vault");
+            CryptomatorSessions.Entry otherEntry = sessions.create(
+                    otherRoot, otherSession, otherStore, timeout, otherOwner);
+
+            invoke(activity, "lockVisible", new Class<?>[0]);
+
+            assertTrue(current.key.isDestroyed());
+            assertNull(sessions.find(currentRoot));
+            assertNull(sessions.find(otherRoot));
+            assertEquals(1, notifications.get());
+            verify(otherStore).close();
+            verify(otherSession).close();
+            assertNotNull(otherEntry);
         }
     }
 
@@ -214,7 +286,7 @@ public class CryptomatorActivitySecurityTest {
                 @Override public void dismiss() { throw new IllegalStateException("simulated dialog cleanup failure"); }
             });
 
-            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            invoke(activity, "lock", new Class<?>[]{boolean.class, boolean.class}, false, false);
             assertTrue("store must close even when preview cleanup fails", fixture.store.closed);
             assertTrue("session key must be destroyed even when UI cleanup fails", fixture.key.isDestroyed());
             assertNull(field(activity, "session"));
@@ -242,7 +314,7 @@ public class CryptomatorActivitySecurityTest {
             assertSame(current, field(activity, "document"));
             assertEquals(0, current.closeCalls);
             assertEquals(0, stale.closeCalls);
-            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            invoke(activity, "lock", new Class<?>[]{boolean.class, boolean.class}, false, false);
         }
     }
 
@@ -292,7 +364,7 @@ public class CryptomatorActivitySecurityTest {
             byte[] queuedPlaintext = ownedBuffers.iterator().next();
             assertArrayEquals("queued plaintext".getBytes(StandardCharsets.UTF_8), queuedPlaintext);
 
-            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            invoke(activity, "lock", new Class<?>[]{boolean.class, boolean.class}, false, false);
             assertArrayEquals(new byte[queuedPlaintext.length], queuedPlaintext);
             assertTrue(fixture.store.closed);
             assertTrue(fixture.key.isDestroyed());
@@ -322,7 +394,7 @@ public class CryptomatorActivitySecurityTest {
             @SuppressWarnings("unchecked")
             Set<char[]> ownedPasswords = (Set<char[]>) field(activity, "trackedPasswords");
             assertEquals(1, ownedPasswords.size());
-            invoke(activity, "lock", new Class<?>[]{boolean.class}, false);
+            invoke(activity, "lock", new Class<?>[]{boolean.class, boolean.class}, false, false);
             assertArrayEquals(new char[password.length], password);
 
             releaseWorker.countDown();
@@ -351,14 +423,28 @@ public class CryptomatorActivitySecurityTest {
             setField(activity, "selectedRootId", DocumentsContract.getTreeDocumentId(grantedTree));
             setField(activity, "currentDirectoryId", "selected-directory");
             Fixture old = fixture();
+            CryptomatorSessions sessions = (CryptomatorSessions) field(activity, "sessionOwner");
+            sessions.onActivityStarted(activity);
+            LocalStore retainedStore = mock(LocalStore.class);
+            CryptomatorSessions.Entry entry = sessions.create(
+                    Paths.get(ROOT), old.vault, retainedStore, 30, activity);
+            setField(activity, "sessionEntry", entry);
             setField(activity, "session", old.vault);
-            ((AutoLockSettings) field(activity, "autoLockSettings")).setSeconds(0);
+            setField(activity, "store", retainedStore);
+            AutoLockSettings settings = (AutoLockSettings) field(activity, "autoLockSettings");
+            settings.setSeconds(0);
+            sessions.updateTimeoutSeconds(0);
 
             invoke(activity, "chooseImport", new Class<?>[0]);
-            controller.pause().stop(); // A zero-second background deadline locks while the picker is open.
-            assertNull(field(activity, "session"));
+            controller.pause().stop();
+            sessions.onActivityStopped(activity);
+            ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idleFor(0, TimeUnit.MILLISECONDS);
+            assertNull("the real app background callback locks at zero seconds", field(activity, "session"));
             assertTrue(old.key.isDestroyed());
+            // Both the process owner and Activity cleanup may close the same idempotent store.
+            verify(retainedStore, org.mockito.Mockito.atLeastOnce()).close();
             controller.start().resume();
+            sessions.onActivityStarted(activity);
             activity.onActivityResult(100, Activity.RESULT_OK, new Intent().setData(importUri));
 
             assertEquals("selected-directory", field(activity, "pendingImportDestination"));

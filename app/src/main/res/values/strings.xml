@@ -814,4 +814,29 @@
 
     <string name="shortcut_downloads_title" translatable="false">@string/navigation_standard_directory_downloads</string>
     <string name="shortcut_ftp_server_title" translatable="false">@string/ftp_server_title</string>
+    <string name="cryptomator_create_vault">Create vault</string>
+    <string name="cryptomator_encrypt_folder">Encrypt folder</string>
+    <string name="cryptomator_create_unsupported">Vault creation requires Android 10 or later and a writable local storage folder.</string>
+    <string name="cryptomator_create_title">Create Cryptomator vault</string>
+    <string name="cryptomator_convert_title">Encrypt folder as vault</string>
+    <string name="cryptomator_vault_name_hint">Vault name</string>
+    <string name="cryptomator_password_hint">Password</string>
+    <string name="cryptomator_confirm_password_hint">Confirm password</string>
+    <string name="cryptomator_create_button">Create</string>
+    <string name="cryptomator_convert_button">Encrypt</string>
+    <string name="cryptomator_operation_cancel">Cancel</string>
+    <string name="cryptomator_operation_preparing">Preparing…</string>
+    <string name="cryptomator_operation_encrypting">Encrypting…</string>
+    <string name="cryptomator_operation_verifying">Verifying decrypted contents…</string>
+    <string name="cryptomator_operation_success_create">Vault created.</string>
+    <string name="cryptomator_operation_success_convert">Encryption completed. The original unencrypted folder remains at %1$s. Delete it when you no longer need the recovery copy.</string>
+    <string name="cryptomator_folder_name_required">Enter a valid, unused folder name.</string>
+    <string name="cryptomator_password_mismatch">Passwords do not match.</string>
+    <string name="cryptomator_password_too_short">Use at least 8 characters.</string>
+    <string name="cryptomator_parent_grant_required">Select this parent folder and grant read and write access before continuing.</string>
+    <string name="cryptomator_operation_cancelled">Operation cancelled. Your original files have been retained.</string>
+    <string name="cryptomator_operation_failed">Unable to complete the operation.</string>
+    <string name="cryptomator_stage_retained">An incomplete encrypted folder may remain at %1$s. Check the original folder and any sibling recovery copy before retrying.</string>
+    <string name="cryptomator_backup_explanation">After encryption and verification, the original unencrypted folder is kept as a separate recovery copy outside the vault. Delete that copy when you no longer need it. Avoid changing the source folder during conversion.</string>
+    <string name="cryptomator_recovery_required">The conversion outcome could not be confirmed. Before retrying or deleting anything, inspect the unencrypted recovery folder %1$s and the original location %2$s.</string>
 </resources>

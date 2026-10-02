@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.filelist
 
 import androidx.annotation.WorkerThread
+import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import java.io.InterruptedIOException
 import java8.nio.file.FileVisitResult
 import java8.nio.file.Files
@@ -18,13 +19,15 @@ data class DirectoryContents(val fileCount: Long, val size: Long)
 @WorkerThread
 fun Path.readDirectoryContents(): DirectoryContents {
     checkNotInterrupted()
+    if (CryptomatorVault.findContainingVault(this) != null) return DirectoryContents(0, 0)
 
     var fileCount = 0L
     var size = 0L
     val visitor = object : SimpleFileVisitor<Path>() {
         override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
             checkNotInterrupted()
-            return FileVisitResult.CONTINUE
+            return if (CryptomatorVault.isVaultRoot(dir)) FileVisitResult.SKIP_SUBTREE
+                else FileVisitResult.CONTINUE
         }
 
         override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
@@ -47,7 +50,7 @@ fun Path.readDirectoryContents(): DirectoryContents {
     Files.newDirectoryStream(this).use { directoryStream ->
         for (child in directoryStream) {
             checkNotInterrupted()
-            Files.walkFileTree(child, visitor)
+            if (!CryptomatorVault.isVaultRoot(child)) Files.walkFileTree(child, visitor)
         }
     }
     checkNotInterrupted()

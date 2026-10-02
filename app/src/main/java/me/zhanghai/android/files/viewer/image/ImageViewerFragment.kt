@@ -18,14 +18,18 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.lifecycle.lifecycleScope
 import androidx.viewpager2.widget.ViewPager2
 import dev.chrisbanes.insetter.applySystemWindowInsetsToPadding
 import java8.nio.file.Path
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.ImageViewerFragmentBinding
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.delete
 import me.zhanghai.android.files.ui.DepthPageTransformer
 import me.zhanghai.android.files.util.ParcelableArgs
@@ -56,6 +60,8 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     private lateinit var systemUiHelper: SystemUiHelper
 
     private lateinit var adapter: ImageViewerAdapter
+
+    private lateinit var fileCache: ImageViewerFileCache
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,7 +107,8 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         }
         // This will set up window flags.
         systemUiHelper.show()
-        adapter = ImageViewerAdapter(viewLifecycleOwner) { systemUiHelper.toggle() }.apply {
+        fileCache = ImageViewerFileCache(requireContext())
+        adapter = ImageViewerAdapter(viewLifecycleOwner, fileCache) { systemUiHelper.toggle() }.apply {
             replace(paths)
         }
         binding.viewPager.apply {
@@ -114,6 +121,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
                     updateTitle()
+                    activity.invalidateOptionsMenu()
                 }
             })
         }
@@ -143,6 +151,13 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         inflater.inflate(R.menu.image_viewer, menu)
     }
 
+    override fun onPrepareOptionsMenu(menu: Menu) {
+        super.onPrepareOptionsMenu(menu)
+
+        menu.findItem(R.id.action_delete)?.isVisible = paths.isNotEmpty()
+            && !currentPath.isArchivePath
+    }
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
         when (item.itemId) {
             R.id.action_delete -> {
@@ -157,6 +172,9 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         }
 
     private fun confirmDelete() {
+        if (currentPath.isArchivePath) {
+            return
+        }
         ConfirmDeleteDialogFragment.show(currentPath, this)
     }
 
@@ -180,6 +198,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             binding.viewPager.currentItem = paths.lastIndex
         }
         updateTitle()
+        activity?.invalidateOptionsMenu()
         // Work around blank screen due to ViewPager2.PageTransformer not being called (and thus the
         // next item keeps its 0 alpha) when we have offscreenPageLimit = 1.
         binding.viewPager.doOnPreDraw { binding.viewPager.requestTransform() }
@@ -200,10 +219,21 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
 
     private fun share() {
         val path = currentPath
-        val intent = path.fileProviderUri.createSendImageIntent()
-            .apply { extraPath = path }
-            .withChooser()
-        startActivitySafe(intent)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val resolvedPath = try {
+                fileCache.resolve(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e.printStackTrace()
+                showToast(e.toString())
+                return@launch
+            }
+            val intent = resolvedPath.fileProviderUri.createSendImageIntent()
+                .apply { extraPath = resolvedPath }
+                .withChooser()
+            startActivitySafe(intent)
+        }
     }
 
     private val currentPath: Path

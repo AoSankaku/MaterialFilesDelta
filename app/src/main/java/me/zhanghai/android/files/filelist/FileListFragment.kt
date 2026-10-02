@@ -1304,7 +1304,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val path = file.path
         val mimeType = file.mimeType
         if (path.isArchivePath) {
-            FileJobService.open(path, mimeType, withChooser, requireContext())
+            val imageViewerExtras = if (mimeType.isImage) {
+                Intent().apply { maybeAddImageViewerActivityExtras(this, path, mimeType) }.extras
+            } else {
+                null
+            }
+            FileJobService.open(
+                path, mimeType, withChooser, requireContext(), imageViewerExtras
+            )
         } else {
             val intent = path.fileProviderUri.createViewIntent(mimeType)
                 .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)

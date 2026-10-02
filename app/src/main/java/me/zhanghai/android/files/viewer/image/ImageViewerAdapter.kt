@@ -20,9 +20,13 @@ import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView.DefaultOnImageEventListener
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.ensureActive
 import me.zhanghai.android.files.coil.fadeIn
 import me.zhanghai.android.files.databinding.ImageViewerItemBinding
 import me.zhanghai.android.files.file.MimeType
@@ -39,8 +43,9 @@ import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.shortAnimTime
 import kotlin.math.max
 
-class ImageViewerAdapter(
+internal class ImageViewerAdapter(
     private val lifecycleOwner: LifecycleOwner,
+    private val fileCache: ImageViewerFileCache,
     private val listener: (View) -> Unit
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
     override val hasStableIds: Boolean
@@ -52,37 +57,65 @@ class ImageViewerAdapter(
         ViewHolder(ImageViewerItemBinding.inflate(parent.context.layoutInflater, parent, false))
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        holder.imageLoadJob?.cancel()
+        val generation = ++holder.bindingGeneration
         val path = getItem(position)
         val binding = holder.binding
+        resetImageViews(binding, isLoading = true)
         binding.image.setOnPhotoTapListener { view, _, _ -> listener(view) }
         binding.largeImage.setOnClickListener(listener)
-        loadImage(binding, path)
+        holder.imageLoadJob = loadImage(holder, path, generation)
     }
 
     override fun onViewRecycled(holder: ViewHolder) {
         super.onViewRecycled(holder)
 
-        val binding = holder.binding
-        binding.image.dispose()
-        binding.largeImage.recycle()
+        holder.imageLoadJob?.cancel()
+        holder.imageLoadJob = null
+        ++holder.bindingGeneration
+        resetImageViews(holder.binding, isLoading = false)
     }
 
-    private fun loadImage(binding: ImageViewerItemBinding, path: Path) {
-        binding.progress.fadeInUnsafe(true)
-        binding.errorText.fadeOutUnsafe()
+    private fun resetImageViews(binding: ImageViewerItemBinding, isLoading: Boolean) {
+        binding.image.dispose()
+        binding.image.setImageDrawable(null)
+        binding.largeImage.recycle()
+        binding.largeImage.setOnImageEventListener(null)
+        binding.progress.animate().cancel()
+        binding.errorText.animate().cancel()
+        binding.progress.isVisible = isLoading
+        binding.progress.alpha = 1f
+        binding.errorText.isVisible = false
+        binding.errorText.alpha = 1f
+        binding.errorText.text = null
         binding.image.isVisible = false
         binding.largeImage.isVisible = false
+        binding.image.alpha = 1f
+        binding.largeImage.alpha = 1f
+    }
+
+    private fun loadImage(holder: ViewHolder, path: Path, generation: Int): Job =
         lifecycleOwner.lifecycleScope.launch {
-            val imageInfo = try {
-                withContext(Dispatchers.IO) { path.loadImageInfo() }
+            val binding = holder.binding
+            val resolvedPath: Path
+            val imageInfo: ImageInfo
+            try {
+                resolvedPath = fileCache.resolve(path)
+                imageInfo = runInterruptible(Dispatchers.IO) { resolvedPath.loadImageInfo() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 e.printStackTrace()
-                showError(binding, e)
+                if (holder.isBoundTo(generation)) {
+                    showError(binding, e)
+                }
                 return@launch
             }
-            loadImageWithInfo(binding, path, imageInfo)
+            if (holder.isBoundTo(generation)) {
+                loadImageWithInfo(holder, resolvedPath, imageInfo, generation)
+            }
         }
-    }
 
     private fun Path.loadImageInfo(): ImageInfo {
         val attributes = readAttributes(BasicFileAttributes::class.java)
@@ -96,10 +129,12 @@ class ImageViewerAdapter(
     }
 
     private fun loadImageWithInfo(
-        binding: ImageViewerItemBinding,
+        holder: ViewHolder,
         path: Path,
-        imageInfo: ImageInfo
+        imageInfo: ImageInfo,
+        generation: Int
     ) {
+        val binding = holder.binding
         if (!imageInfo.shouldUseLargeImageView) {
             binding.image.apply {
                 isVisible = true
@@ -107,8 +142,16 @@ class ImageViewerAdapter(
                     size(Size.ORIGINAL)
                     fadeIn(context.shortAnimTime)
                     listener(
-                        onSuccess = { _, _ -> binding.progress.fadeOutUnsafe() },
-                        onError = { _, result -> showError(binding, result.throwable) }
+                        onSuccess = { _, _ ->
+                            if (holder.isBoundTo(generation)) {
+                                binding.progress.fadeOutUnsafe()
+                            }
+                        },
+                        onError = { _, result ->
+                            if (holder.isBoundTo(generation)) {
+                                showError(binding, result.throwable)
+                            }
+                        }
                     )
                 }
             }
@@ -121,14 +164,18 @@ class ImageViewerAdapter(
                 alpha = 0f
                 setOnImageEventListener(object : DefaultOnImageEventListener() {
                     override fun onReady() {
-                        setDoubleTapZoomScale(binding.largeImage.cropScale)
-                        binding.progress.fadeOutUnsafe()
-                        binding.largeImage.fadeInUnsafe(true)
+                        if (holder.isBoundTo(generation)) {
+                            setDoubleTapZoomScale(binding.largeImage.cropScale)
+                            binding.progress.fadeOutUnsafe()
+                            binding.largeImage.fadeInUnsafe(true)
+                        }
                     }
 
                     override fun onImageLoadError(e: Exception) {
-                        e.printStackTrace()
-                        showError(binding, e)
+                        if (holder.isBoundTo(generation)) {
+                            e.printStackTrace()
+                            showError(binding, e)
+                        }
                     }
                 })
                 setImageRestoringSavedState(ImageSource.uri(path.fileProviderUri))
@@ -183,7 +230,12 @@ class ImageViewerAdapter(
         private const val MAX_BITMAP_SIZE = 100 * 1024 * 1024
     }
 
-    class ViewHolder(val binding: ImageViewerItemBinding) : RecyclerView.ViewHolder(binding.root)
+    class ViewHolder(val binding: ImageViewerItemBinding) : RecyclerView.ViewHolder(binding.root) {
+        internal var imageLoadJob: Job? = null
+        internal var bindingGeneration = 0
+
+        internal fun isBoundTo(generation: Int): Boolean = bindingGeneration == generation
+    }
 
     private class ImageInfo(
         val attributes: BasicFileAttributes,

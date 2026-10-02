@@ -22,7 +22,7 @@ class ImageViewerActivity : AppActivity() {
         findViewById<View>(android.R.id.content)
         if (savedInstanceState == null) {
             val intent = intent
-            val position = intent.getIntExtra(EXTRA_POSITION, 0)
+            val position = positionFrom(intent)
             val fragment = ImageViewerFragment()
                 .putArgs(ImageViewerFragment.Args(intent, position))
             supportFragmentManager.commit { add(android.R.id.content, fragment) }
@@ -37,5 +37,7 @@ class ImageViewerActivity : AppActivity() {
             intent.extraPathList = paths
             intent.putExtra(EXTRA_POSITION, position)
         }
+
+        internal fun positionFrom(intent: Intent): Int = intent.getIntExtra(EXTRA_POSITION, 0)
     }
 }

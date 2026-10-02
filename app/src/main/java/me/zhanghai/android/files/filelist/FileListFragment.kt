@@ -88,6 +88,7 @@ import me.zhanghai.android.files.terminal.Terminal
 import me.zhanghai.android.files.ui.AppBarLayoutExpandHackListener
 import me.zhanghai.android.files.ui.CoordinatorAppBarLayout
 import me.zhanghai.android.files.ui.DrawerLayoutOnBackPressedCallback
+import me.zhanghai.android.files.ui.FilePaneGestureLayout
 import me.zhanghai.android.files.ui.FixQueryChangeSearchView
 import me.zhanghai.android.files.ui.OverlayToolbarActionMode
 import me.zhanghai.android.files.ui.PersistentBarLayout
@@ -97,6 +98,7 @@ import me.zhanghai.android.files.ui.ScrollingViewOnApplyWindowInsetsListener
 import me.zhanghai.android.files.ui.SpeedDialViewOnBackPressedCallback
 import me.zhanghai.android.files.ui.ThemedFastScroller
 import me.zhanghai.android.files.ui.ToolbarActionMode
+import me.zhanghai.android.files.ui.classifyFilePaneGesture
 import me.zhanghai.android.files.util.DebouncedRunnable
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
@@ -165,6 +167,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private val args by args<Args>()
     private val argsPath by lazy { args.intent.extraPath }
+    internal val originalIntent: Intent
+        get() = args.intent
 
     private val viewModel by viewModels { { FileListViewModel() } }
 
@@ -197,6 +201,35 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         super.onCreate(savedInstanceState)
 
         setHasOptionsMenu(true)
+        if (!viewModel.hasTrail) {
+            (activity as? FileListActivity)?.readFileListState(this)?.let {
+                viewModel.restoreState(it)
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (viewModel.hasTrail && this::layoutManager.isInitialized) {
+            (activity as? FileListActivity)?.saveFileListState(
+                this, viewModel.saveState(layoutManager.onSaveInstanceState())
+            )
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroyView() {
+        debouncedSearchRunnable.cancel()
+        if (this::layoutManager.isInitialized && viewModel.hasTrail) {
+            viewModel.saveScrollState(layoutManager.onSaveInstanceState())
+        }
+        if (this::adapter.isInitialized) {
+            adapter.clear()
+        }
+        (binding.root as FilePaneGestureLayout).apply {
+            gestureRegion = null
+            onSwipe = null
+        }
+        super.onDestroyView()
     }
 
     override fun onCreateView(
@@ -211,17 +244,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         super.onActivityCreated(savedInstanceState)
 
-        if (savedInstanceState == null) {
-            navigationFragment = NavigationFragment()
-            childFragmentManager.commit { add(R.id.navigationFragment, navigationFragment) }
-        } else {
-            navigationFragment = childFragmentManager.findFragmentById(R.id.navigationFragment)
-                as NavigationFragment
-        }
+        navigationFragment = childFragmentManager.findFragmentById(R.id.navigationFragment)
+            as? NavigationFragment ?: NavigationFragment().also {
+                childFragmentManager.commit { add(R.id.navigationFragment, it) }
+            }
         navigationFragment.listener = this
         val activity = requireActivity() as AppCompatActivity
         activity.setTitle(R.string.file_list_title)
         activity.setSupportActionBar(binding.toolbar)
+        binding.paneSelector.setOnClickListener {
+            (activity as FileListActivity).showPaneMenu(it)
+        }
         overlayActionMode = OverlayToolbarActionMode(binding.overlayToolbar, binding.toolbar)
         bottomActionMode = PersistentBarLayoutToolbarActionMode(
             binding.persistentBarLayout, binding.bottomBarLayout, binding.bottomToolbar
@@ -280,7 +313,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             addOnBackPressedCallback(DrawerLayoutOnBackPressedCallback(it))
         }
 
-        if (!viewModel.hasTrail) {
+        run {
             var path = argsPath
             val intent = args.intent
             var pickOptions: PickOptions? = null
@@ -336,10 +369,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             if (path == null) {
                 path = Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
             }
-            viewModel.resetTo(path)
-            if (pickOptions != null) {
-                viewModel.pickOptions = pickOptions
+            if (!viewModel.hasTrail) {
+                viewModel.resetTo(path)
             }
+            viewModel.pickOptions = pickOptions
         }
         viewModel.currentPathLiveData.observe(viewLifecycleOwner) { onCurrentPathChanged(it) }
         viewModel.searchViewExpandedLiveData.observe(viewLifecycleOwner) {
@@ -369,6 +402,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         Settings.FILE_LIST_SHOW_HIDDEN_FILES.observe(viewLifecycleOwner) {
             onShowHiddenFilesChanged(it)
         }
+        setUpPaneGestures()
     }
 
     override fun onResume() {
@@ -579,6 +613,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        (requireActivity() as FileListActivity).onPanePathChanged(this, path)
         updateOverlayToolbar()
         updateBottomToolbar()
     }
@@ -594,9 +629,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             adapter.invalidateDirectoryContents()
         }
         when {
-            stateful is Failure -> binding.toolbar.setSubtitle(R.string.error)
-            stateful is Loading && !isSearching -> binding.toolbar.setSubtitle(R.string.loading)
-            else -> binding.toolbar.subtitle = getSubtitle(files!!)
+            stateful is Failure -> setListSubtitle(getString(R.string.error))
+            stateful is Loading && !isSearching -> setListSubtitle(getString(R.string.loading))
+            else -> setListSubtitle(getSubtitle(files!!))
         }
         val hasFiles = !files.isNullOrEmpty()
         binding.swipeRefreshLayout.isRefreshing = stateful is Loading && (hasFiles || isSearching)
@@ -798,6 +833,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         }
         requireActivity().title = title
+        (requireActivity() as AppCompatActivity).supportActionBar
+            ?.setDisplayShowTitleEnabled(pickOptions != null)
+        binding.paneSelector.isVisible = pickOptions == null
+        binding.toolbar.subtitle = null
         updateSelectAllMenuItem()
         updateOverlayToolbar()
         updateBottomToolbar()
@@ -1449,6 +1488,65 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override val currentPath: Path
         get() = viewModel.currentPath
 
+    val supportsPanes: Boolean
+        get() = viewModel.pickOptions == null
+
+    fun setPaneTitle(title: String, path: String) {
+        binding.paneTitleText.text = title
+        binding.paneSelector.contentDescription =
+            "${getString(R.string.file_pane_switch)}, $title, $path"
+    }
+
+    private fun setListSubtitle(subtitle: CharSequence) {
+        if (supportsPanes) {
+            binding.paneSubtitleText.text = subtitle
+        } else {
+            binding.toolbar.subtitle = subtitle
+        }
+    }
+
+    private fun openNavigationDrawer() {
+        binding.drawerLayout?.openDrawer(GravityCompat.START)
+        if (binding.persistentDrawerLayout != null) {
+            Settings.FILE_LIST_PERSISTENT_DRAWER_OPEN.putValue(true)
+        }
+    }
+
+    private fun setUpPaneGestures() {
+        val root = binding.root as FilePaneGestureLayout
+        root.gestureRegion = { x, y ->
+            if (binding.drawerLayout?.isDrawerVisible(GravityCompat.START) == true
+                || binding.speedDialView.isOpen) {
+                null
+            } else {
+                val toolbar = if (binding.overlayToolbar.isVisible) {
+                    binding.overlayToolbar
+                } else {
+                    binding.toolbar
+                }
+                val excludedViews = mutableListOf(
+                    binding.breadcrumbLayout,
+                    binding.root.findViewById<View>(R.id.navigationFragment),
+                    binding.bottomToolbar
+                )
+                if (this::menuBinding.isInitialized) {
+                    menuBinding.searchItem.actionView?.let { excludedViews.add(it) }
+                }
+                classifyFilePaneGesture(
+                    root, x, y, toolbar, binding.speedDialView.mainFab, binding.contentLayout,
+                    excludedViews, (16 * resources.displayMetrics.density).toInt()
+                )
+            }
+        }
+        root.onSwipe = { direction, openDrawer ->
+            if (openDrawer) {
+                openNavigationDrawer()
+            } else if (supportsPanes) {
+                (requireActivity() as FileListActivity).movePane(direction)
+            }
+        }
+    }
+
     override fun navigateToRoot(path: Path) {
         collapseSearchView()
         viewModel.resetTo(path)
@@ -1664,6 +1762,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val persistentBarLayout: PersistentBarLayout,
         val appBarLayout: CoordinatorAppBarLayout,
         val toolbar: Toolbar,
+        val paneSelector: View,
+        val paneTitleText: TextView,
+        val paneSubtitleText: TextView,
         val overlayToolbar: Toolbar,
         val breadcrumbLayout: BreadcrumbLayout,
         val contentLayout: ViewGroup,
@@ -1693,7 +1794,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 return Binding(
                     bindingRoot, includeBinding.drawerLayout, includeBinding.persistentDrawerLayout,
                     includeBinding.persistentBarLayout, appBarBinding.appBarLayout,
-                    appBarBinding.toolbar, appBarBinding.overlayToolbar,
+                    appBarBinding.toolbar, appBarBinding.paneSelector,
+                    appBarBinding.paneTitleText, appBarBinding.paneSubtitleText,
+                    appBarBinding.overlayToolbar,
                     appBarBinding.breadcrumbLayout, contentBinding.contentLayout,
                     contentBinding.progress, contentBinding.errorText, contentBinding.emptyView,
                     contentBinding.swipeRefreshLayout, contentBinding.recyclerView,

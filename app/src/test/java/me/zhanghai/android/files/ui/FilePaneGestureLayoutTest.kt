@@ -1,0 +1,233 @@
+/*
+ * Copyright (c) 2026 Hai Zhang <dreaming.in.code.zh@gmail.com>
+ * All Rights Reserved.
+ */
+
+package me.zhanghai.android.files.ui
+
+import android.app.Application
+import android.content.Context
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.GravityCompat
+import androidx.drawerlayout.widget.DrawerLayout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [28])
+class FilePaneGestureLayoutTest {
+    @Test
+    fun horizontalSwipeInterceptsChildThatDisallowsInterception() {
+        val layout = newGestureLayout()
+        val child = DisallowInterceptView(layout.context)
+        layout.addView(child, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+        var result: Pair<Int, Boolean>? = null
+        layout.onSwipe = { direction, openDrawer -> result = direction to openDrawer }
+
+        dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 300f, 0)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 100f, 300f, 20)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 40f, 300f, 40)
+        dispatch(layout, MotionEvent.ACTION_UP, 30f, 300f, 60)
+
+        assertEquals(FilePaneGestureLayout.DIRECTION_NEXT to false, result)
+        assertTrue(child.receivedCancel)
+    }
+
+    @Test
+    fun verticalIntentKeepsTouchWithChild() {
+        val layout = newGestureLayout()
+        val child = DisallowInterceptView(layout.context)
+        layout.addView(child, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+        var swipes = 0
+        layout.onSwipe = { _, _ -> ++swipes }
+
+        dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 200f, 0)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 201f, 250f, 20)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 300f, 251f, 40)
+        dispatch(layout, MotionEvent.ACTION_UP, 330f, 251f, 60)
+
+        assertEquals(0, swipes)
+        assertFalse(child.receivedCancel)
+    }
+
+    @Test
+    fun nullRegionDoesNotInterceptChildTouch() {
+        val layout = newGestureLayout().apply { gestureRegion = { _, _ -> null } }
+        val child = DisallowInterceptView(layout.context, disallowOnDown = false)
+        layout.addView(child, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+        var swipes = 0
+        layout.onSwipe = { _, _ -> ++swipes }
+
+        dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 200f, 0)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 40f, 200f, 20)
+        dispatch(layout, MotionEvent.ACTION_UP, 20f, 200f, 40)
+
+        assertEquals(0, swipes)
+        assertFalse(child.receivedCancel)
+    }
+
+    @Test
+    fun paneRegionWithoutTouchChildCanFinishSwipe() {
+        val layout = newGestureLayout()
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+        var result: Pair<Int, Boolean>? = null
+        layout.onSwipe = { direction, openDrawer -> result = direction to openDrawer }
+
+        assertTrue(dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 300f, 0))
+        dispatch(layout, MotionEvent.ACTION_MOVE, 100f, 300f, 20)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 40f, 300f, 40)
+        dispatch(layout, MotionEvent.ACTION_UP, 30f, 300f, 60)
+
+        assertEquals(FilePaneGestureLayout.DIRECTION_NEXT to false, result)
+    }
+
+    @Test
+    fun nullRegionWithoutTouchChildStaysUnhandled() {
+        val layout = newGestureLayout().apply { gestureRegion = { _, _ -> null } }
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+
+        assertFalse(dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 300f, 0))
+        assertFalse(dispatch(layout, MotionEvent.ACTION_MOVE, 40f, 300f, 20))
+        assertFalse(dispatch(layout, MotionEvent.ACTION_UP, 20f, 300f, 40))
+    }
+
+    @Test
+    fun closedDrawerDoesNotInterceptOrConsumeEdgeSwipe() {
+        val drawer = newDrawerLayout()
+        val down = event(MotionEvent.ACTION_DOWN, 0f, 100f, 0)
+        try {
+            assertFalse(drawer.onInterceptTouchEvent(down))
+            assertFalse(drawer.onTouchEvent(down))
+        } finally {
+            down.recycle()
+        }
+    }
+
+    @Test
+    fun openDrawerRetainsDrawerLayoutTouchHandling() {
+        val drawer = newDrawerLayout()
+        drawer.openDrawer(GravityCompat.START, false)
+        assertTrue(drawer.isDrawerVisible(GravityCompat.START))
+
+        val down = event(MotionEvent.ACTION_DOWN, 300f, 100f, 0)
+        try {
+            assertTrue(drawer.onTouchEvent(down))
+        } finally {
+            down.recycle()
+        }
+    }
+
+    @Test
+    fun drawerClosingDuringDragReceivesReleaseAndNextClosedStreamIsGated() {
+        val drawer = newDrawerLayout()
+        drawer.openDrawer(GravityCompat.START, false)
+        assertTrue(drawer.isDrawerVisible(GravityCompat.START))
+
+        dispatchDrawer(drawer, MotionEvent.ACTION_DOWN, 120f, 300f, 0)
+        dispatchDrawer(drawer, MotionEvent.ACTION_MOVE, -240f, 300f, 20)
+        assertFalse(drawer.isDrawerVisible(GravityCompat.START))
+        assertTrue(dispatchDrawer(drawer, MotionEvent.ACTION_UP, -240f, 300f, 40))
+
+        dispatchDrawer(drawer, MotionEvent.ACTION_DOWN, 0f, 300f, 50)
+        dispatchDrawer(drawer, MotionEvent.ACTION_MOVE, 180f, 300f, 70)
+        dispatchDrawer(drawer, MotionEvent.ACTION_UP, 220f, 300f, 90)
+        assertFalse(drawer.isDrawerVisible(GravityCompat.START))
+
+        // A later programmatic open starts a fresh stream that is again handled by DrawerLayout.
+        drawer.openDrawer(GravityCompat.START, false)
+        assertTrue(drawer.isDrawerVisible(GravityCompat.START))
+        assertTrue(dispatchDrawer(drawer, MotionEvent.ACTION_DOWN, 300f, 300f, 100))
+        assertTrue(dispatchDrawer(drawer, MotionEvent.ACTION_UP, 300f, 300f, 120))
+    }
+
+    @Test
+    fun drawerTouchCancellationIsDelegatedAfterDrawerCloses() {
+        val drawer = newDrawerLayout()
+        drawer.openDrawer(GravityCompat.START, false)
+        dispatchDrawer(drawer, MotionEvent.ACTION_DOWN, 300f, 300f, 0)
+
+        drawer.closeDrawer(GravityCompat.START, false)
+        assertFalse(drawer.isDrawerVisible(GravityCompat.START))
+        assertTrue(dispatchDrawer(drawer, MotionEvent.ACTION_CANCEL, 300f, 300f, 20))
+    }
+
+    private fun newGestureLayout() = FilePaneGestureLayout(context()).apply {
+        gestureRegion = { _, _ -> PaneSwipeRegion.PANE }
+    }
+
+    private fun newDrawerLayout() = FilePaneDrawerLayout(context()).apply {
+        addView(View(context()), DrawerLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val drawerView = View(context())
+        addView(drawerView, DrawerLayout.LayoutParams(240, MATCH_PARENT).apply {
+            gravity = GravityCompat.START
+        })
+        measure(exactly(400), exactly(600))
+        layout(0, 0, 400, 600)
+    }
+
+    private fun context(): Context = RuntimeEnvironment.getApplication()
+
+    private fun exactly(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
+
+    private fun dispatch(
+        layout: FilePaneGestureLayout, action: Int, x: Float, y: Float, time: Long
+    ): Boolean {
+        val event = event(action, x, y, time)
+        try {
+            return layout.dispatchTouchEvent(event)
+        } finally {
+            event.recycle()
+        }
+    }
+
+    private fun dispatchDrawer(
+        layout: FilePaneDrawerLayout, action: Int, x: Float, y: Float, time: Long
+    ): Boolean {
+        val event = event(action, x, y, time)
+        try {
+            return layout.dispatchTouchEvent(event)
+        } finally {
+            event.recycle()
+        }
+    }
+
+    private fun event(action: Int, x: Float, y: Float, time: Long) = MotionEvent.obtain(
+        0, time, action, x, y, 0
+    )
+
+    private class DisallowInterceptView(
+        context: Context, private val disallowOnDown: Boolean = true
+    ) : View(context) {
+        var receivedCancel = false
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                receivedCancel = true
+            }
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && disallowOnDown) {
+                parent.requestDisallowInterceptTouchEvent(true)
+            }
+            return true
+        }
+    }
+
+    companion object {
+        private const val MATCH_PARENT = ViewGroup.LayoutParams.MATCH_PARENT
+    }
+}

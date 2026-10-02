@@ -1,0 +1,21 @@
+/*
+ * Copyright (c) 2026 Hai Zhang <dreaming.in.code.zh@gmail.com>
+ * All Rights Reserved.
+ */
+
+package me.zhanghai.android.files.filelist
+
+import kotlinx.parcelize.Parcelize
+import me.zhanghai.android.files.util.ParcelableState
+
+@Parcelize
+class FileListSavedState(
+    val trailData: TrailData,
+    val isSearching: Boolean,
+    val searchQuery: String,
+    val isSearchViewExpanded: Boolean,
+    val searchViewQuery: String,
+    val selectedFiles: FileItemSet,
+    val isStorageAccessRequested: Boolean,
+    val isNotificationPermissionRequested: Boolean
+) : ParcelableState

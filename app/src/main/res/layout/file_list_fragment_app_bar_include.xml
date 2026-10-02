@@ -33,7 +33,43 @@
                 app:navigationIcon="@drawable/menu_icon_control_normal_24dp"
                 app:navigationContentDescription="@string/open_navigation_drawer"
                 app:popupTheme="?actionBarPopupTheme"
-                app:subtitleTextAppearance="@style/TextAppearance.AppCompat.Widget.ActionBar.Subtitle.Small" />
+                app:subtitleTextAppearance="@style/TextAppearance.AppCompat.Widget.ActionBar.Subtitle.Small">
+
+                <LinearLayout
+                    android:id="@+id/paneSelector"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="start|center_vertical"
+                    android:background="?selectableItemBackground"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:contentDescription="@string/file_pane_switch"
+                    android:gravity="center_vertical"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/paneTitleText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:singleLine="true"
+                        android:drawablePadding="4dp"
+                        android:importantForAccessibility="no"
+                        android:textAppearance="?textAppearanceListItem"
+                        app:drawableEndCompat="@drawable/arrow_drop_down_icon_control_normal_24dp" />
+
+                    <TextView
+                        android:id="@+id/paneSubtitleText"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:singleLine="true"
+                        android:importantForAccessibility="no"
+                        android:textAppearance="@style/TextAppearance.AppCompat.Widget.ActionBar.Subtitle.Small"
+                        android:textColor="?android:textColorSecondary" />
+                </LinearLayout>
+            </me.zhanghai.android.files.ui.CrossfadeSubtitleToolbar>
 
             <me.zhanghai.android.files.ui.OverlayToolbar
                 android:id="@+id/overlayToolbar"

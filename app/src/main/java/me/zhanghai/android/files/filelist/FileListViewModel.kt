@@ -27,6 +27,30 @@ class FileListViewModel : ViewModel() {
     private val trailLiveData = TrailLiveData()
     val hasTrail: Boolean
         get() = trailLiveData.value != null
+
+    fun saveState(layoutState: Parcelable?): FileListSavedState = FileListSavedState(
+        trailData = checkNotNull(trailLiveData.saveState(layoutState)),
+        isSearching = searchState.isSearching,
+        searchQuery = searchState.query,
+        isSearchViewExpanded = isSearchViewExpanded,
+        searchViewQuery = searchViewQuery,
+        selectedFiles = fileItemSetOf().apply { addAll(selectedFiles) },
+        isStorageAccessRequested = isStorageAccessRequested,
+        isNotificationPermissionRequested = isNotificationPermissionRequested
+    )
+
+    fun restoreState(state: FileListSavedState) {
+        trailLiveData.restoreState(state.trailData)
+        _searchStateLiveData.value = SearchState(state.isSearching, state.searchQuery)
+        isSearchViewExpanded = state.isSearchViewExpanded
+        searchViewQuery = state.searchViewQuery
+        _selectedFilesLiveData.value = fileItemSetOf().apply { addAll(state.selectedFiles) }
+        isStorageAccessRequested = state.isStorageAccessRequested
+        isNotificationPermissionRequested = state.isNotificationPermissionRequested
+    }
+
+    fun saveScrollState(layoutState: Parcelable?) = trailLiveData.saveScrollState(layoutState)
+
     val pendingState: Parcelable?
         get() = trailLiveData.valueCompat.pendingState
 

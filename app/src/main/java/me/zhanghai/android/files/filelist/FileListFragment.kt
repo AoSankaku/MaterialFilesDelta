@@ -55,6 +55,10 @@ import java8.nio.file.Paths
 import kotlin.math.roundToInt
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
+import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
+import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.app.clipboardManager
 import me.zhanghai.android.files.compat.checkSelfPermissionCompat
@@ -186,6 +190,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private lateinit var adapter: FileListAdapter
 
+    private var currentVaultRoot: Path? = null
+
+    private fun requireOrdinaryDirectory(): Boolean {
+        if (viewModel.fileListStateful !is Success) {
+            showToast(R.string.loading)
+            return false
+        }
+        if (currentVaultRoot != null) {
+            showToast(R.string.cryptomator_use_secure_browser)
+            return false
+        }
+        return true
+    }
+
     private val debouncedSearchRunnable = DebouncedRunnable(Handler(Looper.getMainLooper()), 1000) {
         if (!isResumed || !viewModel.isSearchViewExpanded) {
             return@DebouncedRunnable
@@ -287,6 +305,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             when (it.id) {
                 R.id.action_create_file -> showCreateFileDialog()
                 R.id.action_create_directory -> showCreateDirectoryDialog()
+                R.id.action_create_vault -> createVault()
             }
             // Returning false causes the speed dial to close without animation.
             //return false
@@ -613,6 +632,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        currentVaultRoot = null
         (requireActivity() as FileListActivity).onPanePathChanged(this, path)
         updateOverlayToolbar()
         updateBottomToolbar()
@@ -625,6 +645,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
         val files = stateful.value
         val isSearching = viewModel.searchState.isSearching
+        if (stateful is Success && (!isSearching || files?.any { it.isCryptomatorVault } == true)) {
+            currentVaultRoot = files?.singleOrNull()?.takeIf {
+                it.isVaultLauncher
+            }?.path
+            updateBottomToolbar()
+        }
         if (stateful is Success && !isSearching) {
             adapter.invalidateDirectoryContents()
         }
@@ -856,6 +882,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun pickPaths(paths: LinkedHashSet<Path>) {
+        if (viewModel.fileListStateful !is Success) {
+            showToast(R.string.loading)
+            return
+        }
+        if (currentVaultRoot != null ||
+            viewModel.fileListStateful.value?.any { it.path in paths && it.isCryptomatorVault } == true) {
+            showToast(R.string.cryptomator_vault_not_pickable)
+            return
+        }
         val intent = Intent().apply {
             val pickOptions = viewModel.pickOptions!!
             if (paths.size == 1) {
@@ -1051,6 +1086,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         filter: Int,
         password: String?
     ) {
+        if (!requireOrdinaryDirectory()) return
         val archiveFile = viewModel.currentPath.resolve(name)
         FileJobService.archive(
             makePathListForJob(files), archiveFile, format, filter, password, requireContext()
@@ -1072,6 +1108,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun updateBottomToolbar() {
+        if (currentVaultRoot != null) {
+            if (bottomActionMode.isActive) bottomActionMode.finish()
+            return
+        }
         val pickOptions = viewModel.pickOptions
         if (pickOptions != null) {
             bottomActionMode.setMenuResource(R.menu.file_list_pick_bottom)
@@ -1170,13 +1210,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
-    private fun onBottomActionModeMenuItemClicked(item: MenuItem): Boolean =
-        when (item.itemId) {
+    private fun onBottomActionModeMenuItemClicked(item: MenuItem): Boolean {
+        return when (item.itemId) {
             R.id.action_open -> {
                 pickPaths(linkedSetOf(viewModel.currentPath))
                 true
             }
             R.id.action_create -> {
+                if (!requireOrdinaryDirectory()) return true
                 val fileName = binding.bottomCreateFileNameEdit.text.toString()
                 if (fileName.isEmpty()) {
                     showToast(R.string.file_list_create_file_name_error_empty)
@@ -1199,15 +1240,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             else -> false
         }
+    }
 
     private fun onBottomActionModeFinished() {
         val pickOptions = viewModel.pickOptions
-        if (pickOptions == null) {
+        if (pickOptions == null && currentVaultRoot == null) {
             viewModel.clearPasteState()
         }
     }
 
     private fun pasteFiles(targetDirectory: Path) {
+        if (!requireOrdinaryDirectory()) return
         val pasteState = viewModel.pasteState
         if (viewModel.pasteState.copy) {
             FileJobService.copy(
@@ -1241,6 +1284,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun openFile(file: FileItem) {
+        if (file.isCryptomatorVault) {
+            if (viewModel.pickOptions == null) {
+                CryptomatorVault.open(requireContext(), file.path)
+            } else {
+                showToast(R.string.cryptomator_vault_not_pickable)
+            }
+            return
+        }
         val pickOptions = viewModel.pickOptions
         if (pickOptions != null) {
             if (file.attributes.isDirectory) {
@@ -1297,12 +1348,33 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun openFileWith(file: FileItem) {
+        if (file.isCryptomatorVault) {
+            openFile(file)
+            return
+        }
         openFileWithIntent(file, true)
     }
 
     private fun openFileWithIntent(file: FileItem, withChooser: Boolean) {
         val path = file.path
         val mimeType = file.mimeType
+        if (!withChooser && !path.isArchivePath &&
+            CryptomatorSessions.hasUnlockedSessions(requireActivity().application)) {
+            if (VideoPreviewActivity.isSupported(path, mimeType)) {
+                startActivitySafe(VideoPreviewActivity.createIntent(requireContext(), path, mimeType))
+                return
+            }
+            if (mimeType.isImage) {
+                val intent = path.fileProviderUri.createViewIntent(mimeType)
+                    .setClass(requireContext(), ImageViewerActivity::class.java)
+                    .apply {
+                        extraPath = path
+                        maybeAddImageViewerActivityExtras(this, path, mimeType)
+                    }
+                startActivitySafe(intent)
+                return
+            }
+        }
         if (path.isArchivePath) {
             val imageViewerExtras = if (mimeType.isImage) {
                 Intent().apply { maybeAddImageViewerActivityExtras(this, path, mimeType) }.extras
@@ -1475,19 +1547,42 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun showCreateFileDialog() {
+        if (!requireOrdinaryDirectory()) return
         CreateFileDialogFragment.show(this)
     }
 
     override fun createFile(name: String) {
+        if (!requireOrdinaryDirectory()) return
         val path = currentPath.resolve(name)
         FileJobService.create(path, false, requireContext())
     }
 
+    private fun createVault() {
+        if (!requireOrdinaryDirectory()) return
+        if (!CryptomatorCreateActivity.isSupported(currentPath)) {
+            showToast(R.string.cryptomator_create_unsupported)
+            return
+        }
+        startActivitySafe(CryptomatorCreateActivity.createIntent(requireContext(), currentPath))
+    }
+
+    override fun encryptFolder(file: FileItem) {
+        if (!requireOrdinaryDirectory()) return
+        if (!CryptomatorCreateActivity.isSupported(file.path) ||
+            file.path.parent?.let { CryptomatorCreateActivity.isSupported(it) } != true) {
+            showToast(R.string.cryptomator_create_unsupported)
+            return
+        }
+        startActivitySafe(CryptomatorCreateActivity.encryptIntent(requireContext(), file.path))
+    }
+
     private fun showCreateDirectoryDialog() {
+        if (!requireOrdinaryDirectory()) return
         CreateDirectoryDialogFragment.show(this)
     }
 
     override fun createDirectory(name: String) {
+        if (!requireOrdinaryDirectory()) return
         val path = currentPath.resolve(name)
         FileJobService.create(path, true, requireContext())
     }

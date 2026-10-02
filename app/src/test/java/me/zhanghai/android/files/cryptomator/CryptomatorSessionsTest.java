@@ -1,0 +1,301 @@
+package me.zhanghai.android.files.cryptomator;
+
+import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
+
+import org.deltavault.core.LocalStore;
+import org.deltavault.core.VaultSession;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.annotation.Config;
+
+import java.net.URI;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadow.api.Shadow;
+
+import java8.nio.file.Path;
+
+import static org.junit.Assert.*;
+import static org.mockito.Mockito.*;
+
+@RunWith(org.robolectric.RobolectricTestRunner.class)
+@Config(sdk = 28)
+public class CryptomatorSessionsTest {
+    @Test public void detachedSessionAndNavigationAreRestoredByVaultRoot() {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path root = root("/vault");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        AtomicInteger revoked = new AtomicInteger();
+        CryptomatorSessions.Listener firstListener = entry -> fail("Detached owner was called");
+        CryptomatorSessions.Listener nextListener = entry -> revoked.incrementAndGet();
+
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 60, firstListener);
+        sessions.updateNavigation(entry, "decrypted-child", Arrays.asList("", "decrypted-parent"));
+        sessions.detach(entry, firstListener);
+
+        CryptomatorSessions.Entry reopened = sessions.attach(root, nextListener);
+        assertSame(entry, reopened);
+        assertSame(session, reopened.session);
+        assertSame(store, reopened.store);
+        assertEquals("decrypted-child", reopened.currentDirectoryId());
+        assertEquals(Arrays.asList("", "decrypted-parent"), reopened.parents());
+        assertTrue(sessions.hasUnlockedSessions());
+
+        sessions.revoke(reopened, false);
+        assertFalse(sessions.hasUnlockedSessions());
+        assertEquals(0, revoked.get());
+        verify(store).close();
+        verify(session).close();
+    }
+
+    @Test public void appActivityTransitionsAtZeroSecondsDoNotStartBackgroundDeadline() {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path root = root("/vault");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        AtomicInteger revoked = new AtomicInteger();
+        CryptomatorSessions.Listener listener = ignored -> revoked.incrementAndGet();
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 0, listener);
+        Activity first = mock(Activity.class);
+        Activity second = mock(Activity.class);
+        Activity unknown = mock(Activity.class);
+
+        sessions.onActivityStarted(first);
+        sessions.onActivityStarted(first); // Duplicate callbacks cannot inflate the started count.
+        sessions.onActivityStarted(second);
+        sessions.onActivityStopped(unknown); // Unknown stops cannot decrement it.
+        sessions.onActivityStopped(first);
+        clock.now = 60_000; // Exceed every configured timeout while the next in-app Activity is started.
+        idleCurrentTurn();
+        assertSame(entry, sessions.find(root));
+
+        // Some framework paths report stop then start in one main-loop turn.
+        sessions.onActivityStopped(second);
+        sessions.onActivityStarted(first);
+        idleCurrentTurn();
+        assertSame(entry, sessions.find(root));
+        assertEquals(0, revoked.get());
+        verifyNoInteractions(store, session);
+
+        // Only a confirmed last-Activity stop starts the zero-second deadline.
+        clock.now = 42_000;
+        sessions.onActivityStopped(first);
+        idleCurrentTurn();
+        assertNull(sessions.find(root));
+        assertEquals(1, revoked.get());
+        verify(store).close();
+        verify(session).close();
+    }
+
+    @Test public void confirmedBackgroundDeadlineUsesLastStopTimeAndExpiresBeforeForegroundCancel() {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path root = root("/stop-timestamp");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        AtomicInteger revoked = new AtomicInteger();
+        CryptomatorSessions.Listener listener = ignored -> revoked.incrementAndGet();
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 15, listener);
+        Activity activity = mock(Activity.class);
+        sessions.onActivityStarted(activity);
+
+        clock.now = 5_000;
+        sessions.onActivityStopped(activity);
+        idleCurrentTurn(); // End-of-loop confirmation establishes deadline at 5,000 ms.
+        clock.now = 19_999;
+        assertSame(entry, sessions.find(root));
+
+        // A quick callback after the elapsed deadline must expire before canceling its Handler.
+        clock.now = 20_000;
+        sessions.onActivityStarted(activity);
+        assertNull(sessions.find(root));
+        assertEquals(1, revoked.get());
+        verify(store).close();
+        verify(session).close();
+    }
+
+    @Test public void pendingBackgroundTimeExpiresBeforeQueuedConfirmationAndActivityStart() {
+        assertPendingBackgroundExpiry(false, 15);
+    }
+
+    @Test public void pendingBackgroundTimeExpiresBeforeVaultAttachment() {
+        assertPendingBackgroundExpiry(true, 15);
+    }
+
+    @Test public void zeroSecondsExpiresBeforeActivityStartWhenConfirmationIsStalled() {
+        assertPendingBackgroundExpiry(false, 0);
+    }
+
+    @Test public void zeroSecondsExpiresBeforeAttachmentWhenConfirmationIsStalled() {
+        assertPendingBackgroundExpiry(true, 0);
+    }
+
+    private void assertPendingBackgroundExpiry(boolean attachFirst, int timeoutSeconds) {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path root = root("/pending-background");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        AtomicInteger revoked = new AtomicInteger();
+        CryptomatorSessions.Listener listener = ignored -> revoked.incrementAndGet();
+        sessions.create(root, session, store, timeoutSeconds, listener);
+        Activity activity = mock(Activity.class);
+        sessions.onActivityStarted(activity);
+        clock.now = 1_000;
+        sessions.onActivityStopped(activity);
+        // Deliberately do not idle the Looper. Its confirmation callback is still queued.
+        clock.now = timeoutSeconds == 0 ? 2_000 : 16_000;
+        if (attachFirst) assertNull(sessions.attach(root, listener));
+        else sessions.onActivityStarted(activity);
+        assertNull(sessions.find(root));
+        assertEquals(1, revoked.get());
+        verify(store).close();
+        verify(session).close();
+        idleCurrentTurn();
+        assertFalse(sessions.hasUnlockedSessions());
+    }
+
+    @Test public void elapsedBackgroundDeadlineRevokesBeforeSessionCanBeRestored() {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path root = root("/vault");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        AtomicInteger revoked = new AtomicInteger();
+        CryptomatorSessions.Listener listener = entry -> revoked.incrementAndGet();
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 15, listener);
+        sessions.detach(entry, listener);
+
+        sessions.onAppBackgrounded();
+        clock.now += 15_000;
+        assertNull(sessions.attach(root, ignored -> fail("Expired session was restored")));
+
+        assertEquals("A detached Activity listener must not be retained or notified", 0, revoked.get());
+        assertFalse(sessions.hasUnlockedSessions());
+        verify(store).close();
+        verify(session).close();
+    }
+
+    @Test public void reopeningAfterElapsedDeadlineRevokesBeforeReturningDecryptedState() {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path root = root("/elapsed-before-handler");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        AtomicInteger revoked = new AtomicInteger();
+        CryptomatorSessions.Listener listener = entry -> revoked.incrementAndGet();
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 15, listener);
+        sessions.detach(entry, listener);
+        sessions.onAppBackgrounded();
+
+        // The main Handler is not advanced: restoration itself must enforce elapsedRealtime.
+        clock.now += 15_000;
+        assertNull(sessions.attach(root, ignored -> fail("Expired directory state was exposed")));
+        assertEquals("A detached Activity listener must not be retained or notified", 0, revoked.get());
+        verify(store).close();
+        verify(session).close();
+    }
+
+    @Test public void zeroSecondBackgroundLockRevokesImmediatelyAndManualLockRemovesEntry() {
+        CryptomatorSessions sessions = sessions(new FakeClock());
+        Path root = root("/immediate");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        AtomicInteger revoked = new AtomicInteger();
+        CryptomatorSessions.Listener listener = entry -> revoked.incrementAndGet();
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 0, listener);
+
+        sessions.onAppBackgrounded();
+        assertFalse(sessions.hasUnlockedSessions());
+        assertEquals(1, revoked.get());
+        verify(store).close();
+        verify(session).close();
+
+        VaultSession secondSession = mock(VaultSession.class);
+        LocalStore secondStore = mock(LocalStore.class);
+        CryptomatorSessions.Entry second = sessions.create(root("/manual"), secondSession, secondStore, 60, listener);
+        sessions.revoke(second, false);
+        assertFalse(sessions.hasUnlockedSessions());
+        verify(secondStore).close();
+        verify(secondSession).close();
+    }
+
+    @Test public void changingAutoLockChoiceUpdatesDetachedSessionAndNextBackground() {
+        CryptomatorSessions sessions = sessions(new FakeClock());
+        Path root = root("/settings");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        CryptomatorSessions.Listener listener = ignored -> {};
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 300, listener);
+        sessions.detach(entry, listener);
+
+        sessions.updateTimeoutSeconds(0);
+        assertEquals(0, entry.timeoutSeconds);
+        sessions.onAppBackgrounded();
+
+        assertFalse(sessions.hasUnlockedSessions());
+        verify(store).close();
+        verify(session).close();
+    }
+
+    @Test public void changingTimeoutWhileBackgroundedNeverExtendsExistingDeadline() {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path root = root("/deadline-not-extended");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        CryptomatorSessions.Listener listener = ignored -> {};
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 15, listener);
+        sessions.detach(entry, listener);
+        sessions.onAppBackgrounded();
+        clock.now += 5_000;
+
+        sessions.updateTimeoutSeconds(300);
+        clock.now += 10_000;
+        assertNull(sessions.attach(root, ignored -> fail("Existing deadline was extended")));
+        verify(store).close();
+        verify(session).close();
+    }
+
+    @Test public void sessionStateDoesNotSurviveAProcessOwnerRecreation() {
+        CryptomatorSessions firstProcess = sessions(new FakeClock());
+        Path root = root("/vault");
+        CryptomatorSessions.Entry entry = firstProcess.create(
+                root, mock(VaultSession.class), mock(LocalStore.class), 60, ignored -> {});
+
+        CryptomatorSessions afterProcessDeath = sessions(new FakeClock());
+        assertNull(afterProcessDeath.find(root));
+        assertFalse(afterProcessDeath.hasUnlockedSessions());
+        firstProcess.revoke(entry, false);
+    }
+
+    private static void idleCurrentTurn() {
+        ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idleFor(0, TimeUnit.MILLISECONDS);
+    }
+
+    private static CryptomatorSessions sessions(FakeClock clock) {
+        return new CryptomatorSessions(new Handler(Looper.getMainLooper()), clock);
+    }
+
+    private static Path root(String path) {
+        Path root = mock(Path.class);
+        when(root.toAbsolutePath()).thenReturn(root);
+        when(root.normalize()).thenReturn(root);
+        when(root.toUri()).thenReturn(URI.create("file:///storage/emulated/0" + path));
+        return root;
+    }
+
+    private static final class FakeClock implements java.util.function.LongSupplier {
+        long now;
+        @Override public long getAsLong() { return now; }
+    }
+}

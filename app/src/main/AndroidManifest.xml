@@ -20,6 +20,7 @@
         tools:ignore="ForegroundServicesPolicy" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="AllFilesAccessPolicy,ScopedStorage" />
@@ -60,6 +61,26 @@
         android:theme="@style/Theme.MaterialFiles"
         android:usesCleartextTraffic="true"
         tools:ignore="GoogleAppIndexingWarning,UnusedAttribute">
+        <service
+            android:name=".cryptomator.PreviewRendererService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":cryptomator_preview"
+            android:stopWithTask="true" />
+        <activity
+            android:name=".cryptomator.CryptomatorCreateActivity"
+            android:exported="false" />
+        <activity
+            android:name=".viewer.video.VideoPreviewActivity"
+            android:exported="false" />
+        <activity
+            android:name=".cryptomator.CryptomatorActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="Cryptomator"
+            android:theme="@style/Theme.MaterialFiles" />
+
+
 
         <activity
             android:name="me.zhanghai.android.files.filelist.FileListActivity"

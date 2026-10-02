@@ -37,6 +37,7 @@ android {
         targetSdk 36
         versionCode 40
         versionName '1.7.5'
+        testInstrumentationRunner 'android.test.InstrumentationTestRunner'
         resValue 'string', 'app_version', versionName + ' (' + versionCode + ')'
         buildConfigField 'String', 'FILE_PROVIDIER_AUTHORITY', 'APPLICATION_ID + ".file_provider"'
         resValue 'string', 'app_provider_authority', applicationId + '.app_provider'
@@ -58,8 +59,11 @@ android {
     }
     compileOptions {
         coreLibraryDesugaringEnabled true
-        sourceCompatibility JavaVersion.VERSION_11
-        targetCompatibility JavaVersion.VERSION_11
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
     }
     externalNativeBuild {
         cmake {
@@ -112,6 +116,8 @@ repositories {
     }
 }
 dependencies {
+    implementation project(':cryptomator-core')
+    implementation 'org.aomedia.avif.android:avif:1.3.0.841110fd'
     // We need
     // https://github.com/bitfireAT/dav4jvm/commit/c1bc14348831bcdb00f3a6eec4859b81c7dc3728 , but we
     // don't want
@@ -230,4 +236,29 @@ dependencies {
     implementation 'com.google.firebase:firebase-analytics'
     implementation 'com.google.firebase:firebase-crashlytics-ndk'
 //#endif
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.mockito:mockito-core:5.24.0'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+dependencies {
+    androidTestImplementation 'junit:junit:4.13.2'
+    // Platform test APIs are optional libraries in the compile SDK, not part of the main APK.
+    def platformSdk = "android-${android.compileSdk}" +
+            (android.compileSdkMinor > 0 ? ".${android.compileSdkMinor}" : '')
+    androidTestCompileOnly files(androidComponents.sdkComponents.sdkDirectory.map { sdkDirectory ->
+        ['base', 'runner', 'mock'].collect { testApi ->
+            new File(sdkDirectory.asFile,
+                    "platforms/${platformSdk}/optional/android.test.${testApi}.jar")
+        }
+    })
 }

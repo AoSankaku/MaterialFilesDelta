@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatDialogFragment
 import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import de.psdev.licensesdialog.LicensesDialog
+import de.psdev.licensesdialog.LicenseResolver
 import de.psdev.licensesdialog.NoticesXmlParser
 import de.psdev.licensesdialog.model.Notices
 import kotlinx.parcelize.Parcelize
@@ -29,6 +30,7 @@ class LicensesDialogFragment : AppCompatDialogFragment() {
         notices = if (savedInstanceState != null) {
             savedInstanceState.getState<State>().notices
         } else {
+            LicenseResolver.registerLicense(GnuAfferoGeneralPublicLicense30())
             NoticesXmlParser.parse(resources.openRawResource(R.raw.licenses))
                 .apply { addNotice(LicensesDialog.LICENSES_DIALOG_NOTICE) }
         }

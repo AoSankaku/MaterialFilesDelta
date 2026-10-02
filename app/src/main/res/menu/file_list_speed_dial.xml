@@ -16,4 +16,8 @@
         android:id="@+id/action_create_file"
         android:icon="@drawable/file_icon_white_24dp"
         android:title="@string/file_list_action_create_file" />
+    <item
+        android:id="@+id/action_create_vault"
+        android:icon="@drawable/cryptomator_vault_icon_24dp"
+        android:title="@string/cryptomator_create_vault" />
 </menu>

@@ -1,0 +1,2 @@
+# Preserve PDF byte offsets when checking out native preview fixtures on Windows.
+app/src/androidTest/assets/*.pdf binary

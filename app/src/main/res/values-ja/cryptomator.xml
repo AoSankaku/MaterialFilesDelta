@@ -1,0 +1,6 @@
+<resources>
+    <string name="cryptomator_vault">Cryptomator 暗号化保管庫</string>
+    <string name="cryptomator_requires_android_8">Cryptomator 保管庫には Android 8.0 以降が必要です。</string>
+    <string name="cryptomator_vault_not_pickable">この暗号化保管庫は Material Files 内で開いてください。通常のフォルダとしては選択できません。</string>
+    <string name="cryptomator_use_secure_browser">安全にファイルを作成・取り込むには、保管庫を解除してください。</string>
+</resources>

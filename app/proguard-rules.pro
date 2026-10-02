@@ -55,3 +55,9 @@
 
 # SMBJ-RPC
 -dontwarn java.rmi.UnmarshalException
+
+# Cryptomator cryptolib uses provider classes by name during unlock.
+-keep class org.cryptomator.cryptolib.** { *; }
+
+# libavif JNI resolves decoder classes and Info fields by their original names.
+-keep class org.aomedia.avif.android.** { *; }

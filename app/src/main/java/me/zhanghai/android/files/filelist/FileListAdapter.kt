@@ -21,6 +21,7 @@ import java8.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
 import me.zhanghai.android.fastscroll.PopupTextProvider
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.coil.AppIconPackageName
 import me.zhanghai.android.files.compat.foregroundCompat
 import me.zhanghai.android.files.compat.getDrawableCompat
@@ -143,6 +144,7 @@ class FileListAdapter(
 
     private fun isFileSelectable(file: FileItem): Boolean {
         val pickOptions = pickOptions ?: return true
+        if (file.isCryptomatorVault) return false
         return when (pickOptions.mode) {
             PickOptions.Mode.OPEN_FILE, PickOptions.Mode.CREATE_FILE ->
                 !file.attributes.isDirectory &&
@@ -281,14 +283,14 @@ class FileListAdapter(
             }
         }
         holder.iconLayout.setOnClickListener { selectFile(file) }
-        val iconRes = file.mimeType.iconRes
+        val iconRes = if (file.isCryptomatorVault) R.drawable.cryptomator_vault_icon_24dp else file.mimeType.iconRes
         holder.iconImage.apply {
             isVisible = true
             setImageResource(iconRes)
         }
         holder.directoryThumbnailImage?.isVisible = isDirectory
         holder.thumbnailOutlineView?.isVisible = !isDirectory
-        val supportsThumbnail = file.supportsThumbnail
+        val supportsThumbnail = !file.isCryptomatorVault && file.supportsThumbnail
         val shouldLoadThumbnailIcon = supportsThumbnail && holder.thumbnailIconImage != null &&
             file.mimeType.isApk
         val attributes = file.attributes
@@ -351,8 +353,12 @@ class FileListAdapter(
             .setTitle(if (isArchivePath) R.string.file_item_action_extract else R.string.copy)
         menu.findItem(R.id.action_delete).isVisible = !isReadOnly
         menu.findItem(R.id.action_rename).isVisible = !isReadOnly
+        menu.findItem(R.id.action_encrypt_folder).isVisible = !isReadOnly && isDirectory &&
+            !file.isCryptomatorVault && CryptomatorCreateActivity.isSupported(path) &&
+            path.parent?.let { CryptomatorCreateActivity.isSupported(it) } == true
         menu.findItem(R.id.action_extract).isVisible = file.isArchiveFile
         menu.findItem(R.id.action_archive).isVisible = !isArchivePath
+        menu.findItem(R.id.action_open_with).isVisible = !file.isCryptomatorVault
         menu.findItem(R.id.action_add_bookmark).isVisible = isDirectory
         holder.popupMenu.setOnMenuItemClickListener {
             when (it.itemId) {
@@ -374,6 +380,10 @@ class FileListAdapter(
                 }
                 R.id.action_rename -> {
                     listener.showRenameFileDialog(file)
+                    true
+                }
+                R.id.action_encrypt_folder -> {
+                    listener.encryptFolder(file)
                     true
                 }
                 R.id.action_extract -> {
@@ -410,6 +420,10 @@ class FileListAdapter(
     }
 
     private fun bindDescription(holder: ViewHolder, file: FileItem) {
+        if (file.isCryptomatorVault) {
+            holder.descriptionText.setText(R.string.cryptomator_vault)
+            return
+        }
         if (!file.attributes.isDirectory && holder.directoryThumbnailImage != null) {
             holder.descriptionText.text = null
             return
@@ -530,6 +544,7 @@ class FileListAdapter(
         fun copyFile(file: FileItem)
         fun confirmDeleteFile(file: FileItem)
         fun showRenameFileDialog(file: FileItem)
+        fun encryptFolder(file: FileItem)
         fun extractFile(file: FileItem)
         fun showCreateArchiveDialog(file: FileItem)
         fun shareFile(file: FileItem)

@@ -1,0 +1,12 @@
+plugins { id 'java-library' }
+dependencyLocking { lockAllConfigurations() }
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+dependencies {
+    // Match the upstream Android client: 2.2.1 has an Android file-creation regression.
+    api 'org.cryptomator:cryptolib:2.2.0'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    testImplementation 'junit:junit:4.13.2'
+}

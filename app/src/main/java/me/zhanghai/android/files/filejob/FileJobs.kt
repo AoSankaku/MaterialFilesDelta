@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.widget.Toast
 import androidx.annotation.AnyRes
@@ -1473,16 +1474,15 @@ class InstallApkJob(private val file: Path) : FileJob() {
 class OpenFileJob(
     private val file: Path,
     private val mimeType: MimeType,
-    private val withChooser: Boolean
+    private val withChooser: Boolean,
+    private val extras: Bundle? = null
 ) : FileJob() {
     override fun run() {
         open(
             file, R.string.file_open_from_background_title_format,
             R.string.file_open_from_background_text
         ) { file ->
-            file.fileProviderUri.createViewIntent(mimeType)
-                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                .apply { extraPath = file }
+            createOpenFileIntent(file, mimeType, extras)
                 .let {
                     if (withChooser) {
                         it.withChooser(
@@ -1533,6 +1533,16 @@ private fun FileJob.open(
         getString(notificationTextRes), service
     )
 }
+
+internal fun createOpenFileIntent(file: Path, mimeType: MimeType, extras: Bundle?): Intent =
+    file.fileProviderUri.createViewIntent(mimeType)
+        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        .apply {
+            extras?.let { putExtras(it) }
+            // The viewer paths above refer to archive entries; other apps still need the extracted
+            // local path carried by the VIEW intent.
+            extraPath = file
+        }
 
 class RenameFileJob(private val path: Path, private val newName: String) : FileJob() {
     @Throws(IOException::class)

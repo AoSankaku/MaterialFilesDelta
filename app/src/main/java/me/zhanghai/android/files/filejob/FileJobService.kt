@@ -8,6 +8,7 @@ package me.zhanghai.android.files.filejob
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.os.IBinder
 import androidx.annotation.MainThread
 import java8.nio.file.Path
@@ -143,8 +144,14 @@ class FileJobService : Service() {
             startJob(InstallApkJob(file), context)
         }
 
-        fun open(file: Path, mimeType: MimeType, withChooser: Boolean, context: Context) {
-            startJob(OpenFileJob(file, mimeType, withChooser), context)
+        fun open(
+            file: Path,
+            mimeType: MimeType,
+            withChooser: Boolean,
+            context: Context,
+            extras: Bundle? = null
+        ) {
+            startJob(OpenFileJob(file, mimeType, withChooser, extras), context)
         }
 
         fun rename(path: Path, newName: String, context: Context) {

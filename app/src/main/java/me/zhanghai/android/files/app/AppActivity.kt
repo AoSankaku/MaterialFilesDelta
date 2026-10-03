@@ -5,14 +5,18 @@
 
 package me.zhanghai.android.files.app
 
-import android.os.Bundle
 import android.os.Build
+import android.os.Bundle
+import android.view.Window
+import android.view.WindowManager
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper
 import me.zhanghai.android.files.theme.night.NightModeHelper
-import me.zhanghai.android.files.cryptomator.CryptomatorSessions
-import android.view.WindowManager
 
 abstract class AppActivity : AppCompatActivity() {
     private var isDelegateCreated = false
@@ -31,6 +35,22 @@ abstract class AppActivity : AppCompatActivity() {
         CustomThemeHelper.apply(this)
 
         super.onCreate(savedInstanceState)
+        supportFragmentManager.registerFragmentLifecycleCallbacks(
+            object : FragmentManager.FragmentLifecycleCallbacks() {
+                // DialogFragment shows its window in onStart. This earlier callback also covers
+                // dialogs built with onCreateDialog, which have no Fragment view lifecycle.
+                @Suppress("OVERRIDE_DEPRECATION")
+                override fun onFragmentActivityCreated(
+                    fm: FragmentManager, fragment: Fragment, savedInstanceState: Bundle?
+                ) {
+                    val dialogWindow = (fragment as? DialogFragment)?.dialog?.window ?: return
+                    if (window.isSecure || dialogWindow.isSecure ||
+                        CryptomatorSessions.hasUnlockedSessions(application)) {
+                        protectSensitiveWindows()
+                    }
+                }
+            }, true
+        )
         protectUnlockedVault()
     }
 
@@ -48,8 +68,27 @@ abstract class AppActivity : AppCompatActivity() {
 
     private fun protectUnlockedVault() {
         if (CryptomatorSessions.hasUnlockedSessions(application)) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
+            protectSensitiveWindows()
         }
+    }
+
+    private fun protectSensitiveWindows() {
+        window.protectSensitiveContent()
+        protectDialogWindows(supportFragmentManager)
+    }
+
+    private fun protectDialogWindows(manager: FragmentManager) {
+        for (fragment in manager.fragments) {
+            (fragment as? DialogFragment)?.dialog?.window?.protectSensitiveContent()
+            protectDialogWindows(fragment.childFragmentManager)
+        }
+    }
+
+    private val Window.isSecure: Boolean
+        get() = attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+
+    private fun Window.protectSensitiveContent() {
+        addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 31) setHideOverlayWindows(true)
     }
 }

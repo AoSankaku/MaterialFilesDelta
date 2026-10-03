@@ -69,6 +69,11 @@ public class PreviewImageBoundsTest {
         PreviewImageDecoder.validateSourceSize(8000, 4000);
     }
 
+    @Test public void sharedAvifDecoderRejectsEncodedInputOverTheSourceLimitBeforeNativeDecode() {
+        byte[] oversized = new byte[AvifBitmapDecoder.MAX_ENCODED_BYTES + 1];
+        assertThrows(IOException.class, () -> AvifBitmapDecoder.decode(oversized, 128, 96));
+    }
+
     @Test public void displayedBitmapIsWipedWhenReplacedOrCleared() {
         try (org.robolectric.android.controller.ActivityController<android.app.Activity> controller =
                      Robolectric.buildActivity(android.app.Activity.class).setup()) {

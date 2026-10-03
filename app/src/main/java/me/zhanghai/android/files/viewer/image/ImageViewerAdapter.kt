@@ -315,9 +315,11 @@ internal class ImageViewerAdapter(
         val mimeType = AndroidFileTypeDetector.getMimeType(this, attributes).asMimeType()
         val bitmapOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         newInputStream().use { BitmapFactory.decodeStream(it, null, bitmapOptions) }
+        val isAvif = mimeType.value.substringBefore(';').equals("image/avif", ignoreCase = true) ||
+            fileName?.toString()?.endsWith(".avif", ignoreCase = true) == true
         return ImageInfo(
             attributes, bitmapOptions.outWidth, bitmapOptions.outHeight,
-            bitmapOptions.outMimeType?.asMimeTypeOrNull() ?: mimeType
+            if (isAvif) "image/avif".asMimeType() else bitmapOptions.outMimeType?.asMimeTypeOrNull() ?: mimeType
         )
     }
 
@@ -381,26 +383,7 @@ internal class ImageViewerAdapter(
     }
 
     private val ImageInfo.shouldUseLargeImageView: Boolean
-        get() {
-            // See BitmapFactory.cpp encodedFormatToString()
-            if (mimeType == MimeType.IMAGE_GIF) {
-                return false
-            }
-            if (width <= 0 || height <= 0) {
-                return false
-            }
-            // 4 bytes per pixel for ARGB_8888.
-            if (width * height * 4 > MAX_BITMAP_SIZE) {
-                return true
-            }
-            if (width > 2048 || height > 2048) {
-                val ratio = width.toFloat() / height
-                if (ratio < 0.5 || ratio > 2) {
-                    return true
-                }
-            }
-            return false
-        }
+        get() = shouldUseLargeImageView(width, height, mimeType)
 
     private val SubsamplingScaleImageView.cropScale: Float
         get() {
@@ -424,11 +407,6 @@ internal class ImageViewerAdapter(
         binding.secureImageContainer.isVisible = false
     }
 
-    companion object {
-        // @see android.graphics.RecordingCanvas#MAX_BITMAP_SIZE
-        private const val MAX_BITMAP_SIZE = 100 * 1024 * 1024
-    }
-
     class ViewHolder(val binding: ImageViewerItemBinding) : RecyclerView.ViewHolder(binding.root) {
         internal var imageLoadJob: Job? = null
         internal var bindingGeneration = 0
@@ -446,3 +424,20 @@ internal class ImageViewerAdapter(
         val mimeType: MimeType
     )
 }
+
+internal fun shouldUseLargeImageView(width: Int, height: Int, mimeType: MimeType): Boolean {
+    // AVIF uses Coil's bounded libavif decoder, which caps the decoded bitmap size.
+    if (mimeType.value.substringBefore(';').equals("image/avif", ignoreCase = true) ||
+        mimeType == MimeType.IMAGE_GIF) return false
+    if (width <= 0 || height <= 0) return false
+    // 4 bytes per pixel for ARGB_8888.
+    if (width.toLong() * height > MAX_BITMAP_SIZE / 4) return true
+    if (width > 2048 || height > 2048) {
+        val ratio = width.toFloat() / height
+        if (ratio < 0.5 || ratio > 2) return true
+    }
+    return false
+}
+
+// @see android.graphics.RecordingCanvas#MAX_BITMAP_SIZE
+private const val MAX_BITMAP_SIZE = 100L * 1024 * 1024

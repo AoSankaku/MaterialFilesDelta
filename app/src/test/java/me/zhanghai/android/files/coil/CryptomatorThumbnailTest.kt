@@ -10,6 +10,7 @@ import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,7 +34,7 @@ class CryptomatorThumbnailTest {
     fun vaultThumbnailRequestDisablesBothCoilCaches() {
         val path = CryptomatorFileSystemProvider.restorePath(
             Paths.get(URI.create("file:///tmp/vault")), UUID.randomUUID().toString(), null
-        ).resolve("private.png")
+        ).resolve("private.avif")
 
         val request = ImageRequest.Builder(RuntimeEnvironment.getApplication())
             .data(path to "metadata")
@@ -47,5 +48,10 @@ class CryptomatorThumbnailTest {
     @Test
     fun oversizedEncodedInputIsRejectedBeforeBitmapDecoding() {
         assertNull(decodeEncodedCryptomatorThumbnail(ByteArray(8 * 1024 * 1024 + 1), 128, 96))
+    }
+
+    @Test
+    fun avifIsAnAllowedStillImageThumbnailType() {
+        assertTrue(cryptomatorThumbnailMimeTypes.contains("image/avif"))
     }
 }

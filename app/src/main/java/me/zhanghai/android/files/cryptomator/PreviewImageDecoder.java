@@ -7,12 +7,8 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.system.StructStat;
 
-import org.aomedia.avif.android.AvifDecoder;
-
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.util.Arrays;
-import java.util.List;
 import java.util.Locale;
 
 /** Bounded still-image decoder. It accepts one frame and never writes plaintext to storage. */
@@ -66,7 +62,7 @@ final class PreviewImageDecoder {
             String detected = sniff(bytes);
             if (!detected.equals(expectedKind)) throw new IOException("Image content does not match its filename extension");
             return switch (detected) {
-                case "avif" -> decodeAvif(bytes);
+                case "avif" -> AvifBitmapDecoder.decode(bytes, OUTPUT_LIMIT, OUTPUT_LIMIT).bitmap;
                 case "png", "jpeg", "webp" -> decodeBitmapFactory(bytes);
                 default -> throw new IOException("Unsupported image data");
             };
@@ -98,35 +94,6 @@ final class PreviewImageDecoder {
         options.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight);
         Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
         return validateOutput(decoded);
-    }
-
-    private static Bitmap decodeAvif(byte[] bytes) throws IOException {
-        List<AvifBounds.Size> preflight = AvifBounds.inspect(bytes);
-        ByteBuffer direct = ByteBuffer.allocateDirect(bytes.length);
-        Bitmap result = null;
-        try {
-            direct.put(bytes).position(0);
-            if (!AvifDecoder.isAvifImage(direct)) throw new IOException("Unsupported AVIF container");
-            AvifDecoder.Info info = new AvifDecoder.Info();
-            if (!AvifDecoder.getInfo(direct, bytes.length, info)) throw new IOException("Unable to read AVIF image dimensions");
-            AvifBounds.validateDecodedDimensions(preflight, info.width, info.height);
-            int divisor = sampleSize(info.width, info.height);
-            int width = Math.max(1, (info.width + divisor - 1) / divisor);
-            int height = Math.max(1, (info.height + divisor - 1) / divisor);
-            result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            if (!AvifDecoder.decode(direct, bytes.length, result, 1)) throw new IOException("Unable to decode AVIF image");
-            return validateOutput(result);
-        } catch (IOException | RuntimeException | LinkageError e) {
-            wipe(result);
-            if (e instanceof IOException io) throw io;
-            throw new IOException("Unable to decode AVIF image", e);
-        } catch (OutOfMemoryError e) {
-            wipe(result);
-            throw e;
-        } finally {
-            for (int i = 0; i < direct.capacity(); i++) direct.put(i, (byte) 0);
-            direct.clear();
-        }
     }
 
     static void validateSourceSize(int width, int height) throws IOException {

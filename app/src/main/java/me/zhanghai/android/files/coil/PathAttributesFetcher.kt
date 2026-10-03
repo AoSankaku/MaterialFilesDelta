@@ -85,7 +85,9 @@ class PathAttributesFetcher(
             if (mimeType.value.substringBefore(';') !in cryptomatorThumbnailMimeTypes) return null
             width as Dimension.Pixels
             height as Dimension.Pixels
-            val thumbnail = decodeCryptomatorThumbnail(path, width.px, height.px) ?: return null
+            val thumbnail = decodeCryptomatorThumbnail(
+                path, width.px, height.px, mimeType.value.substringBefore(';')
+            ) ?: return null
             return DrawableResult(
                 thumbnail.toDrawable(options.context.resources), true, path.dataSource
             )

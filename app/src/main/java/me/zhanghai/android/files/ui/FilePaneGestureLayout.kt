@@ -10,11 +10,15 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
 import android.util.AttributeSet
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.annotation.AttrRes
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.DrawableCompat
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.valueCompat
 
@@ -62,6 +66,39 @@ class FilePaneGestureLayout @JvmOverloads constructor(
     private var settleAnimator: ValueAnimator? = null
     private var swipeStartTranslationX = 0f
     private var hasSettledCurrentGesture = false
+    private var newPaneHint: TextView? = null
+
+    override fun onFinishInflate() {
+        super.onFinishInflate()
+        if (newPaneHint == null) {
+            newPaneHint = TextView(context).apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    ContextCompat.getDrawable(context, me.zhanghai.android.files.R.drawable.add_icon_white_24dp),
+                    null, null, null
+                )
+                compoundDrawablePadding = (8 * resources.displayMetrics.density).toInt()
+                DrawableCompat.setTintList(
+                    compoundDrawablesRelative[0], textColors
+                )
+                setPadding(
+                    (16 * resources.displayMetrics.density).toInt(),
+                    (12 * resources.displayMetrics.density).toInt(),
+                    (16 * resources.displayMetrics.density).toInt(),
+                    (12 * resources.displayMetrics.density).toInt()
+                )
+                setBackgroundResource(me.zhanghai.android.files.R.drawable.file_pane_swipe_hint_background)
+                elevation = 8 * resources.displayMetrics.density
+                visibility = GONE
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            addView(newPaneHint, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                marginEnd = (16 * resources.displayMetrics.density).toInt()
+            })
+        }
+    }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
@@ -154,6 +191,7 @@ class FilePaneGestureLayout @JvmOverloads constructor(
                 } else {
                     false
                 }
+                setNewPanePreview(0f, "")
                 swipeGesture.cancel()
                 isHandlingSwipe = false
                 lastReportedDisplacement = null
@@ -175,7 +213,23 @@ class FilePaneGestureLayout @JvmOverloads constructor(
     /** Animate a canceled or rejected drag back to its resting position. */
     fun settlePaneContent() {
         val content = getChildAt(0) ?: return
+        setNewPanePreview(0f, "")
         animatePaneContent(content, content.translationX, 0f, SETTLE_DURATION_MILLIS)
+    }
+
+    /** Shows the right-edge New pane affordance while a leftward boundary swipe is in progress. */
+    fun setNewPanePreview(distanceX: Float, label: String) {
+        val hint = newPaneHint ?: return
+        if (distanceX >= 0f || label.isEmpty()) {
+            hint.visibility = GONE
+            hint.translationX = 0f
+            hint.alpha = 1f
+            return
+        }
+        hint.text = label
+        hint.visibility = VISIBLE
+        hint.translationX = distanceX.coerceAtLeast(-width.toFloat())
+        hint.alpha = (kotlin.math.abs(distanceX) / swipeGesture.minimumSwipeDistance).coerceIn(0f, 1f)
     }
 
     /** Place a newly selected pane at the distance left by the finger and settle it home. */
@@ -221,6 +275,7 @@ class FilePaneGestureLayout @JvmOverloads constructor(
         swipeGesture.cancel()
         isHandlingSwipe = false
         lastReportedDisplacement = null
+        setNewPanePreview(0f, "")
         if (hadPaneSwipe) settleCurrentGesture()
     }
 

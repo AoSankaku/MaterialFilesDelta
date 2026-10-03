@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="file_pane_path_recovered">Could not open %1$s. Moved to an accessible parent folder or Internal Shared Storage.</string>
+</resources>

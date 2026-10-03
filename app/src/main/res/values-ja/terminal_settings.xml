@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_terminal_title">ターミナル</string>
+    <string name="settings_terminal_summary">フォルダーを開くターミナルアプリを選択します</string>
+    <string name="terminal_not_configured">先に設定からターミナルアプリを選択してください</string>
+</resources>

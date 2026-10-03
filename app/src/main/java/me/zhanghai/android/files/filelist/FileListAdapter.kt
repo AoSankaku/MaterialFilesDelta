@@ -95,6 +95,50 @@ class FileListAdapter(
 
     private val directoryContentsLoader = DirectoryContentsLoader(scope) { path ->
         filePositionMap[path]?.let { notifyItemChanged(it, PAYLOAD_DIRECTORY_CONTENTS_CHANGED) }
+    }.apply { setVisiblePaths(emptySet()) }
+    private val attachedHolders = mutableSetOf<ViewHolder>()
+    private val scrollListener = object : RecyclerView.OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            directoryContentsLoader.setPaused(newState != RecyclerView.SCROLL_STATE_IDLE)
+        }
+    }
+
+    private fun updateVisibleDirectories() {
+        directoryContentsLoader.setVisiblePaths(
+            attachedHolders.mapNotNullTo(mutableSetOf()) { it.boundDirectoryPath }
+        )
+    }
+
+    override fun onAttachedToRecyclerView(recyclerView: RecyclerView) {
+        super.onAttachedToRecyclerView(recyclerView)
+        recyclerView.addOnScrollListener(scrollListener)
+        directoryContentsLoader.setPaused(recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE)
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        recyclerView.removeOnScrollListener(scrollListener)
+        attachedHolders.clear()
+        updateVisibleDirectories()
+        super.onDetachedFromRecyclerView(recyclerView)
+    }
+
+    override fun onViewAttachedToWindow(holder: ViewHolder) {
+        super.onViewAttachedToWindow(holder)
+        attachedHolders.add(holder)
+        updateVisibleDirectories()
+    }
+
+    override fun onViewDetachedFromWindow(holder: ViewHolder) {
+        attachedHolders.remove(holder)
+        updateVisibleDirectories()
+        super.onViewDetachedFromWindow(holder)
+    }
+
+    override fun onViewRecycled(holder: ViewHolder) {
+        attachedHolders.remove(holder)
+        holder.boundDirectoryPath = null
+        updateVisibleDirectories()
+        super.onViewRecycled(holder)
     }
 
     private lateinit var _nameEllipsize: TextUtils.TruncateAt
@@ -248,6 +292,8 @@ class FileListAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: List<Any>) {
         val file = getItem(position)
         val isDirectory = file.attributes.isDirectory
+        holder.boundDirectoryPath = file.path.takeIf { isDirectory && !file.isCryptomatorVault }
+        if (holder in attachedHolders) updateVisibleDirectories()
         val isEnabled = isFileSelectable(file) || isDirectory
         holder.itemLayout.isEnabled = isEnabled
         holder.menuButton.isEnabled = isEnabled
@@ -557,6 +603,7 @@ class FileListAdapter(
         )
 
         lateinit var popupMenu: PopupMenu
+        var boundDirectoryPath: Path? = null
     }
 
     interface Listener {

@@ -9,12 +9,13 @@ import androidx.annotation.MainThread
 import java8.nio.file.Path
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
@@ -26,52 +27,98 @@ class DirectoryContentsLoader(
     private val scope: CoroutineScope,
     private val onChanged: (Path) -> Unit
 ) {
-    private val entries = mutableMapOf<Path, Entry>()
-    private val semaphore = Semaphore(2)
+    private val entries = LinkedHashMap<Path, Entry>(16, 0.75f, true)
+    private var visiblePaths: Set<Path>? = null
+    private var paused = false
+    private var runningPath: Path? = null
+    private var worker: Job? = null
 
     fun load(path: Path): Stateful<DirectoryContents> {
-        entries[path]?.let { return it.state }
-        val entry = Entry()
-        entries[path] = entry
-        entry.job = scope.launch {
-            val state = try {
-                semaphore.withPermit {
-                    Success(runInterruptible(Dispatchers.IO) { path.readDirectoryContents() })
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                e.printStackTrace()
-                Failure<DirectoryContents>(null, e)
-            }
-            // A refresh or navigation may have replaced this request while it was running.
-            if (entries[path] !== entry) {
-                return@launch
-            }
-            entry.state = state
-            onChanged(path)
-        }
+        val entry = entries.getOrPut(path) { Entry() }
+        trimCache()
+        schedule()
         return entry.state
+    }
+
+    fun setVisiblePaths(paths: Set<Path>) {
+        visiblePaths = paths
+        if (runningPath != null && runningPath !in paths) stopWorker()
+        trimCache()
+        schedule()
+    }
+
+    fun setPaused(value: Boolean) {
+        paused = value
+        if (value) stopWorker() else schedule()
+    }
+
+    private fun schedule() {
+        if (paused || worker != null || !scope.isActive) return
+        val (path, entry) = entries.entries.firstOrNull {
+            it.value.state is Loading && (visiblePaths == null || it.key in visiblePaths!!)
+        } ?: return
+        runningPath = path
+        val nextWorker = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val state = try {
+                    Success(runInterruptible(Dispatchers.IO) { path.readDirectoryContents() })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Failure<DirectoryContents>(null, e)
+                }
+                if (entries[path] === entry) {
+                    entry.state = state
+                    onChanged(path)
+                }
+            } finally {
+                if (worker === currentCoroutineContext()[Job]) {
+                    worker = null
+                    runningPath = null
+                    schedule()
+                }
+            }
+        }
+        worker = nextWorker
+        nextWorker.start()
+    }
+
+    private fun stopWorker() {
+        worker?.cancel()
+        worker = null
+        runningPath = null
+    }
+
+    private fun trimCache() {
+        val iterator = entries.iterator()
+        while (entries.size > MAX_CACHED_ENTRIES && iterator.hasNext()) {
+            val (path, _) = iterator.next()
+            if (path != runningPath && path !in visiblePaths.orEmpty()) iterator.remove()
+        }
     }
 
     fun retain(paths: Set<Path>) {
         val iterator = entries.iterator()
         while (iterator.hasNext()) {
-            val (path, entry) = iterator.next()
+            val (path, _) = iterator.next()
             if (path !in paths) {
-                entry.job?.cancel()
+                if (path == runningPath) stopWorker()
                 iterator.remove()
             }
         }
+        schedule()
     }
 
     fun clear() {
-        entries.values.forEach { it.job?.cancel() }
+        stopWorker()
         entries.clear()
     }
 
     private class Entry {
         var state: Stateful<DirectoryContents> = Loading(null)
-        var job: Job? = null
+    }
+
+    companion object {
+        private const val MAX_CACHED_ENTRIES = 256
     }
 }

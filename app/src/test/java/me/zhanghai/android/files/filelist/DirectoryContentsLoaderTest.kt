@@ -20,6 +20,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Success
@@ -36,6 +37,64 @@ import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 
 class DirectoryContentsLoaderTest {
+    @Test
+    fun onlyVisibleDirectoriesScanAfterScrollingStops(): Unit = runBlocking {
+        val (visible, visibleProvider) = emptyDirectory()
+        val (offscreen, offscreenProvider) = emptyDirectory()
+        val changes = Channel<Path>(Channel.UNLIMITED)
+        val loader = DirectoryContentsLoader(this) { changes.trySend(it) }
+        loader.setVisiblePaths(setOf(visible))
+        loader.setPaused(true)
+        loader.load(visible)
+        loader.load(offscreen)
+        yield()
+        verify(visibleProvider, times(0)).newDirectoryStream(eq(visible), any())
+        verify(offscreenProvider, times(0)).newDirectoryStream(eq(offscreen), any())
+        loader.setPaused(false)
+        assertEquals(visible, withTimeout(5000) { changes.receive() })
+        verify(visibleProvider, times(1)).newDirectoryStream(eq(visible), any())
+        verify(offscreenProvider, times(0)).newDirectoryStream(eq(offscreen), any())
+        loader.setVisiblePaths(setOf(offscreen))
+        assertEquals(offscreen, withTimeout(5000) { changes.receive() })
+        assertTrue(loader.load(visible) is Success)
+    }
+
+    @Test
+    fun scrollingInterruptsScanWithoutPublishingAndCanResume(): Unit = runBlocking {
+        val (path, provider) = emptyDirectory()
+        val started = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val blocker = CountDownLatch(1)
+        val changes = Channel<Path>(Channel.UNLIMITED)
+        val loader = DirectoryContentsLoader(this) { changes.trySend(it) }
+        `when`(provider.newDirectoryStream(eq(path), any())).thenAnswer {
+            started.countDown()
+            try { blocker.await() } catch (e: InterruptedException) {
+                interrupted.countDown()
+                throw e
+            }
+            object : DirectoryStream<Path> {
+                override fun iterator() = mutableListOf<Path>().iterator()
+                override fun close() = Unit
+            }
+        }
+        try {
+            loader.load(path)
+            withContext(Dispatchers.IO) { assertTrue(started.await(5, TimeUnit.SECONDS)) }
+            loader.setPaused(true)
+            withContext(Dispatchers.IO) { assertTrue(interrupted.await(5, TimeUnit.SECONDS)) }
+            yield()
+            assertTrue(changes.tryReceive().isFailure)
+            blocker.countDown()
+            loader.setPaused(false)
+            assertEquals(path, withTimeout(5000) { changes.receive() })
+            assertTrue(loader.load(path) is Success)
+        } finally {
+            blocker.countDown()
+            loader.clear()
+        }
+    }
+
     @Test
     fun cachesCompletedContentsUntilCleared(): Unit = runBlocking {
         val (path, provider) = emptyDirectory()

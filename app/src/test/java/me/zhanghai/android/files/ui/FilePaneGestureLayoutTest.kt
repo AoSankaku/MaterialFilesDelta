@@ -25,6 +25,26 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [28])
 class FilePaneGestureLayoutTest {
     @Test
+    fun newPaneHintFollowsBoundaryDragAndDisappearsWhenGestureIsCancelled() {
+        val layout = newGestureLayout()
+        layout.addView(View(layout.context), ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        FilePaneGestureLayout::class.java.getDeclaredMethod("onFinishInflate")
+            .apply { isAccessible = true }.invoke(layout)
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+        val hint = layout.getChildAt(1)
+        layout.onSwipeProgress = { distance, _ -> layout.setNewPanePreview(distance, "New pane") }
+        layout.onSwipeCancelled = { }
+        dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 300f, 0)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 120f, 300f, 20)
+        assertEquals(View.VISIBLE, hint.visibility)
+        assertEquals(-80f, hint.translationX, 0f)
+        dispatch(layout, MotionEvent.ACTION_CANCEL, 120f, 300f, 40)
+        assertEquals(View.GONE, hint.visibility)
+        assertEquals(0f, hint.translationX, 0f)
+    }
+
+    @Test
     fun horizontalSwipeInterceptsChildThatDisallowsInterception() {
         val layout = newGestureLayout()
         val child = DisallowInterceptView(layout.context)

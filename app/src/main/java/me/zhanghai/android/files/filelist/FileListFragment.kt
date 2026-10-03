@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.filelist
 
 import android.app.Activity
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -35,6 +36,8 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.menu.MenuBuilder
+import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
@@ -57,6 +60,11 @@ import java8.nio.file.Path
 import java8.nio.file.Paths
 import kotlin.math.roundToInt
 import kotlinx.parcelize.Parcelize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
@@ -98,6 +106,7 @@ import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.terminal.Terminal
+import me.zhanghai.android.files.terminal.TerminalSettings
 import me.zhanghai.android.files.ui.AppBarLayoutExpandHackListener
 import me.zhanghai.android.files.ui.CoordinatorAppBarLayout
 import me.zhanghai.android.files.ui.DrawerLayoutOnBackPressedCallback
@@ -205,6 +214,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private lateinit var layoutManager: GridLayoutManager
 
     private lateinit var adapter: FileListAdapter
+    private var initialPanePath: Path? = null
 
     private var currentVaultRoot: Path? = null
     private var requestedInitialVaultUnlock = false
@@ -483,6 +493,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         Settings.SHOW_CRYPTOMATOR_THUMBNAIL.observe(viewLifecycleOwner) {
             adapter.notifyItemRangeChanged(0, adapter.itemCount)
         }
+        initialPanePath = currentPath.takeIf { supportsPanes && !isShowingRecentFiles }
+        TerminalSettings.CONFIGURATION.observe(viewLifecycleOwner) {
+            requireActivity().invalidateOptionsMenu()
+        }
         viewModel.fileListLiveData.observe(viewLifecycleOwner) { onFileListChanged(it) }
         viewModel.recentFilesLiveData.observe(viewLifecycleOwner) {
             binding.breadcrumbLayout.isVisible = !it
@@ -499,6 +513,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun onResume() {
         super.onResume()
+        requireActivity().invalidateOptionsMenu()
 
         if (!viewModel.isNotificationPermissionRequested) {
             ensureStorageAccess()
@@ -513,10 +528,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         super.onStop()
     }
 
+    @SuppressLint("RestrictedApi")
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
         super.onCreateOptionsMenu(menu, inflater)
 
         menuBinding = MenuBinding.inflate(menu, inflater)
+        (menu as? MenuBuilder)?.setOptionalIconsVisible(true)
         menuBinding.viewSortItem.subMenu!!.setGroupDividerEnabledCompat(true)
         setUpSearchView()
     }
@@ -576,6 +593,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             R.id.action_add_bookmark, R.id.action_create_shortcut).forEach {
             menu.findItem(it)?.isVisible = !isShowingRecentFiles && !currentPath.isCryptomatorPath
         }
+        menu.findItem(R.id.action_open_in_terminal)?.isVisible =
+            !isShowingRecentFiles && !currentPath.isCryptomatorPath &&
+                TerminalSettings.isConfigured(requireContext())
 
         updateViewSortMenuItems()
         updateSelectAllMenuItem()
@@ -743,6 +763,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
+        if (stateful is Success) initialPanePath = null
+        if (stateful is Failure) {
+            if (isMissingPanePathFailure(stateful.throwable)) recoverInitialPaneIfNeeded()
+            else initialPanePath = null
+        }
         val files = displayedFiles(stateful.value)
         val isSearching = viewModel.searchState.isSearching
         if (stateful is Success && (!isSearching || stateful.value.any { it.isCryptomatorVault })) {
@@ -901,6 +926,29 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun onShowHiddenFilesChanged(showHiddenFiles: Boolean) {
         onFileListChanged(viewModel.fileListStateful)
         updateShowHiddenFilesMenuItem()
+    }
+
+    private fun recoverInitialPaneIfNeeded() {
+        val invalidPath = initialPanePath ?: return
+        initialPanePath = null
+        if (currentPath != invalidPath || isShowingRecentFiles ||
+            viewModel.searchState.isSearching || invalidPath.isCryptomatorPath) return
+        val internalStorage = Paths.get(Environment.getExternalStorageDirectory().absolutePath)
+        val message = getString(R.string.file_pane_path_recovered, invalidPath.toUserFriendlyString())
+        viewLifecycleOwner.lifecycleScope.launch {
+            val coroutineContext = currentCoroutineContext()
+            val recoveredPath = runInterruptible(Dispatchers.IO) {
+                if (invalidPath.isRawVaultCiphertextPath) return@runInterruptible null
+                recoverPanePath(invalidPath, internalStorage) {
+                    !coroutineContext.isActive || Thread.currentThread().isInterrupted
+                }
+            } ?: return@launch
+            if (currentPath != invalidPath || isShowingRecentFiles ||
+                viewModel.searchState.isSearching) return@launch
+            clearSelectedFiles()
+            viewModel.resetTo(recoveredPath)
+            Snackbar.make(binding.root, message, Snackbar.LENGTH_LONG).show()
+        }
     }
 
     private fun displayedFiles(files: List<FileItem>?): List<FileItem>? =
@@ -1840,10 +1888,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     openNavigationDrawer()
                     true
                 }
-                supportsPanes ->
-                    (requireActivity() as FileListActivity).finishPaneSwipe(
-                        direction, distanceX, startTranslationX
-                    )
+                supportsPanes -> {
+                    val activity = requireActivity() as FileListActivity
+                    if (direction == FilePaneGestureLayout.DIRECTION_PREVIOUS &&
+                        !activity.hasAdjacentPane(direction)) {
+                        root.setPaneContentTranslation(0f)
+                        openNavigationDrawer()
+                        true
+                    } else activity.finishPaneSwipe(direction, distanceX, startTranslationX)
+                }
                 else -> false
             }
         }

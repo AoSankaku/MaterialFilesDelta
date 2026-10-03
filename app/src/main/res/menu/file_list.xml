@@ -87,72 +87,94 @@
 
     <item
         android:id="@+id/action_lock_vaults"
+        android:icon="@drawable/lock_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/cryptomator_lock"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_navigate_up"
+        android:icon="@drawable/navigate_up_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/file_list_action_navigate_up"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_navigate_to"
         android:alphabeticShortcut="l"
+        android:icon="@drawable/folder_open_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/file_list_action_navigate_to"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_refresh"
         android:alphabeticShortcut="r"
+        android:icon="@drawable/refresh_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/refresh"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_select_all"
         android:alphabeticShortcut="a"
+        android:icon="@drawable/select_all_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/select_all"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_show_hidden_files"
         android:alphabeticShortcut="h"
+        android:icon="@drawable/visibility_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/file_list_action_show_hidden_files"
         android:checkable="true"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_share"
+        android:icon="@drawable/share_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/share"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_copy_path"
+        android:icon="@drawable/copy_path_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/file_list_action_copy_path"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_open_in_terminal"
+        android:icon="@drawable/terminal_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/file_list_action_open_in_terminal"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_add_bookmark"
+        android:icon="@drawable/bookmark_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/file_list_action_add_bookmark"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 
     <item
         android:id="@+id/action_create_shortcut"
+        android:icon="@drawable/shortcut_icon_white_24dp"
         android:orderInCategory="100"
         android:title="@string/file_list_action_create_shortcut"
+        app:iconTint="?attr/colorControlNormal"
         app:showAsAction="never" />
 </menu>

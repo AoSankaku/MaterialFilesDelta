@@ -176,7 +176,7 @@ class FileListActivity : AppActivity() {
     private fun updatePaneHeader() {
         val pane = paneStates.getValue(panes.selectedId)
         fragment?.setPaneTitle(
-            getString(R.string.file_pane_title_format, panes.selectedIndex + 1, panes.ids.size, pane.title),
+            pane.title,
             pane.path
         )
     }
@@ -193,21 +193,11 @@ class FileListActivity : AppActivity() {
             width = (360 * resources.displayMetrics.density).toInt()
                 .coerceAtMost(resources.displayMetrics.widthPixels -
                     (32 * resources.displayMetrics.density).toInt())
-            promptPosition = ListPopupWindow.POSITION_PROMPT_ABOVE
         }
-        val addView = layoutInflater.inflate(R.layout.dropdown_item, null) as TextView
-        addView.text = getString(R.string.file_pane_add)
-        addView.isClickable = true
-        addView.isFocusable = true
-        addView.setOnClickListener {
-            popup.dismiss()
-            addPane()
-        }
-        popup.setPromptView(addView)
         popup.setAdapter(PaneAdapter(panes.ids.map { paneStates.getValue(it) }, popup))
         popup.setOnItemClickListener { _, _, position, _ ->
             popup.dismiss()
-            selectPane(panes.ids[position])
+            if (position == panes.ids.size) addPane() else selectPane(panes.ids[position])
         }
         popup.setOnDismissListener { if (panePopup === popup) panePopup = null }
         panePopup = popup
@@ -248,6 +238,7 @@ class FileListActivity : AppActivity() {
     /** Updates the active content child as the finger moves over the pane. */
     fun previewPaneSwipe(distanceX: Float, startTranslationX: Float = 0f) {
         val layout = fragment?.view as? FilePaneGestureLayout ?: return
+        if (fragment?.supportsPanes != true) return
         val direction = if (distanceX > 0) {
             FilePaneGestureLayout.DIRECTION_PREVIOUS
         } else {
@@ -260,14 +251,33 @@ class FileListActivity : AppActivity() {
             startTranslationX + distanceX, width, canMove, resistance
         )
         layout.setPaneContentTranslation(displacement)
+        layout.setNewPanePreview(
+            if (panes.shouldCreatePaneForSwipe(direction)) distanceX else 0f,
+            getString(R.string.file_pane_add)
+        )
     }
+
+    /** Whether an existing pane is available in this physical swipe direction. */
+    fun hasAdjacentPane(direction: Int): Boolean =
+        fragment?.supportsPanes == true && panes.move(direction) != panes
 
     /** Selects an adjacent pane and finishes the drag over the distance the finger left. */
     fun finishPaneSwipe(
         direction: Int, distanceX: Float, startTranslationX: Float = 0f
     ): Boolean {
+        if (fragment?.supportsPanes != true || supportFragmentManager.isStateSaved) return false
         val selected = panes.move(direction)
-        if (selected == panes || supportFragmentManager.isStateSaved) return false
+        if (selected == panes) {
+            if (!panes.shouldCreatePaneForSwipe(direction)) return false
+            val current = fragment ?: return false
+            saveCurrentPane()
+            val previous = current
+            panes = panes.add()
+            paneStates[panes.selectedId] =
+                FilePaneDescriptor(panes.selectedId, createViewIntent(current.currentPath))
+            displayPane(previous, direction, distanceX, startTranslationX)
+            return true
+        }
         saveCurrentPane()
         val previous = fragment
         panes = selected
@@ -371,15 +381,23 @@ class FileListActivity : AppActivity() {
         private val items: List<FilePaneDescriptor>,
         private val popup: ListPopupWindow
     ) : BaseAdapter() {
-        override fun getCount(): Int = items.size
-        override fun getItem(position: Int): FilePaneDescriptor = items[position]
-        override fun getItemId(position: Int): Long = items[position].id
+        override fun getCount(): Int = items.size + 1
+        override fun getItem(position: Int): FilePaneDescriptor? = items.getOrNull(position)
+        override fun getItemId(position: Int): Long = items.getOrNull(position)?.id ?: Long.MAX_VALUE
         override fun hasStableIds(): Boolean = true
+        override fun getViewTypeCount(): Int = 2
+        override fun getItemViewType(position: Int): Int = if (position == items.size) 1 else 0
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            if (position == items.size) {
+                val addView = convertView
+                    ?: layoutInflater.inflate(R.layout.file_pane_add_item, parent, false)
+                addView.findViewById<TextView>(R.id.titleText).text = getString(R.string.file_pane_add)
+                return addView
+            }
             val binding = convertView?.let(FilePaneDropdownItemBinding::bind)
                 ?: FilePaneDropdownItemBinding.inflate(layoutInflater, parent, false)
-            val pane = getItem(position)
+            val pane = checkNotNull(getItem(position))
             binding.titleText.text = getString(R.string.file_pane_menu_title_format, position + 1, pane.title)
             binding.titleText.setTypeface(
                 null, if (pane.id == panes.selectedId) Typeface.BOLD else Typeface.NORMAL

@@ -86,6 +86,12 @@
             android:title="@string/settings_bookmark_directories_title"
             android:summary="@string/settings_bookmark_directories_summary_empty" />
 
+        <me.zhanghai.android.files.settings.TerminalPreference
+            android:key="@string/pref_key_terminal_component"
+            android:title="@string/settings_terminal_title"
+            android:summary="@string/settings_terminal_summary"
+            android:defaultValue="@string/pref_default_value_terminal_component" />
+
         <me.zhanghai.android.files.settings.RootStrategyPreference
             android:key="@string/pref_key_root_strategy"
             android:title="@string/settings_root_strategy_title"

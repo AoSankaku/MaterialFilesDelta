@@ -20,12 +20,17 @@ object FileDateTimeSettings {
     private data class FormatterKey(val style: String?, val locale: Locale, val timePattern: String)
     private var cachedKey: FormatterKey? = null
     private var cachedFormatter: DateTimeFormatter? = null
+    private val timePatterns = mutableMapOf<Pair<Locale, String>, String>()
 
     fun format(instant: Instant, context: Context): String {
         val locale = ConfigurationCompat.getLocales(context.resources.configuration)[0]
             ?: Locale.getDefault()
         val skeleton = if (DateFormat.is24HourFormat(context)) "Hm" else "hm"
-        val timePattern = DateFormat.getBestDateTimePattern(locale, skeleton)
+        val timePattern = synchronized(timePatterns) {
+            timePatterns.getOrPut(locale to skeleton) {
+                DateFormat.getBestDateTimePattern(locale, skeleton)
+            }
+        }
         return format(instant, DATE_FORMAT.value, locale, timePattern, ZoneId.systemDefault())
     }
 

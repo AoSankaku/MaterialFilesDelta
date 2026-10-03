@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_terminal_title">Terminal</string>
+    <string name="settings_terminal_summary">Choose an installed terminal app to open folders</string>
+    <string name="terminal_not_configured">Choose a terminal app in Settings first</string>
+</resources>

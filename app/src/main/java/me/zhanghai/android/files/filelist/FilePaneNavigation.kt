@@ -28,6 +28,10 @@ data class FilePaneNavigation(
     fun move(offset: Int): FilePaneNavigation =
         ids.getOrNull(selectedIndex + offset)?.let(::select) ?: this
 
+    /** A leftward edge swipe creates the next pane only when no pane is already there. */
+    fun shouldCreatePaneForSwipe(direction: Int): Boolean =
+        direction == 1 && move(direction) == this
+
     fun close(id: Long): FilePaneNavigation {
         if (ids.size == 1 || id !in ids) {
             return this

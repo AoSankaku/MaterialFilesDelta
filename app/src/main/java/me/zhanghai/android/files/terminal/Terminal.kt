@@ -5,24 +5,29 @@
 
 package me.zhanghai.android.files.terminal
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import me.zhanghai.android.files.app.packageManager
+import android.widget.Toast
+import me.zhanghai.android.files.R
 import me.zhanghai.android.files.util.startActivitySafe
 
 object Terminal {
     fun open(path: String, context: Context) {
-        val componentName =
-            packageManager.queryIntentActivities(Intent(Intent.ACTION_SEND).setType("*/*"), 0)
-                .firstOrNull { it.activityInfo.name.endsWith(".TermHere") }?.activityInfo
-                ?.let { ComponentName(it.packageName, it.name) }
-                ?: ComponentName("jackpal.androidterm", "jackpal.androidterm.TermHere")
+        val componentName = TerminalSettings.configuredComponent(context)
+        if (componentName == null) {
+            Toast.makeText(context, R.string.terminal_not_configured, Toast.LENGTH_SHORT).show()
+            return
+        }
         val intent = Intent()
             .setComponent(componentName)
             .setAction(Intent.ACTION_SEND)
+            .setType("*/*")
             .putExtra(Intent.EXTRA_STREAM, Uri.parse(path))
-        context.startActivitySafe(intent)
+        try {
+            context.startActivitySafe(intent)
+        } catch (e: SecurityException) {
+            Toast.makeText(context, R.string.terminal_not_configured, Toast.LENGTH_SHORT).show()
+        }
     }
 }

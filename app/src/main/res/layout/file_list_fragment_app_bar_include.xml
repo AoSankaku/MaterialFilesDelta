@@ -37,7 +37,7 @@
 
                 <LinearLayout
                     android:id="@+id/paneSelector"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:layout_gravity="start|center_vertical"
                     android:background="?selectableItemBackground"

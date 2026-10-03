@@ -6,7 +6,9 @@
 package me.zhanghai.android.files.filelist
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FilePaneNavigationTest {
@@ -40,6 +42,18 @@ class FilePaneNavigationTest {
         assertSame(panes, panes.move(1))
         assertEquals(0L, panes.move(-1).selectedId)
         assertEquals(0L, panes.move(-1).move(-1).selectedId)
+    }
+
+    @Test
+    fun createsPaneOnlyForLeftwardSwipeAtRightmostPane() {
+        val first = FilePaneNavigation()
+        assertTrue(first.shouldCreatePaneForSwipe(1))
+        assertFalse(first.shouldCreatePaneForSwipe(-1))
+
+        val last = first.add()
+        assertFalse(last.shouldCreatePaneForSwipe(-1))
+        assertFalse(last.select(0).shouldCreatePaneForSwipe(1))
+        assertTrue(last.shouldCreatePaneForSwipe(1))
     }
 
     @Test

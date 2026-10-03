@@ -62,7 +62,8 @@
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="@dimen/single_line_list_item_height"
+        android:layout_height="wrap_content"
+        android:minHeight="@dimen/touch_target_size"
         android:layout_marginBottom="@dimen/screen_edge_margin_minus_8dp"
         android:duplicateParentState="true"
         android:gravity="center_vertical"
@@ -111,16 +112,35 @@
                 android:src="@drawable/checkable_badge_18dp" />
         </FrameLayout>
 
-        <TextView
-            android:id="@+id/nameText"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:duplicateParentState="true"
-            android:ellipsize="end"
-            android:gravity="center"
-            android:maxLines="2"
-            android:textAppearance="?textAppearanceListItemSecondary" />
+            android:orientation="vertical"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp">
+
+            <TextView
+                android:id="@+id/nameText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:duplicateParentState="true"
+                android:ellipsize="end"
+                android:gravity="center"
+                android:maxLines="2"
+                android:textAppearance="?textAppearanceListItemSecondary" />
+
+            <me.zhanghai.android.files.ui.AutoGoneTextView
+                android:id="@+id/descriptionText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:duplicateParentState="true"
+                android:gravity="center"
+                android:textAppearance="?textAppearanceListItemSecondary"
+                android:textColor="?android:textColorSecondary" />
+        </LinearLayout>
 
         <!--
           ~ Cannot use android:duplicateParentState="true" because a button needs to have its own
@@ -139,15 +159,4 @@
             app:tint="?colorControlNormal" />
     </LinearLayout>
 
-    <me.zhanghai.android.files.ui.AutoGoneTextView
-        android:id="@+id/descriptionText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="@dimen/screen_edge_margin"
-        android:layout_marginEnd="@dimen/screen_edge_margin"
-        android:layout_marginBottom="@dimen/screen_edge_margin_minus_8dp"
-        android:duplicateParentState="true"
-        android:gravity="center"
-        android:textAppearance="?textAppearanceListItemSecondary"
-        android:textColor="?android:textColorSecondary" />
 </me.zhanghai.android.files.ui.CheckableForegroundLinearLayout>

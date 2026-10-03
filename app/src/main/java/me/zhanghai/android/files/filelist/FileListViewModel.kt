@@ -221,7 +221,8 @@ class FileListViewModel : ViewModel() {
 
     val breadcrumbLiveData: LiveData<BreadcrumbData> = BreadcrumbLiveData(trailLiveData)
     val canNavigateUpBreadcrumb: Boolean
-        get() = isShowingRecentFiles || breadcrumbLiveData.valueCompat.selectedIndex > 0
+        // Recent's observer can run before the breadcrumb MediatorLiveData becomes active.
+        get() = isShowingRecentFiles || (breadcrumbLiveData.value?.selectedIndex ?: 0) > 0
 
     private val _viewTypeLiveData = FileViewTypeLiveData(currentPathLiveData)
     val viewTypeLiveData: LiveData<FileViewType> = _viewTypeLiveData

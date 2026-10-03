@@ -252,7 +252,6 @@
     <string name="file_list_action_sort_by_last_modified">Thay đổi lần cuối</string>
     <string name="file_list_action_sort_order_ascending">Tăng dần</string>
     <string name="file_list_action_sort_directories_first">Thư mục lên trước</string>
-    <string name="file_list_action_new_task">Cửa sổ mới</string>
     <string name="file_list_action_navigate_up">Đi lên</string>
     <string name="file_list_action_navigate_to">Đi đến</string>
     <string name="file_list_action_show_hidden_files">Hiện các tệp ẩn</string>
@@ -260,7 +259,6 @@
     <string name="file_list_action_open_in_terminal">Mở trong cửa sổ dòng lệnh</string>
     <string name="file_list_action_add_bookmark">Thêm đánh dấu</string>
     <string name="file_list_action_create_shortcut">Tạo lối tắt</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Mở trong cửa sổ mới</string>
     <string name="file_list_paste_move_title_format">Đang di chuyển %1$,d</string>
     <string name="file_list_paste_copy_title_format">Đang sao chép %1$,d</string>
     <string name="file_list_paste_extract_title_format">Đang giải nén %1$,d</string>

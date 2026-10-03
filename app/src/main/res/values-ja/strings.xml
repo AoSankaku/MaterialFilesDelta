@@ -274,7 +274,6 @@
     <string name="file_list_action_sort_order_ascending">昇順</string>
     <string name="file_list_action_sort_directories_first">フォルダを先頭に表示する</string>
     <string name="file_list_action_view_sort_path_specific">このフォルダにのみ適用する</string>
-    <string name="file_list_action_new_task">新しいウィンドウ</string>
     <string name="file_list_action_navigate_up">上のパスへ移動</string>
     <string name="file_list_action_navigate_to">パスを入力して移動</string>
     <string name="file_list_action_show_hidden_files">隠しファイルを表示する</string>
@@ -282,7 +281,6 @@
     <string name="file_list_action_open_in_terminal">ターミナルで開く</string>
     <string name="file_list_action_add_bookmark">ブックマークに追加</string>
     <string name="file_list_action_create_shortcut">ショートカットを作成</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">新しいウィンドウで開く</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">ファイル名</string>
     <string name="file_list_open_current_directory_format">「%1$s」を選択</string>

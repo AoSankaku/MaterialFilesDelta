@@ -293,7 +293,6 @@
     <string name="file_list_action_sort_order_ascending">Oplopend</string>
     <string name="file_list_action_sort_directories_first">Mappen vóór bestanden</string>
     <string name="file_list_action_view_sort_path_specific">Alleen in deze map</string>
-    <string name="file_list_action_new_task">Nieuw venster</string>
     <string name="file_list_action_navigate_up">Ga omhoog</string>
     <string name="file_list_action_navigate_to">Ga naar</string>
     <string name="file_list_action_show_hidden_files">Verborgen bestanden tonen</string>
@@ -301,7 +300,6 @@
     <string name="file_list_action_open_in_terminal">Openen in terminalvenster</string>
     <string name="file_list_action_add_bookmark">Bladwijzer toevoegen</string>
     <string name="file_list_action_create_shortcut">Snelkoppeling maken</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Openen in nieuw venster</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Bestandsnaam</string>
     <string name="file_list_open_current_directory_format">‘%1$s’ selecteren</string>

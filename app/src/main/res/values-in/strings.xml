@@ -265,7 +265,6 @@
     <string name="file_list_action_sort_order_ascending">Naik</string>
     <string name="file_list_action_sort_directories_first">Folder di atas</string>
     <string name="file_list_action_view_sort_path_specific">Hanya untuk folder ini</string>
-    <string name="file_list_action_new_task">Jendela baru</string>
     <string name="file_list_action_navigate_up">Ke atas</string>
     <string name="file_list_action_navigate_to">Kunjungi</string>
     <string name="file_list_action_show_hidden_files">Tampilkan berkas tersembunyi</string>
@@ -273,7 +272,6 @@
     <string name="file_list_action_open_in_terminal">Buka di terminal</string>
     <string name="file_list_action_add_bookmark">Tambahkan bookmark</string>
     <string name="file_list_action_create_shortcut">Buat pintasan</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Buka di jendela baru</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Nama berkas</string>
     <string name="file_list_open_current_directory_format">Pilih “%1$s”</string>

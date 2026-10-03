@@ -328,7 +328,6 @@
     <string name="file_list_action_sort_order_ascending">Didėjantis</string>
     <string name="file_list_action_sort_directories_first">Aplankai pirmiausia</string>
     <string name="file_list_action_view_sort_path_specific">Tik šiam aplankui</string>
-    <string name="file_list_action_new_task">Naujas langas</string>
     <string name="file_list_action_navigate_up">Eiti į viršų</string>
     <string name="file_list_action_navigate_to">Eiti į</string>
     <string name="file_list_action_show_hidden_files">Rodyti paslėptus failus</string>
@@ -336,7 +335,6 @@
     <string name="file_list_action_open_in_terminal">Atidaryti terminale</string>
     <string name="file_list_action_add_bookmark">Pridėti žymę</string>
     <string name="file_list_action_create_shortcut">Sukurti spartųjį kelią</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Atidaryti naujame lange</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_paste_move_title_format">Perkeliama %1$,d</string>
     <string name="file_list_paste_copy_title_format">Kopijuojama %1$,d</string>

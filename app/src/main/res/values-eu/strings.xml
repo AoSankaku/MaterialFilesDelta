@@ -248,14 +248,12 @@
     <string name="file_list_action_sort_by_last_modified">Azken aldaketa</string>
     <string name="file_list_action_sort_order_ascending">Gorantza</string>
     <string name="file_list_action_sort_directories_first">Karpetak aurretik</string>
-    <string name="file_list_action_new_task">Leiho berria</string>
     <string name="file_list_action_navigate_up">Joan gora</string>
     <string name="file_list_action_show_hidden_files">Erakutsi ezkutatutako fitxategiak</string>
     <string name="file_list_action_copy_path">Kopiatu bidea</string>
     <string name="file_list_action_open_in_terminal">Ireki terminalean</string>
     <string name="file_list_action_add_bookmark">Gehitu laster-marka</string>
     <string name="file_list_action_create_shortcut">Sortu laster-marka</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Ireki leiho berrian</string>
     <string name="file_list_paste_move_title_format">%1$,d lekuz aldatzen</string>
     <string name="file_list_paste_copy_title_format">%1$,d kopiatzen</string>
     <string name="file_list_paste_extract_title_format">%1$,d erauzten</string>

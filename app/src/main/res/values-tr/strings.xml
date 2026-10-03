@@ -254,14 +254,12 @@
     <string name="file_list_action_sort_by_last_modified">Son düzenleme</string>
     <string name="file_list_action_sort_order_ascending">Artan</string>
     <string name="file_list_action_sort_directories_first">Önce klasörler</string>
-    <string name="file_list_action_new_task">Yeni pencere</string>
     <string name="file_list_action_navigate_up">Yukarı git</string>
     <string name="file_list_action_show_hidden_files">Gizli dosyaları göster</string>
     <string name="file_list_action_copy_path">Yolu kopyala</string>
     <string name="file_list_action_open_in_terminal">Terminalde aç</string>
     <string name="file_list_action_add_bookmark">Yer işareti ekle</string>
     <string name="file_list_action_create_shortcut">Kısayol oluştur</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Yeni pencerede aç</string>
     <string name="file_list_paste_move_title_format">%1$,d taşınıyor</string>
     <string name="file_list_paste_copy_title_format">%1$,d kopyalanıyor</string>
     <string name="file_list_paste_extract_title_format">%1$,d çıkartılıyor</string>

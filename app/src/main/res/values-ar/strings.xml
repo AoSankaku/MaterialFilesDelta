@@ -405,7 +405,6 @@
     <string name="file_list_action_sort_order_ascending">تصاعدي</string>
     <string name="file_list_action_sort_directories_first">المجلدات أولًا</string>
     <string name="file_list_action_view_sort_path_specific">فقط لهذا المجلد</string>
-    <string name="file_list_action_new_task">نافذة جديدة</string>
     <string name="file_list_action_navigate_up">اذهب للأعلى</string>
     <string name="file_list_action_navigate_to">اذهب إلى</string>
     <string name="file_list_action_show_hidden_files">أظهر الملفات المخفية</string>
@@ -413,7 +412,6 @@
     <string name="file_list_action_open_in_terminal">افتح في الطرفية</string>
     <string name="file_list_action_add_bookmark">أضف إشارة مرجعية</string>
     <string name="file_list_action_create_shortcut">أنشئ اختصار</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">افتح في نافذة جديدة</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">اسم الملف</string>
     <string name="file_list_open_current_directory_format">حدّد ”%1$s“</string>

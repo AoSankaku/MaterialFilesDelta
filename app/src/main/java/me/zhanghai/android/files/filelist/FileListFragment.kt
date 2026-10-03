@@ -576,7 +576,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             R.id.action_add_bookmark, R.id.action_create_shortcut).forEach {
             menu.findItem(it)?.isVisible = !isShowingRecentFiles && !currentPath.isCryptomatorPath
         }
-        menu.findItem(R.id.action_new_task).isVisible = !isShowingRecentFiles
 
         updateViewSortMenuItems()
         updateSelectAllMenuItem()
@@ -586,7 +585,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (isShowingRecentFiles && item.itemId in listOf(R.id.action_share, R.id.action_copy_path,
                 R.id.action_open_in_terminal, R.id.action_add_bookmark, R.id.action_create_shortcut,
-                R.id.action_new_task, R.id.action_navigate_to)) return true
+                R.id.action_navigate_to)) return true
         return when (item.itemId) {
             R.id.action_lock_vaults -> {
                 CryptomatorSessions.forApplication(requireActivity().application).lockAll()
@@ -641,10 +640,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             R.id.action_view_sort_path_specific -> {
                 viewModel.isViewSortPathSpecific = !menuBinding.viewSortPathSpecificItem.isChecked
-                true
-            }
-            R.id.action_new_task -> {
-                newTask()
                 true
             }
             R.id.action_navigate_up -> {
@@ -895,10 +890,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         NavigateToPathDialogFragment.show(currentPath, this)
     }
 
-    private fun newTask() {
-        openInNewTask(currentPath)
-    }
-
     private fun refresh() {
         viewModel.reload()
     }
@@ -969,12 +960,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun copyPath(path: Path) {
         if (!allowVaultOperation(listOf(path))) return
         clipboardManager.copyText(path.toUserFriendlyString(), requireContext())
-    }
-
-    override fun openInNewTask(path: Path) {
-        val intent = FileListActivity.createViewIntent(path)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-        startActivitySafe(intent)
     }
 
     private fun onPickOptionsChanged(pickOptions: PickOptions?) {

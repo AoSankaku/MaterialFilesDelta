@@ -323,7 +323,6 @@
     <string name="file_list_action_sort_order_ascending">Ascendant</string>
     <string name="file_list_action_sort_directories_first">Dossiers en premier</string>
     <string name="file_list_action_view_sort_path_specific">Seulement pour ce dossier</string>
-    <string name="file_list_action_new_task">Nouvelle fenêtre</string>
     <string name="file_list_action_navigate_up">Aller en haut</string>
     <string name="file_list_action_navigate_to">Aller à</string>
     <string name="file_list_action_show_hidden_files">Voir les fichiers cachés</string>
@@ -331,7 +330,6 @@
     <string name="file_list_action_open_in_terminal">Ouvrir dans le terminal</string>
     <string name="file_list_action_add_bookmark">Ajouter un marque-page</string>
     <string name="file_list_action_create_shortcut">Créer un raccourci</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Ouvrir dans une nouvelle fenêtre</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Nom de fichier</string>
     <string name="file_list_open_current_directory_format">Sélectionner \"%1$s\"</string>

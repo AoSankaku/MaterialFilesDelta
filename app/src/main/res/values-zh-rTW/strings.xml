@@ -263,7 +263,6 @@
     <string name="file_list_action_sort_order_ascending">升序</string>
     <string name="file_list_action_sort_directories_first">資料夾優先</string>
     <string name="file_list_action_view_sort_path_specific">僅用於此資料夾</string>
-    <string name="file_list_action_new_task">新視窗</string>
     <string name="file_list_action_navigate_up">向上</string>
     <string name="file_list_action_navigate_to">移至</string>
     <string name="file_list_action_show_hidden_files">顯示隱藏檔案</string>
@@ -271,7 +270,6 @@
     <string name="file_list_action_open_in_terminal">在終端中開啟</string>
     <string name="file_list_action_add_bookmark">加入書籤</string>
     <string name="file_list_action_create_shortcut">建立捷徑</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">在新視窗中開啟</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">檔案名稱</string>
     <string name="file_list_open_current_directory_format">選取「%1$s」</string>

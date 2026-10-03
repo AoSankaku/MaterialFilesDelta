@@ -262,7 +262,6 @@
     <string name="file_list_action_sort_order_ascending">Nouseva</string>
     <string name="file_list_action_sort_directories_first">Kansiot ensin</string>
     <string name="file_list_action_view_sort_path_specific">Vain tälle kansiolle</string>
-    <string name="file_list_action_new_task">Uusi ikkuna</string>
     <string name="file_list_action_navigate_up">Mene ylös</string>
     <string name="file_list_action_navigate_to">Mene…</string>
     <string name="file_list_action_show_hidden_files">Näytä piilotetut tiedostot</string>
@@ -270,7 +269,6 @@
     <string name="file_list_action_open_in_terminal">Avaa päätteessä</string>
     <string name="file_list_action_add_bookmark">Lisää kirjanmerkki</string>
     <string name="file_list_action_create_shortcut">Luo pikakuvake</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Avaa uudessa ikkunassa</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_paste_move_title_format">Siirretään %1$,d</string>
     <string name="file_list_paste_copy_title_format">Kopioidaan %1$,d</string>

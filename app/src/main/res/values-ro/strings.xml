@@ -309,7 +309,6 @@
     <string name="file_list_action_sort_order_ascending">Crescător</string>
     <string name="file_list_action_sort_directories_first">Mai întâi dosarele</string>
     <string name="file_list_action_view_sort_path_specific">Doar pentru acest dosar</string>
-    <string name="file_list_action_new_task">Fereastră nouă</string>
     <string name="file_list_action_navigate_up">Dute sus</string>
     <string name="file_list_action_navigate_to">Sari la</string>
     <string name="file_list_action_show_hidden_files">Arată fișiere ascunse</string>
@@ -317,7 +316,6 @@
     <string name="file_list_action_open_in_terminal">Deschide în terminal</string>
     <string name="file_list_action_add_bookmark">Adaugă marcaj</string>
     <string name="file_list_action_create_shortcut">Creează scurtătură</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Deschide într-o fereastră nouă</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_paste_move_title_format">Se mută %1$,d</string>
     <string name="file_list_paste_copy_title_format">Se copiază %1$,d</string>

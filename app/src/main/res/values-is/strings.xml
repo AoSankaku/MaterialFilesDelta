@@ -295,7 +295,6 @@
     <string name="file_list_action_sort_order_ascending">Hækkandi</string>
     <string name="file_list_action_sort_directories_first">Möppur fyrst</string>
     <string name="file_list_action_view_sort_path_specific">Aðeins í þessari möppu</string>
-    <string name="file_list_action_new_task">Nýr gluggi</string>
     <string name="file_list_action_navigate_up">Fara upp</string>
     <string name="file_list_action_navigate_to">Fara í</string>
     <string name="file_list_action_show_hidden_files">Birta faldar skrár</string>
@@ -303,7 +302,6 @@
     <string name="file_list_action_open_in_terminal">Opna í skjáhermi</string>
     <string name="file_list_action_add_bookmark">Bæta við bókamerki</string>
     <string name="file_list_action_create_shortcut">Útbúa flýtileið</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Opna í nýjum glugga</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Skráarheiti</string>
     <string name="file_list_open_current_directory_format">Velja “%1$s”</string>

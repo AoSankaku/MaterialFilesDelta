@@ -293,7 +293,6 @@
     <string name="file_list_action_sort_order_ascending">Αύξουσα</string>
     <string name="file_list_action_sort_directories_first">Πρώτα οι φάκελοι</string>
     <string name="file_list_action_view_sort_path_specific">Μόνο για αυτό τον φάκελο</string>
-    <string name="file_list_action_new_task">Νέο παράθυρο</string>
     <string name="file_list_action_navigate_up">Μετάβαση επάνω</string>
     <string name="file_list_action_navigate_to">Μετάβαση σε</string>
     <string name="file_list_action_show_hidden_files">Εμφάνιση κρυφών αρχείων</string>
@@ -301,7 +300,6 @@
     <string name="file_list_action_open_in_terminal">Άνοιγμα στο τερματικό</string>
     <string name="file_list_action_add_bookmark">Προσθήκη σελιδοδείκτη</string>
     <string name="file_list_action_create_shortcut">Δημιουργία συντόμευσης</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Άνοιγμα σε νέο παράθυρο</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Όνομα αρχείου</string>
     <string name="file_list_open_current_directory_format">Επιλογή “%1$s”</string>

@@ -351,7 +351,6 @@
     <string name="file_list_action_sort_order_ascending">По возрастанию</string>
     <string name="file_list_action_sort_directories_first">Папки первые</string>
     <string name="file_list_action_view_sort_path_specific">Только для этой папки</string>
-    <string name="file_list_action_new_task">Новое окно</string>
     <string name="file_list_action_navigate_up">Вверх</string>
     <string name="file_list_action_navigate_to">Перейти к</string>
     <string name="file_list_action_show_hidden_files">Показывать скрытые файлы</string>
@@ -359,7 +358,6 @@
     <string name="file_list_action_open_in_terminal">Открыть в терминале</string>
     <string name="file_list_action_add_bookmark">Добавить закладку</string>
     <string name="file_list_action_create_shortcut">Создать ярлык</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Открыть в новом окне</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Имя файла</string>
     <string name="file_list_open_current_directory_format">Выбрать “%1$s”</string>

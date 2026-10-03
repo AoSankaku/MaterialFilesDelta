@@ -293,7 +293,6 @@
     <string name="file_list_action_sort_order_ascending">Възходящ</string>
     <string name="file_list_action_sort_directories_first">Първо папките</string>
     <string name="file_list_action_view_sort_path_specific">Само за тази папка</string>
-    <string name="file_list_action_new_task">Нов прозорец</string>
     <string name="file_list_action_navigate_up">Нагоре</string>
     <string name="file_list_action_navigate_to">Отваряне на</string>
     <string name="file_list_action_show_hidden_files">Показване на скрити файлове</string>
@@ -301,7 +300,6 @@
     <string name="file_list_action_open_in_terminal">Отваряне в терминал</string>
     <string name="file_list_action_add_bookmark">Добавяне на отметка</string>
     <string name="file_list_action_create_shortcut">Създаване на пряк път</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Отваряне в нов прозорез</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Име на файл</string>
     <string name="file_list_open_current_directory_format">Избиране на „%1$s”</string>

@@ -293,7 +293,6 @@
     <string name="file_list_action_sort_order_ascending">Stigende</string>
     <string name="file_list_action_sort_directories_first">Mapper først</string>
     <string name="file_list_action_view_sort_path_specific">Kun for denne mappe</string>
-    <string name="file_list_action_new_task">Nyt vindue</string>
     <string name="file_list_action_navigate_up">Gå op</string>
     <string name="file_list_action_navigate_to">Gå til</string>
     <string name="file_list_action_show_hidden_files">Vis skjulte filer</string>
@@ -301,7 +300,6 @@
     <string name="file_list_action_open_in_terminal">Åbn i terminal</string>
     <string name="file_list_action_add_bookmark">Tilføj bogmærke</string>
     <string name="file_list_action_create_shortcut">Opret genvej</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Åbn i nyt vindue</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Filnavn</string>
     <string name="file_list_open_current_directory_format">Vælg “%1$s”</string>

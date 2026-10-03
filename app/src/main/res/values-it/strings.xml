@@ -321,7 +321,6 @@
     <string name="file_list_action_sort_order_ascending">Crescente</string>
     <string name="file_list_action_sort_directories_first">Prima le cartelle</string>
     <string name="file_list_action_view_sort_path_specific">Solo per questa cartella</string>
-    <string name="file_list_action_new_task">Nuova finestra</string>
     <string name="file_list_action_navigate_up">Cartella superiore</string>
     <string name="file_list_action_navigate_to">Vai in</string>
     <string name="file_list_action_show_hidden_files">Mostra file nascosti</string>
@@ -329,7 +328,6 @@
     <string name="file_list_action_open_in_terminal">Apri nel terminale</string>
     <string name="file_list_action_add_bookmark">Aggiungi segnalibro</string>
     <string name="file_list_action_create_shortcut">Crea segnalibro</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Apri in una nuova finestra</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Nome del file</string>
     <string name="file_list_open_current_directory_format">Seleziona \"%1$s\"</string>

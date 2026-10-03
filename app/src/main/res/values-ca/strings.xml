@@ -283,7 +283,6 @@
     <string name="file_list_action_sort_order_ascending"> Ascendent</string>
     <string name="file_list_action_sort_directories_first">Carpetes primer</string>
     <string name="file_list_action_view_sort_path_specific">Només per a aquesta carpeta</string>
-    <string name="file_list_action_new_task">Finestra nova</string>
     <string name="file_list_action_navigate_up">Puja</string>
     <string name="file_list_action_navigate_to">Ves a</string>
     <string name="file_list_action_show_hidden_files">Mostra els fitxers ocults</string>
@@ -291,7 +290,6 @@
     <string name="file_list_action_open_in_terminal">Obre en el terminal</string>
     <string name="file_list_action_add_bookmark">Afegeix un marcador</string>
     <string name="file_list_action_create_shortcut">Crea una drecera</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Obre en una finestra nova</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_paste_move_title_format">S\'està movent %1$,d</string>
     <string name="file_list_paste_copy_title_format">S\'està copiant %1$,d</string>

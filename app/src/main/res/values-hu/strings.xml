@@ -293,7 +293,6 @@
     <string name="file_list_action_sort_order_ascending">Növekvő</string>
     <string name="file_list_action_sort_directories_first">Mappák elöl</string>
     <string name="file_list_action_view_sort_path_specific">Csak ennél a mappánál</string>
-    <string name="file_list_action_new_task">Új ablak</string>
     <string name="file_list_action_navigate_up">Ugrás fel</string>
     <string name="file_list_action_navigate_to">Ugrás ide:</string>
     <string name="file_list_action_show_hidden_files">Rejtett fájlok megjelenítése</string>
@@ -301,7 +300,6 @@
     <string name="file_list_action_open_in_terminal">Megnyitás terminálban</string>
     <string name="file_list_action_add_bookmark">Könyvjelző hozzáadása</string>
     <string name="file_list_action_create_shortcut">Parancsikon létrehozása</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Megnyitás új ablakban</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Fájlnév</string>
     <string name="file_list_open_current_directory_format">“%1$s” kiválasztása</string>

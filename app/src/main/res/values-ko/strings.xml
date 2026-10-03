@@ -265,7 +265,6 @@
     <string name="file_list_action_sort_order_ascending">오름차순</string>
     <string name="file_list_action_sort_directories_first">폴더를 먼저 표시</string>
     <string name="file_list_action_view_sort_path_specific">이 폴더에만 적용</string>
-    <string name="file_list_action_new_task">새 창</string>
     <string name="file_list_action_navigate_up">상위 폴더로</string>
     <string name="file_list_action_navigate_to">이동</string>
     <string name="file_list_action_show_hidden_files">숨김 파일 표시</string>
@@ -273,7 +272,6 @@
     <string name="file_list_action_open_in_terminal">터미널에서 열기</string>
     <string name="file_list_action_add_bookmark">즐겨찾기에 추가</string>
     <string name="file_list_action_create_shortcut">바로가기 만들기</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">새 창에서 열기</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">파일 이름</string>
     <string name="file_list_open_current_directory_format">“%1$s” 선택</string>

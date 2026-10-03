@@ -351,7 +351,6 @@
     <string name="file_list_action_sort_order_ascending">Зростання</string>
     <string name="file_list_action_sort_directories_first">Теки спочатку</string>
     <string name="file_list_action_view_sort_path_specific">Тільки для цієї теки</string>
-    <string name="file_list_action_new_task">Нове вікно</string>
     <string name="file_list_action_navigate_up">Перейти вверх</string>
     <string name="file_list_action_navigate_to">Перейти в</string>
     <string name="file_list_action_show_hidden_files">Показати приховані файли</string>
@@ -359,7 +358,6 @@
     <string name="file_list_action_open_in_terminal">Відкрити в терміналі</string>
     <string name="file_list_action_add_bookmark">Додати закладку</string>
     <string name="file_list_action_create_shortcut">Створити скорочення</string>
-    <string name="file_list_breadcrumb_action_open_in_new_task">Відкрити в новому вікні</string>
     <string name="file_list_select_title_format">%1$,d</string>
     <string name="file_list_create_file_name_hint">Назва файлу</string>
     <string name="file_list_open_current_directory_format">Вибрати “%1$s”</string>

@@ -16,6 +16,8 @@
 
     <integer name="file_list_toolbar_scroll_flags">@integer/scrollFlags_scroll_enterAlways</integer>
 
+    <integer name="file_pane_transition_duration">320</integer>
+
     <!-- SevenZOutputFile requires SeekableByteChannel which requires Android N. -->
     <integer name="create_archive_type_seven_z_visibility">@integer/visibility_gone</integer>
 </resources>

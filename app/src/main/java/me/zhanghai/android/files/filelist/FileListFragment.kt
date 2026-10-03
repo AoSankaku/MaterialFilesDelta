@@ -25,6 +25,8 @@ import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.Animation
+import android.view.animation.AnimationUtils
 import android.widget.EditText
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -260,6 +262,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             )
         }
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onCreateAnimation(transit: Int, enter: Boolean, nextAnim: Int): Animation? {
+        when (nextAnim) {
+            R.anim.file_pane_enter_from_left, R.anim.file_pane_enter_from_right,
+            R.anim.file_pane_exit_to_left, R.anim.file_pane_exit_to_right -> {
+                // View animations do not automatically use the system animator duration scale.
+                val scale = android.provider.Settings.Global.getFloat(
+                    requireContext().contentResolver,
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+                ).coerceAtLeast(0f)
+                return AnimationUtils.loadAnimation(requireContext(), nextAnim).apply {
+                    duration = (duration * scale).toLong()
+                }
+            }
+            else -> return super.onCreateAnimation(transit, enter, nextAnim)
+        }
     }
 
     override fun onDestroyView() {

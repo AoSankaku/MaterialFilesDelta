@@ -1,3 +1,5 @@
 <translate xmlns:android="http://schemas.android.com/apk/res/android"
-    android:fromXDelta="100%p" android:toXDelta="0"
-    android:duration="@android:integer/config_shortAnimTime" />
+    android:fromXDelta="100%p"
+    android:toXDelta="0"
+    android:duration="@integer/file_pane_transition_duration"
+    android:interpolator="@android:interpolator/fast_out_slow_in" />

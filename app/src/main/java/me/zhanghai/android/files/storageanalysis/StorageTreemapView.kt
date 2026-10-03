@@ -96,12 +96,18 @@ class StorageTreemapView @JvmOverloads constructor(
         super.onDraw(canvas)
         val current = currentDirectory ?: return
         ensureLayout(current)
+        val visibleLeft = -panX / scale
+        val visibleTop = -panY / scale
+        val visibleRight = (width - panX) / scale
+        val visibleBottom = (height - panY) / scale
         canvas.withSave {
             clipRect(0f, 0f, width.toFloat(), height.toFloat())
             translate(panX, panY)
             scale(scale, scale)
             for (hit in hitTargets) {
                 val bounds = hit.bounds
+                if (bounds.right <= visibleLeft || bounds.left >= visibleRight ||
+                    bounds.bottom <= visibleTop || bounds.top >= visibleBottom) continue
                 fillPaint.color = if (hit.target.directory == null) FILE_COLOR
                     else colors[hit.target.directory.path.hashCode().ushr(1) % colors.size]
                 drawRect(bounds, fillPaint)
@@ -176,13 +182,13 @@ class StorageTreemapView @JvmOverloads constructor(
     }
 
     private fun createTargets(directory: StorageDirectory): List<Target> {
-        val targets = ArrayList<Target>(MAX_VISIBLE_TILES + 2)
+        val targets = ArrayList<Target>(directory.children.size + 2)
         if (directory.directFileBytes > 0) targets += Target(directFilesLabel, directory.directFileBytes, null)
         val sortedChildren = directory.children.sortedByDescending { it.size }
-        sortedChildren.take(MAX_VISIBLE_TILES).forEach { child ->
+        sortedChildren.forEach { child ->
             if (child.size > 0) targets += Target(child.name, child.size, child)
         }
-        val otherSize = sortedChildren.drop(MAX_VISIBLE_TILES).sumOf { it.size } + directory.omittedDirectoryBytes
+        val otherSize = directory.omittedDirectoryBytes
         if (otherSize > 0) targets += Target(otherFoldersLabel, otherSize, null)
         return targets
     }
@@ -256,7 +262,6 @@ class StorageTreemapView @JvmOverloads constructor(
     companion object {
         private const val MIN_SCALE = 1f
         private const val MAX_SCALE = 8f
-        private const val MAX_VISIBLE_TILES = 250
         private const val FILE_COLOR = 0xFF424242.toInt()
     }
 }

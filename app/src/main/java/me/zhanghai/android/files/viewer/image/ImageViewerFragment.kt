@@ -7,6 +7,7 @@ package me.zhanghai.android.files.viewer.image
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.Menu
@@ -15,6 +16,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
@@ -23,8 +25,12 @@ import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.chrisbanes.insetter.applySystemWindowInsetsToPadding
 import java8.nio.file.Path
+import java8.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
@@ -39,6 +45,7 @@ import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.isVideo
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.delete
+import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.ui.DepthPageTransformer
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableListParceler
@@ -56,6 +63,7 @@ import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.startActivitySafe
 import me.zhanghai.android.files.util.withChooser
 import me.zhanghai.android.systemuihelper.SystemUiHelper
+import me.zhanghai.android.files.viewer.video.createVideoDetailsDialog
 import java.io.IOException
 
 class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
@@ -72,12 +80,16 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
 
     private lateinit var fileCache: ImageViewerFileCache
     private var lockListenerRegistered = false
+    private var imageAppBarBackground: Drawable? = null
+    private var videoDetailsJob: Job? = null
+    private var videoDetailsDialog: AlertDialog? = null
 
     private val hasVaultPaths: Boolean
         get() = paths.any { it.isCryptomatorPath }
 
     private val lockListener = Runnable {
         if (isAdded) {
+            dismissVideoDetails()
             if (::adapter.isInitialized) adapter.close()
             paths.clear()
             args.intent.extraPathList = emptyList()
@@ -138,15 +150,17 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         // Our app bar will draw the status bar background.
         activity.window.statusBarColor = Color.TRANSPARENT
         binding.appBarLayout.applySystemWindowInsetsToPadding(left = true, top = true, right = true)
+        imageAppBarBackground = binding.appBarLayout.background
         systemUiHelper = SystemUiHelper(
             activity, SystemUiHelper.LEVEL_IMMERSIVE, SystemUiHelper.FLAG_IMMERSIVE_STICKY
         ) { visible: Boolean ->
-            binding.appBarLayout.animate()
-                .alpha(if (visible) 1f else 0f)
-                .translationY(if (visible) 0f else -binding.appBarLayout.bottom.toFloat())
-                .setDuration(mediumAnimTime.toLong())
-                .setInterpolator(FastOutSlowInInterpolator())
-                .start()
+            // Revealing system bars with an edge swipe must not reveal a video title on its own.
+            val appBarVisible = if (isCurrentVideo && ::adapter.isInitialized) {
+                adapter.currentVideoControlsVisible ?: true
+            } else {
+                visible
+            }
+            updateAppBarVisibility(appBarVisible)
         }
         // This will set up window flags.
         systemUiHelper.show()
@@ -157,6 +171,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             mimeTypesByPath,
             { systemUiHelper.toggle() },
             { position -> binding.viewPager.setCurrentItem(position, true) },
+            ::onVideoControlsVisibilityChanged,
             args.position
         ).apply {
             replace(paths)
@@ -170,8 +185,17 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             setPageTransformer(DepthPageTransformer)
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
+                    dismissVideoDetails()
                     this@ImageViewerFragment.adapter.setCurrentPosition(position)
                     updateTitle()
+                    if (isCurrentVideo) {
+                        onVideoControlsVisibilityChanged(
+                            this@ImageViewerFragment.adapter.currentVideoControlsVisible ?: true
+                        )
+                    } else {
+                        systemUiHelper.show()
+                        updateAppBarVisibility(true)
+                    }
                     activity.invalidateOptionsMenu()
                 }
             })
@@ -206,16 +230,19 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     }
 
     override fun onStop() {
+        dismissVideoDetails()
         if (::adapter.isInitialized) adapter.setForeground(false)
         super.onStop()
     }
 
     override fun onDestroyView() {
+        dismissVideoDetails()
         if (lockListenerRegistered && isAdded) {
             CryptomatorSessions.forApplication(requireActivity().application).removeLockListener(lockListener)
             lockListenerRegistered = false
         }
         if (::adapter.isInitialized) adapter.close()
+        imageAppBarBackground = null
         super.onDestroyView()
     }
 
@@ -229,7 +256,8 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         super.onPrepareOptionsMenu(menu)
 
         menu.findItem(R.id.action_delete)?.isVisible = paths.isNotEmpty()
-            && !currentPath.isArchivePath
+            && !isCurrentVideo && !currentPath.isArchivePath
+        menu.findItem(R.id.action_video_details)?.isVisible = paths.isNotEmpty() && isCurrentVideo
         menu.findItem(R.id.action_share)?.isVisible = paths.isNotEmpty()
             && !currentPath.isCryptomatorContentPath
     }
@@ -244,11 +272,15 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
                 share()
                 true
             }
+            R.id.action_video_details -> {
+                showVideoDetails()
+                true
+            }
             else -> super.onOptionsItemSelected(item)
         }
 
     private fun confirmDelete() {
-        if (currentPath.isArchivePath) {
+        if (isCurrentVideo || currentPath.isArchivePath) {
             return
         }
         ConfirmDeleteDialogFragment.show(currentPath, this)
@@ -307,7 +339,87 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         } else {
             null
         }
+        binding.appBarLayout.background = if (isCurrentVideo) {
+            requireContext().getDrawable(R.drawable.video_toolbar_gradient)
+        } else {
+            imageAppBarBackground
+        }
     }
+
+    private fun onVideoControlsVisibilityChanged(visible: Boolean) {
+        if (!isCurrentVideo) return
+        updateAppBarVisibility(visible)
+        if (visible) systemUiHelper.show() else systemUiHelper.hide()
+    }
+
+    private fun updateAppBarVisibility(visible: Boolean) {
+        binding.appBarLayout.animate().cancel()
+        if (isCurrentVideo) {
+            // Match the bottom controls immediately, including touch and accessibility visibility.
+            binding.appBarLayout.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+            binding.appBarLayout.alpha = if (visible) 1f else 0f
+            binding.appBarLayout.translationY = 0f
+        } else {
+            binding.appBarLayout.visibility = View.VISIBLE
+            binding.appBarLayout.animate()
+                .alpha(if (visible) 1f else 0f)
+                .translationY(if (visible) 0f else -binding.appBarLayout.bottom.toFloat())
+                .setDuration(mediumAnimTime.toLong())
+                .setInterpolator(FastOutSlowInInterpolator())
+                .start()
+        }
+    }
+
+    private fun showVideoDetails() {
+        if (!isCurrentVideo || videoDetailsJob != null || videoDetailsDialog != null) return
+        val path = currentPath
+        val mimeType = mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())
+        val playbackInfo = adapter.currentVideoPlaybackInfo
+        videoDetailsJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val size = try {
+                    runInterruptible(Dispatchers.IO) {
+                        path.readAttributes(BasicFileAttributes::class.java).size()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: IOException) {
+                    null
+                } catch (_: RuntimeException) {
+                    // A vault mount can be revoked while its attributes are being read.
+                    null
+                }
+                if (!isAdded || !isCurrentVideo || currentPath != path) return@launch
+                val dialog = createVideoDetailsDialog(
+                    requireContext(), path.fileName.toString(), mimeType, size, playbackInfo,
+                    path.isCryptomatorContentPath
+                )
+                videoDetailsDialog = dialog
+                dialog.setOnDismissListener {
+                    if (videoDetailsDialog === dialog) videoDetailsDialog = null
+                }
+                dialog.show()
+            } finally {
+                if (videoDetailsJob === coroutineContext[Job]) videoDetailsJob = null
+            }
+        }
+    }
+
+    private fun dismissVideoDetails() {
+        videoDetailsJob?.cancel()
+        videoDetailsJob = null
+        videoDetailsDialog?.dismiss()
+        videoDetailsDialog = null
+    }
+
+    private val isCurrentVideo: Boolean
+        get() = if (::binding.isInitialized) {
+            paths.getOrNull(binding.viewPager.currentItem)?.let {
+                (mimeTypesByPath[it] ?: MimeType.guessFromPath(it.toString())).isVideo
+            } == true
+        } else {
+            false
+        }
 
     private fun share() {
         val path = currentPath

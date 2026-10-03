@@ -52,12 +52,25 @@ internal class FilePaneDescriptor(
 ) : Parcelable
 
 /** Stores multi-pane state outside Android's activity-state Bundle. */
-internal class FilePaneStateStore internal constructor(private val root: File) {
+internal class FilePaneStateStore internal constructor(
+    private val root: File,
+    private val legacyRoot: File? = null
+) {
 
-    constructor(context: Context) : this(File(context.cacheDir, DIRECTORY_NAME))
+    constructor(context: Context) : this(context, true)
+
+    constructor(context: Context, durable: Boolean) : this(
+        if (durable) File(context.noBackupFilesDir, DIRECTORY_NAME)
+        else File(context.cacheDir, DIRECTORY_NAME),
+        if (durable) File(context.cacheDir, DIRECTORY_NAME) else null
+    )
 
     fun readSession(sessionId: String): FilePaneSession? {
         val file = sessionFile(sessionId) ?: return null
+        return readSession(file) ?: legacySessionFile(sessionId)?.let(::readSession)
+    }
+
+    private fun readSession(file: File): FilePaneSession? {
         return try {
             val session = read<FilePaneSession>(file) ?: return null
             if (!session.isValid()) {
@@ -84,15 +97,53 @@ internal class FilePaneStateStore internal constructor(private val root: File) {
                 val root = path.cryptomatorVaultRoot
                 FilePaneDescriptor(pane.id, intent = FileListActivity.createViewIntent(root), title = root.name,
                     path = root.toUserFriendlyString(), state = null)
-            } else pane
+            } else FilePaneDescriptor(
+                pane.id, pane.intent, pane.title, pane.path, state = null
+            )
         }, session.selectedId, session.nextId, session.version)
         write(sessionFile(sessionId)!!, safeSession)
         touchSessionDirectory(sessionId)
     }
 
+    /** The most recently used ordinary launcher session is referenced by a UUID only. */
+    fun readLatestSessionId(): String? {
+        val file = AtomicFile(File(root, ACTIVE_SESSION_FILE_NAME))
+        return try {
+            val value = file.openRead().use { input ->
+                input.readBytes().toString(Charsets.US_ASCII).trim()
+            }
+            value.takeIf(::isValidSessionId)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    fun writeLatestSessionId(sessionId: String) {
+        if (!isValidSessionId(sessionId)) {
+            return
+        }
+        val file = AtomicFile(File(root, ACTIVE_SESSION_FILE_NAME))
+        val output = try {
+            root.mkdirs()
+            file.startWrite()
+        } catch (exception: IOException) {
+            Log.w(TAG, "Failed to start latest pane session write", exception)
+            return
+        }
+        try {
+            output.write(sessionId.toByteArray(Charsets.US_ASCII))
+            file.finishWrite(output)
+        } catch (exception: IOException) {
+            file.failWrite(output)
+            Log.w(TAG, "Failed to write latest pane session", exception)
+        }
+    }
+
     fun readPaneState(sessionId: String, paneId: Long): FileListSavedState? {
         val file = paneStateFile(sessionId, paneId) ?: return null
-        val state = read<FileListSavedState>(file) ?: return null
+        val state = read<FileListSavedState>(file)
+            ?: legacyPaneStateFile(sessionId, paneId)?.let { read<FileListSavedState>(it) }
+            ?: return null
         touchSessionDirectory(sessionId)
         return state
     }
@@ -112,15 +163,21 @@ internal class FilePaneStateStore internal constructor(private val root: File) {
     }
 
     fun deleteSession(sessionId: String) {
-        val directory = sessionDirectory(sessionId) ?: return
-        directory.deleteRecursively()
+        sessionDirectory(sessionId)?.deleteRecursively()
+        legacySessionDirectory(sessionId)?.deleteRecursively()
+        if (readLatestSessionId() == sessionId) {
+            AtomicFile(File(root, ACTIVE_SESSION_FILE_NAME)).delete()
+        }
     }
 
     /** Removes inactive snapshots left by crashes or sessions abandoned for over a month. */
     fun pruneExpiredSessions(activeSessionId: String, nowMillis: Long = System.currentTimeMillis()) {
-        if (!root.isDirectory) {
-            return
-        }
+        pruneExpiredSessions(root, activeSessionId, nowMillis)
+        legacyRoot?.let { pruneExpiredSessions(it, activeSessionId, nowMillis) }
+    }
+
+    private fun pruneExpiredSessions(root: File, activeSessionId: String, nowMillis: Long) {
+        if (!root.isDirectory) return
         val cutoff = nowMillis - SESSION_MAX_AGE_MILLIS
         root.listFiles()?.forEach { directory ->
             val id = directory.name
@@ -144,6 +201,9 @@ internal class FilePaneStateStore internal constructor(private val root: File) {
     private fun sessionFile(sessionId: String): File? =
         sessionDirectory(sessionId)?.let { File(it, SESSION_FILE_NAME) }
 
+    private fun legacySessionFile(sessionId: String): File? =
+        legacySessionDirectory(sessionId)?.let { File(it, SESSION_FILE_NAME) }
+
     private fun paneStateFile(sessionId: String, paneId: Long): File? {
         if (paneId < 0) {
             return null
@@ -151,8 +211,16 @@ internal class FilePaneStateStore internal constructor(private val root: File) {
         return sessionDirectory(sessionId)?.let { File(it, "pane-$paneId") }
     }
 
+    private fun legacyPaneStateFile(sessionId: String, paneId: Long): File? {
+        if (paneId < 0) return null
+        return legacySessionDirectory(sessionId)?.let { File(it, "pane-$paneId") }
+    }
+
     private fun sessionDirectory(sessionId: String): File? =
         if (isValidSessionId(sessionId)) File(root, sessionId) else null
+
+    private fun legacySessionDirectory(sessionId: String): File? =
+        if (isValidSessionId(sessionId)) legacyRoot?.let { File(it, sessionId) } else null
 
     private inline fun <reified T : Parcelable> read(file: File): T? {
         val atomicFile = AtomicFile(file)
@@ -203,6 +271,7 @@ internal class FilePaneStateStore internal constructor(private val root: File) {
         private const val TAG = "FilePaneStateStore"
         private const val DIRECTORY_NAME = "file-pane-state"
         private const val SESSION_FILE_NAME = "session"
+        private const val ACTIVE_SESSION_FILE_NAME = "active-session"
         private const val SESSION_MAX_AGE_MILLIS = 30L * 24 * 60 * 60 * 1000
 
         fun newSessionId(): String = UUID.randomUUID().toString()

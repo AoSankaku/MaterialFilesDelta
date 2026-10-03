@@ -18,7 +18,9 @@ class FileListSavedState(
     val searchViewQuery: String,
     val selectedFiles: FileItemSet,
     val isStorageAccessRequested: Boolean,
-    val isNotificationPermissionRequested: Boolean
+    val isNotificationPermissionRequested: Boolean,
+    val isShowingRecentFiles: Boolean = false,
+    val recentLayoutState: android.os.Parcelable? = null
 ) : ParcelableState
 
 internal val FileListSavedState.containsCryptomatorState: Boolean

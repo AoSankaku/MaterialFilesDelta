@@ -97,6 +97,64 @@ class FilePaneGestureLayoutTest {
     }
 
     @Test
+    fun dragProgressTracksReversalAndShortReleaseSettlesBack() {
+        val layout = newGestureLayout()
+        val content = View(layout.context)
+        layout.addView(content, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+        val progress = mutableListOf<Float>()
+        var canceled = 0
+        var ended = 0
+        layout.onSwipeProgress = { distanceX, startTranslationX ->
+            progress += distanceX
+            layout.setPaneContentTranslation(startTranslationX + distanceX)
+        }
+        layout.onSwipeEnd = { _, _, _, _ ->
+            ++ended
+            true
+        }
+        layout.onSwipeCancelled = {
+            ++canceled
+            layout.setPaneContentTranslation(0f)
+        }
+
+        dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 300f, 0)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 120f, 300f, 20)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 185f, 300f, 40)
+        dispatch(layout, MotionEvent.ACTION_UP, 185f, 300f, 60)
+
+        assertEquals(listOf(-80f, -15f), progress)
+        assertEquals(1, canceled)
+        assertEquals(0, ended)
+        assertEquals(0f, content.translationX, 0f)
+    }
+
+    @Test
+    fun acceptedPaneSwipeFinishesWithTheFingerDisplacement() {
+        val layout = newGestureLayout()
+        layout.addView(View(layout.context), ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+        layout.getChildAt(0).translationX = 60f
+        var result: Triple<Int, Boolean, Float>? = null
+        var canceled = 0
+        layout.onSwipeEnd = { direction, openDrawer, distance, startTranslation ->
+            assertEquals(60f, startTranslation, 0f)
+            result = Triple(direction, openDrawer, distance)
+            true
+        }
+        layout.onSwipeCancelled = { ++canceled }
+
+        dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 300f, 0)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 110f, 300f, 20)
+        dispatch(layout, MotionEvent.ACTION_UP, 80f, 300f, 40)
+
+        assertEquals(Triple(FilePaneGestureLayout.DIRECTION_NEXT, false, -120f), result)
+        assertEquals(0, canceled)
+    }
+
+    @Test
     fun nullRegionWithoutTouchChildStaysUnhandled() {
         val layout = newGestureLayout().apply { gestureRegion = { _, _ -> null } }
         layout.measure(exactly(400), exactly(600))

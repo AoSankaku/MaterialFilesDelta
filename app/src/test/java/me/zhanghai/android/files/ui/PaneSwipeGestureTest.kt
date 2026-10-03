@@ -75,5 +75,28 @@ class PaneSwipeGestureTest {
         assertNull(gesture.finish(20f, 100f))
     }
 
+    @Test
+    fun displacementFollowsTheFingerThroughReversalAndCancel() {
+        val gesture = newGesture()
+        gesture.begin(100f, 100f, PaneSwipeRegion.PANE)
+
+        assertTrue(gesture.move(55f, 100f))
+        assertEquals(-45f, gesture.displacement(55f), 0f)
+        assertTrue(gesture.move(90f, 100f))
+        assertEquals(-10f, gesture.displacement(90f), 0f)
+
+        gesture.cancel()
+        assertFalse(gesture.isHorizontal)
+        assertNull(gesture.finish(90f, 100f))
+    }
+
+    @Test
+    fun boundaryPreviewResistsAndAdjacentPanePreviewTracksWithinWidth() {
+        assertEquals(40f, paneSwipePreviewTranslation(200f, 400, false, 40f), 0f)
+        assertEquals(-40f, paneSwipePreviewTranslation(-200f, 400, false, 40f), 0f)
+        assertEquals(200f, paneSwipePreviewTranslation(200f, 400, true, 40f), 0f)
+        assertEquals(-400f, paneSwipePreviewTranslation(-500f, 400, true, 40f), 0f)
+    }
+
     private fun newGesture() = PaneSwipeGesture(touchSlop = 8f, minimumSwipeDistance = 48f)
 }

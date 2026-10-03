@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_file_date_format_title">ファイルの日付形式</string>
+    <string-array name="settings_file_date_format_entries">
+        <item>言語に合わせる</item>
+        <item>年-月-日 (2026-10-03)</item>
+        <item>年/月/日 (2026/10/03)</item>
+        <item>日/月/年 (03/10/2026)</item>
+        <item>月/日/年 (10/03/2026)</item>
+    </string-array>
+</resources>

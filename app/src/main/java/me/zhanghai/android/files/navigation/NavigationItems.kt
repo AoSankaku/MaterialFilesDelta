@@ -48,6 +48,7 @@ val navigationItems: List<NavigationItem?>
                 addAll(storageVolumeItems)
             }
             add(AddStorageItem())
+            add(RecentFilesItem())
             val standardDirectoryItems = standardDirectoryItems
             if (standardDirectoryItems.isNotEmpty()) {
                 add(null)
@@ -70,7 +71,8 @@ private val storageItems: List<NavigationItem>
         }
 
 private abstract class PathItem(val path: Path) : NavigationItem() {
-    override fun isChecked(listener: Listener): Boolean = listener.currentPath == path
+    override fun isChecked(listener: Listener): Boolean =
+        !listener.isShowingRecentFiles && listener.currentPath == path
 
     override fun onClick(listener: Listener) {
         if (this is NavigationRoot) {
@@ -184,6 +186,17 @@ private fun getStorageSubtitle(linuxPath: String, context: Context): String? {
     return context.getString(
         R.string.navigation_storage_subtitle_format, freeSpaceString, totalSpaceString
     )
+}
+
+private class RecentFilesItem : NavigationItem() {
+    override val id: Long = R.string.navigation_recent_files.toLong()
+    override val iconRes: Int = R.drawable.history_icon_white_24dp
+    override fun getTitle(context: Context): String = context.getString(R.string.navigation_recent_files)
+    override fun isChecked(listener: Listener): Boolean = listener.isShowingRecentFiles
+    override fun onClick(listener: Listener) {
+        listener.showRecentFiles()
+        listener.closeNavigationDrawer()
+    }
 }
 
 private class AddStorageItem : NavigationItem() {

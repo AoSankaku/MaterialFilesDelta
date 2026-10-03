@@ -2,23 +2,29 @@
 
 package me.zhanghai.android.files.viewer.video
 
+import android.app.Activity
 import android.content.Context
-import android.graphics.Matrix
+import android.content.ContextWrapper
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.AttributeSet
 import android.view.Gravity
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
-import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.view.ViewConfiguration
 import androidx.annotation.MainThread
 import java8.nio.file.Path
 import java.io.IOException
@@ -50,13 +56,23 @@ class VideoPlaybackView @JvmOverloads constructor(
     private val main = Handler(Looper.getMainLooper())
     private val openingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val videoLayout = VLCVideoLayout(context)
+    private val gestureSurface = View(context)
     private val message = TextView(context)
-    private val playPauseButton = Button(context)
-    private val timeLabel = TextView(context)
+    private val previousButton = controlButton(R.drawable.video_control_previous, R.string.video_controls_previous_video)
+    private val seekBackButton = controlButton(R.drawable.video_control_back_10, R.string.video_controls_seek_back)
+    private val playPauseButton = controlButton(R.drawable.video_control_play, R.string.video_preview_play, isPrimary = true)
+    private val seekForwardButton = controlButton(R.drawable.video_control_forward_10, R.string.video_controls_seek_forward)
+    private val nextButton = controlButton(R.drawable.video_control_next, R.string.video_controls_next_video)
+    private val stopButton = controlButton(R.drawable.video_control_stop, R.string.video_controls_stop)
+    private val elapsedTimeLabel = TextView(context)
+    private val durationLabel = TextView(context)
+    private val gestureFeedback = TextView(context)
     private val seekBar = SeekBar(context)
-    private val textureTransform = Matrix()
     private val controls = LinearLayout(context)
+    private val buttonRow = LinearLayout(context)
     private val zoomDetector: ScaleGestureDetector
+    private val gestureDetector: GestureDetector
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private var boundPath: Path? = null
     private var mimeType: MimeType? = null
@@ -76,7 +92,33 @@ class VideoPlaybackView @JvmOverloads constructor(
     private var translationY = 0f
     private var lastTouchX = 0f
     private var lastTouchY = 0f
-    private var textureView: TextureView? = null
+    private var gestureStartX = 0f
+    private var gestureStartY = 0f
+    private var gestureStartPositionMs = 0L
+    private var gestureSeekPositionMs = 0L
+    private var gestureStartVolume = 0
+    private var gestureStartBrightness = 0.5f
+    private var gestureMode = VideoGestureMath.Gesture.UNDECIDED
+    private var lastAppliedVolume = -1
+    private var brightnessAdjustedBeforeGesture = false
+    private var originalScreenBrightness: Float? = null
+    private var transformPending = false
+    private val applyTransform = Runnable {
+        transformPending = false
+        applyVideoTransform()
+    }
+
+    /** Optional navigation to the neighboring video in a mixed gallery. */
+    var onPreviousVideo: (() -> Unit)? = null
+        set(value) {
+            field = value
+            previousButton.visibility = if (value == null) View.GONE else View.VISIBLE
+        }
+    var onNextVideo: (() -> Unit)? = null
+        set(value) {
+            field = value
+            nextButton.visibility = if (value == null) View.GONE else View.VISIBLE
+        }
 
     /** Receives a user-friendly playback failure while keeping this page open. */
     var onPlaybackError: (() -> Unit)? = null
@@ -84,10 +126,17 @@ class VideoPlaybackView @JvmOverloads constructor(
     private val updateProgress = object : Runnable {
         override fun run() {
             val player = mediaPlayer ?: return
-            if (hasPrepared && !seeking) updateProgress(player)
+            if (hasPrepared && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK) updateProgress(player)
             if (active && player.isPlaying) main.postDelayed(this, PROGRESS_INTERVAL_MS)
         }
     }
+
+    private val hideControls = Runnable {
+        if (active && isPlaybackRunning && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK) {
+            controls.visibility = View.GONE
+        }
+    }
+    private val hideGestureFeedback = Runnable { gestureFeedback.visibility = View.GONE }
 
     init {
         isSaveEnabled = false
@@ -100,26 +149,60 @@ class VideoPlaybackView @JvmOverloads constructor(
             visibility = View.GONE
             isSaveEnabled = false
         }
-        playPauseButton.apply {
-            isAllCaps = false
-            isSaveEnabled = false
-            setOnClickListener { togglePlayback() }
-        }
-        timeLabel.apply {
+        playPauseButton.setOnClickListener { togglePlayback() }
+        previousButton.setOnClickListener { onPreviousVideo?.invoke() }
+        nextButton.setOnClickListener { onNextVideo?.invoke() }
+        seekBackButton.setOnClickListener { skipBy(-DOUBLE_TAP_SEEK_MS) }
+        seekForwardButton.setOnClickListener { skipBy(DOUBLE_TAP_SEEK_MS) }
+        stopButton.setOnClickListener { stopPlayback() }
+        listOf(previousButton, seekBackButton, playPauseButton, seekForwardButton, nextButton, stopButton, seekBar)
+            .forEach(::protectControlTouch)
+        previousButton.visibility = View.GONE
+        nextButton.visibility = View.GONE
+        elapsedTimeLabel.apply {
             gravity = Gravity.CENTER_VERTICAL
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(Color.WHITE)
             isSaveEnabled = false
-            setPadding(dp(8), 0, dp(8), 0)
+            setPadding(dp(8), 0, dp(4), 0)
+            contentDescription = context.getString(R.string.video_controls_elapsed_time)
+        }
+        durationLabel.apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.WHITE)
+            isSaveEnabled = false
+            setPadding(dp(4), 0, dp(8), 0)
+            contentDescription = context.getString(R.string.video_controls_duration)
+        }
+        gestureFeedback.apply {
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            background = pillBackground(0xCC151515.toInt())
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            isSaveEnabled = false
+        }
+        gestureSurface.apply {
+            isClickable = true
+            isFocusable = false
+            isSaveEnabled = false
+            setOnTouchListener(::onVideoTouch)
         }
         seekBar.apply {
             max = SEEK_MAX
             isSaveEnabled = false
+            contentDescription = context.getString(R.string.video_controls_seek_position)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                     if (fromUser) showTimeForProgress(progress)
                 }
 
-                override fun onStartTrackingTouch(bar: SeekBar) { seeking = true }
+                override fun onStartTrackingTouch(bar: SeekBar) {
+                    seeking = true
+                    main.removeCallbacks(hideControls)
+                    controls.visibility = View.VISIBLE
+                }
 
                 override fun onStopTrackingTouch(bar: SeekBar) {
                     seeking = false
@@ -131,24 +214,51 @@ class VideoPlaybackView @JvmOverloads constructor(
                         savedPositionMs = target
                     }
                     updateProgress(player)
+                    scheduleControlsHide()
                 }
             })
         }
-        controls.apply {
+        buttonRow.apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            setBackgroundColor(0x99000000.toInt())
+            gravity = Gravity.CENTER
             isSaveEnabled = false
-            addView(playPauseButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(seekBar, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(timeLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(previousButton, buttonLayoutParams())
+            addView(seekBackButton, buttonLayoutParams())
+            addView(playPauseButton, buttonLayoutParams(isPrimary = true))
+            addView(seekForwardButton, buttonLayoutParams())
+            addView(nextButton, buttonLayoutParams())
+            addView(stopButton, buttonLayoutParams())
+        }
+        controls.apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(14), dp(8), dp(10))
+            background = resources.getDrawable(R.drawable.video_controls_gradient, context.theme)
+            isSaveEnabled = false
+            addView(buttonRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+            val seekRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(elapsedTimeLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+                addView(seekBar, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(durationLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+            }
+            addView(seekRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         }
         addView(videoLayout, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        videoLayout.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
+            view.pivotX = (right - left) / 2f
+            view.pivotY = (bottom - top) / 2f
+            clampTranslation()
+            updateVideoTransform()
+        }
+        addView(gestureSurface, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(message, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(controls, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        addView(gestureFeedback, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         zoomDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                beginPinch()
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
@@ -156,11 +266,26 @@ class VideoPlaybackView @JvmOverloads constructor(
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 zoomScale = (zoomScale * detector.scaleFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
                 clampTranslation()
-                updateTextureTransform()
+                updateVideoTransform()
                 return true
             }
         })
-        videoLayout.setOnTouchListener(::onVideoTouch)
+        gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+                toggleControls()
+                return true
+            }
+
+            override fun onDoubleTap(event: MotionEvent): Boolean {
+                if (zoomScale == MIN_ZOOM && !VideoGestureMath.isPagerEdge(
+                        event.x, gestureSurface.width.toFloat(), dp(PAGER_EDGE_WIDTH_DP).toFloat(), zoomed = false
+                    )) {
+                    val forward = event.x >= width / 2f
+                    skipBy(if (forward) DOUBLE_TAP_SEEK_MS else -DOUBLE_TAP_SEEK_MS)
+                }
+                return true
+            }
+        })
         resetZoom()
     }
 
@@ -172,11 +297,13 @@ class VideoPlaybackView @JvmOverloads constructor(
     @MainThread
     fun open(path: Path, mimeType: MimeType) {
         releasePlayback()
+        restoreWindowBrightness()
         boundPath = path
         this.mimeType = mimeType
         userWantsPlayback = true
         savedPositionMs = 0
         message.visibility = View.GONE
+        gestureSurface.isEnabled = true
         controls.visibility = View.VISIBLE
         resetZoom()
         if (active) startPlayback()
@@ -188,8 +315,13 @@ class VideoPlaybackView @JvmOverloads constructor(
         if (this.active == active) return
         this.active = active
         if (active) {
+            gestureSurface.isEnabled = true
+            showControls()
             if (boundPath != null && mediaPlayer == null) startPlayback()
         } else {
+            restoreWindowBrightness()
+            main.removeCallbacks(hideControls)
+            main.removeCallbacks(hideGestureFeedback)
             releasePlayback(preservePosition = true)
         }
     }
@@ -205,6 +337,9 @@ class VideoPlaybackView @JvmOverloads constructor(
         boundPath = null
         mimeType = null
         onPlaybackError = null
+        onPreviousVideo = null
+        onNextVideo = null
+        restoreWindowBrightness()
         openingScope.cancel()
     }
 
@@ -278,24 +413,27 @@ class VideoPlaybackView @JvmOverloads constructor(
                             updateProgress(player)
                             main.removeCallbacks(updateProgress)
                             main.post(updateProgress)
+                            scheduleControlsHide()
                         }
-                        MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> updatePlayPauseLabel()
+                        MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> {
+                            updatePlayPauseLabel()
+                            showControls()
+                        }
                         MediaPlayer.Event.EndReached -> {
                             userWantsPlayback = false
                             updatePlayPauseLabel()
                             updateProgress(player)
+                            showControls()
                         }
                         MediaPlayer.Event.EncounteredError -> {
                             showPlaybackError()
                             releasePlayback(preservePosition = true)
                         }
-                        MediaPlayer.Event.TimeChanged -> if (!seeking) updateProgress(player)
                     }
                 }
             }
             player.setEventListener(listener)
             player.attachViews(videoLayout, null, false, true)
-            videoLayout.post { findTextureView(videoLayout)?.let(::installTextureView) }
             sourceDescriptor = source.descriptor
             vaultSource = source.vaultSource
             val media = Media(vlc, source.descriptor.fileDescriptor)
@@ -327,11 +465,24 @@ class VideoPlaybackView @JvmOverloads constructor(
             savedPositionMs = player.time.coerceAtLeast(0)
             userWantsPlayback = false
             player.pause()
+            showControls()
         } else {
             userWantsPlayback = true
             player.play()
+            scheduleControlsHide()
         }
         updatePlayPauseLabel()
+    }
+
+    private fun stopPlayback() {
+        val player = mediaPlayer ?: return
+        userWantsPlayback = false
+        savedPositionMs = 0
+        if (player.isPlaying) player.pause()
+        player.time = 0
+        updateProgress(player)
+        updatePlayPauseLabel()
+        showControls()
     }
 
     private fun releasePlayback(preservePosition: Boolean) {
@@ -339,6 +490,14 @@ class VideoPlaybackView @JvmOverloads constructor(
         sourceOpenJob?.cancel()
         sourceOpenJob = null
         main.removeCallbacks(updateProgress)
+        main.removeCallbacks(hideControls)
+        removeCallbacks(applyTransform)
+        transformPending = false
+        main.removeCallbacks(hideGestureFeedback)
+        gestureFeedback.visibility = View.GONE
+        gestureMode = VideoGestureMath.Gesture.UNDECIDED
+        seeking = false
+        restoreWindowBrightness()
         val oldPlayer = mediaPlayer
         if (preservePosition && oldPlayer != null) {
             try {
@@ -358,14 +517,16 @@ class VideoPlaybackView @JvmOverloads constructor(
         vaultSource = null
         try { libVlc?.release() } catch (_: RuntimeException) { }
         libVlc = null
-        textureView = null
         seekBar.progress = 0
         updatePlayPauseLabel()
     }
 
     private fun showPlaybackError() {
         message.visibility = View.VISIBLE
+        gestureSurface.isEnabled = false
         controls.visibility = View.GONE
+        main.removeCallbacks(hideControls)
+        restoreWindowBrightness()
         onPlaybackError?.invoke()
     }
 
@@ -377,7 +538,13 @@ class VideoPlaybackView @JvmOverloads constructor(
                 R.string.video_preview_play
             }
         )
-        playPauseButton.text = label
+        playPauseButton.setImageResource(
+            if (label == context.getString(R.string.video_preview_pause)) {
+                R.drawable.video_control_pause
+            } else {
+                R.drawable.video_control_play
+            }
+        )
         playPauseButton.contentDescription = label
     }
 
@@ -385,13 +552,19 @@ class VideoPlaybackView @JvmOverloads constructor(
         if (!hasPrepared) return
         val length = player.length.coerceAtLeast(0)
         val position = player.time.coerceAtLeast(0)
-        if (!seeking && length > 0) seekBar.progress = (position * SEEK_MAX / length).toInt().coerceIn(0, SEEK_MAX)
-        timeLabel.text = "${formatTime(position)} / ${formatTime(length)}"
+        if (!seeking && length > 0) {
+            seekBar.progress = (position.toDouble() * SEEK_MAX / length).toInt().coerceIn(0, SEEK_MAX)
+        }
+        elapsedTimeLabel.text = formatTime(position)
+        durationLabel.text = formatTime(length)
     }
 
     private fun showTimeForProgress(progress: Int) {
         val length = mediaPlayer?.length ?: return
-        if (length > 0) timeLabel.text = "${formatTime(length * progress / SEEK_MAX)} / ${formatTime(length)}"
+        if (length > 0) {
+            elapsedTimeLabel.text = formatTime(length * progress / SEEK_MAX)
+            durationLabel.text = formatTime(length)
+        }
     }
 
     private fun formatTime(milliseconds: Long): String {
@@ -403,42 +576,79 @@ class VideoPlaybackView @JvmOverloads constructor(
         else "%d:%02d".format(minutes, remainder)
     }
 
-    private fun findTextureView(group: ViewGroup): TextureView? {
-        for (index in 0 until group.childCount) {
-            val child = group.getChildAt(index)
-            if (child is TextureView) return child
-            if (child is ViewGroup) findTextureView(child)?.let { return it }
-        }
-        return null
-    }
-
-    private fun installTextureView(view: TextureView) {
-        textureView = view
-        view.isSaveEnabled = false
-        view.setOnTouchListener(::onVideoTouch)
-        updateTextureTransform()
-    }
-
     private fun onVideoTouch(view: View, event: MotionEvent): Boolean {
+        gestureDetector.onTouchEvent(event)
         zoomDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                val pagerEdge = VideoGestureMath.isPagerEdge(
+                    event.x, gestureSurface.width.toFloat(), dp(PAGER_EDGE_WIDTH_DP).toFloat(),
+                    zoomed = zoomScale > MIN_ZOOM
+                )
+                gestureMode = if (pagerEdge) VideoGestureMath.Gesture.PAGER
+                    else VideoGestureMath.Gesture.UNDECIDED
+                gestureStartX = event.x
+                gestureStartY = event.y
                 lastTouchX = event.x
                 lastTouchY = event.y
-                if (zoomScale > 1f) parent?.requestDisallowInterceptTouchEvent(true)
+                gestureStartPositionMs = mediaPlayer?.time?.coerceAtLeast(0) ?: savedPositionMs
+                gestureSeekPositionMs = gestureStartPositionMs
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                gestureStartVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                lastAppliedVolume = gestureStartVolume
+                gestureStartBrightness = currentScreenBrightness()
+                brightnessAdjustedBeforeGesture = originalScreenBrightness != null
+                parent?.requestDisallowInterceptTouchEvent(!pagerEdge)
                 return true
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                beginPinch()
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!zoomDetector.isInProgress && zoomScale > 1f && event.pointerCount == 1) {
+                if (zoomDetector.isInProgress || event.pointerCount > 1) {
+                    lastTouchX = event.x
+                    lastTouchY = event.y
+                    return true
+                }
+                if (zoomScale > MIN_ZOOM) {
+                    gestureMode = VideoGestureMath.Gesture.PAN
                     translationX += event.x - lastTouchX
                     translationY += event.y - lastTouchY
                     clampTranslation()
-                    updateTextureTransform()
-                    parent?.requestDisallowInterceptTouchEvent(true)
+                    updateVideoTransform()
+                    lastTouchX = event.x
+                    lastTouchY = event.y
+                    return true
+                }
+                if (gestureMode == VideoGestureMath.Gesture.UNDECIDED) {
+                    gestureMode = VideoGestureMath.classify(
+                        gestureStartX, gestureStartY,
+                        event.x - gestureStartX, event.y - gestureStartY,
+                        width.toFloat(), height.toFloat(), touchSlop.toFloat(), zoomScale > MIN_ZOOM,
+                        dp(PAGER_EDGE_WIDTH_DP).toFloat()
+                    )
+                    when (gestureMode) {
+                        VideoGestureMath.Gesture.BRIGHTNESS -> {
+                            val window = activity?.window
+                            if (window != null && originalScreenBrightness == null) {
+                                originalScreenBrightness = window.attributes.screenBrightness
+                            }
+                        }
+                        VideoGestureMath.Gesture.SEEK -> {
+                            seeking = true
+                            main.removeCallbacks(hideControls)
+                            showControls()
+                        }
+                        else -> Unit
+                    }
+                }
+                when (gestureMode) {
+                    VideoGestureMath.Gesture.SEEK -> updateGestureSeek(event.x)
+                    VideoGestureMath.Gesture.BRIGHTNESS -> updateGestureBrightness(event.y)
+                    VideoGestureMath.Gesture.VOLUME -> updateGestureVolume(event.y)
+                    else -> Unit
                 }
                 lastTouchX = event.x
                 lastTouchY = event.y
@@ -446,11 +656,36 @@ class VideoPlaybackView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 val remainingIndex = if (event.actionIndex == 0) 1 else 0
-                lastTouchX = event.getX(remainingIndex)
-                lastTouchY = event.getY(remainingIndex)
+                if (event.pointerCount > 1) {
+                    lastTouchX = event.getX(remainingIndex)
+                    lastTouchY = event.getY(remainingIndex)
+                    gestureStartX = lastTouchX
+                    gestureStartY = lastTouchY
+                    gestureMode = if (zoomScale > MIN_ZOOM) {
+                        VideoGestureMath.Gesture.PAN
+                    } else {
+                        VideoGestureMath.Gesture.IGNORED
+                    }
+                }
                 return true
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
+                if (gestureMode == VideoGestureMath.Gesture.SEEK) {
+                    seeking = false
+                    finishGestureSeek()
+                }
+                gestureMode = VideoGestureMath.Gesture.UNDECIDED
+                parent?.requestDisallowInterceptTouchEvent(false)
+                scheduleControlsHide()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                cancelGestureAdjustment()
+                if (gestureMode == VideoGestureMath.Gesture.SEEK) {
+                    seeking = false
+                    mediaPlayer?.let { updateProgress(it) }
+                }
+                gestureMode = VideoGestureMath.Gesture.UNDECIDED
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
             }
@@ -458,21 +693,181 @@ class VideoPlaybackView @JvmOverloads constructor(
         return true
     }
 
-    private fun updateTextureTransform() {
-        val view = textureView ?: return
-        val width = view.width.toFloat()
-        val height = view.height.toFloat()
-        if (width <= 0f || height <= 0f) return
-        textureTransform.reset()
-        textureTransform.setScale(zoomScale, zoomScale, width / 2f, height / 2f)
-        textureTransform.postTranslate(translationX, translationY)
-        view.setTransform(textureTransform)
+    private fun beginPinch() {
+        if (gestureMode == VideoGestureMath.Gesture.PINCH) return
+        cancelGestureAdjustment()
+        if (gestureMode == VideoGestureMath.Gesture.SEEK) {
+            seeking = false
+            mediaPlayer?.let { updateProgress(it) }
+        }
+        gestureMode = VideoGestureMath.Gesture.PINCH
+        main.removeCallbacks(hideGestureFeedback)
+        gestureFeedback.visibility = View.GONE
+    }
+
+    private fun updateGestureSeek(currentX: Float) {
+        val player = mediaPlayer ?: return
+        val length = player.length
+        if (!hasPrepared || length <= 0) return
+        gestureSeekPositionMs = VideoGestureMath.seekTarget(
+            gestureStartPositionMs, currentX - gestureStartX, width.toFloat(), length
+        )
+        val difference = gestureSeekPositionMs - gestureStartPositionMs
+        val signedDifference = (if (difference >= 0) "+" else "−") + formatTime(kotlin.math.abs(difference))
+        elapsedTimeLabel.text = formatTime(gestureSeekPositionMs)
+        showGestureFeedback(context.getString(
+            R.string.video_controls_seek_feedback, signedDifference, formatTime(gestureSeekPositionMs)
+        ))
+    }
+
+    private fun finishGestureSeek() {
+        val player = mediaPlayer ?: return
+        if (!hasPrepared || gestureSeekPositionMs == gestureStartPositionMs) return
+        player.time = gestureSeekPositionMs
+        savedPositionMs = gestureSeekPositionMs
+        updateProgress(player)
+        scheduleControlsHide()
+    }
+
+    private fun updateGestureBrightness(currentY: Float) {
+        val window = activity?.window ?: return
+        val brightness = VideoGestureMath.brightnessTarget(
+            gestureStartBrightness, currentY - gestureStartY, height.toFloat()
+        )
+        window.attributes = window.attributes.apply { screenBrightness = brightness }
+        showGestureFeedback(context.getString(R.string.video_controls_brightness, (brightness * 100).toInt()))
+    }
+
+    private fun updateGestureVolume(currentY: Float) {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maximum = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val target = VideoGestureMath.levelTarget(
+            gestureStartVolume, currentY - gestureStartY, height.toFloat(), maximum
+        )
+        if (target != lastAppliedVolume) {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+            lastAppliedVolume = target
+        }
+        val percentage = if (maximum > 0) target * 100 / maximum else 0
+        showGestureFeedback(context.getString(R.string.video_controls_volume, percentage))
+    }
+
+    private fun cancelGestureAdjustment() {
+        when (gestureMode) {
+            VideoGestureMath.Gesture.BRIGHTNESS -> {
+                if (brightnessAdjustedBeforeGesture) {
+                    val window = activity?.window
+                    if (window != null) {
+                        window.attributes = window.attributes.apply { screenBrightness = gestureStartBrightness }
+                    }
+                } else {
+                    restoreWindowBrightness()
+                }
+            }
+            VideoGestureMath.Gesture.VOLUME -> {
+                val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                audioManager.setStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    gestureStartVolume,
+                    AudioManager.FLAG_SHOW_UI
+                )
+            }
+            else -> Unit
+        }
+    }
+
+    private fun skipBy(deltaMs: Long) {
+        val player = mediaPlayer ?: return
+        val length = player.length
+        if (!hasPrepared || length <= 0) return
+        val position = player.time.coerceAtLeast(0)
+        val target = VideoGestureMath.doubleTapTarget(position, deltaMs >= 0, length)
+        player.time = target
+        savedPositionMs = target
+        updateProgress(player)
+        val delta = target - position
+        val signedDelta = (if (delta >= 0) "+" else "−") + formatTime(kotlin.math.abs(delta))
+        showGestureFeedback(context.getString(
+            R.string.video_controls_seek_feedback, signedDelta, formatTime(target)
+        ))
+        showControls()
+    }
+
+    private fun toggleControls() {
+        if (controls.visibility == View.VISIBLE) {
+            main.removeCallbacks(hideControls)
+            controls.visibility = View.GONE
+        } else {
+            showControls()
+        }
+    }
+
+    private fun showControls() {
+        controls.visibility = View.VISIBLE
+        scheduleControlsHide()
+    }
+
+    private fun scheduleControlsHide() {
+        main.removeCallbacks(hideControls)
+        if (active && isPlaybackRunning && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK) {
+            main.postDelayed(hideControls, CONTROLS_HIDE_DELAY_MS)
+        }
+    }
+
+    private fun showGestureFeedback(text: String) {
+        gestureFeedback.text = text
+        gestureFeedback.visibility = View.VISIBLE
+        main.removeCallbacks(hideGestureFeedback)
+        main.postDelayed(hideGestureFeedback, GESTURE_FEEDBACK_DURATION_MS)
+    }
+
+    private val isPlaybackRunning: Boolean
+        get() = mediaPlayer?.isPlaying == true
+
+    private fun currentScreenBrightness(): Float {
+        val brightness = activity?.window?.attributes?.screenBrightness ?: -1f
+        return if (brightness >= 0f) brightness else {
+            android.provider.Settings.System.getInt(context.contentResolver,
+                android.provider.Settings.System.SCREEN_BRIGHTNESS, (DEFAULT_BRIGHTNESS * 255).toInt())
+                .coerceIn(0, 255) / 255f
+        }
+    }
+
+    private fun restoreWindowBrightness() {
+        val original = originalScreenBrightness ?: return
+        val window = activity?.window
+        if (window != null) window.attributes = window.attributes.apply { screenBrightness = original }
+        originalScreenBrightness = null
+    }
+
+    private val activity: Activity?
+        get() {
+            var wrappedContext = context
+            while (wrappedContext is ContextWrapper) {
+                if (wrappedContext is Activity) return wrappedContext
+                wrappedContext = wrappedContext.baseContext
+            }
+            return wrappedContext as? Activity
+        }
+
+    private fun updateVideoTransform() {
+        if (transformPending) return
+        transformPending = true
+        postOnAnimation(applyTransform)
+    }
+
+    private fun applyVideoTransform() {
+        videoLayout.pivotX = videoLayout.width / 2f
+        videoLayout.pivotY = videoLayout.height / 2f
+        videoLayout.scaleX = zoomScale
+        videoLayout.scaleY = zoomScale
+        videoLayout.translationX = translationX
+        videoLayout.translationY = translationY
     }
 
     private fun clampTranslation() {
-        val view = textureView ?: return
-        val horizontalLimit = view.width * (zoomScale - 1f) / 2f
-        val verticalLimit = view.height * (zoomScale - 1f) / 2f
+        val horizontalLimit = videoLayout.width * (zoomScale - 1f) / 2f
+        val verticalLimit = videoLayout.height * (zoomScale - 1f) / 2f
         translationX = translationX.coerceIn(-horizontalLimit, horizontalLimit)
         translationY = translationY.coerceIn(-verticalLimit, verticalLimit)
     }
@@ -481,7 +876,41 @@ class VideoPlaybackView @JvmOverloads constructor(
         zoomScale = 1f
         translationX = 0f
         translationY = 0f
-        updateTextureTransform()
+        removeCallbacks(applyTransform)
+        transformPending = false
+        applyVideoTransform()
+    }
+
+    private fun controlButton(drawable: Int, description: Int, isPrimary: Boolean = false): ImageButton =
+        ImageButton(context).apply {
+            setImageResource(drawable)
+            contentDescription = context.getString(description)
+            scaleType = ImageView.ScaleType.CENTER
+            background = pillBackground(if (isPrimary) 0x55FFFFFF else 0x33FFFFFF)
+            minimumWidth = dp(48)
+            minimumHeight = dp(48)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            isSaveEnabled = false
+            isFocusable = true
+        }
+
+    private fun buttonLayoutParams(isPrimary: Boolean = false): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, if (isPrimary) 1.15f else 1f)
+
+    private fun protectControlTouch(view: View) {
+        view.setOnTouchListener { touchedView, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> touchedView.parent?.requestDisallowInterceptTouchEvent(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    touchedView.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
+    }
+
+    private fun pillBackground(color: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -501,5 +930,10 @@ class VideoPlaybackView @JvmOverloads constructor(
         const val PROGRESS_INTERVAL_MS = 500L
         const val MIN_ZOOM = 1f
         const val MAX_ZOOM = 5f
+        const val DOUBLE_TAP_SEEK_MS = 10_000L
+        const val DEFAULT_BRIGHTNESS = 0.5f
+        const val CONTROLS_HIDE_DELAY_MS = 3_500L
+        const val GESTURE_FEEDBACK_DURATION_MS = 1_000L
+        const val PAGER_EDGE_WIDTH_DP = 24
     }
 }

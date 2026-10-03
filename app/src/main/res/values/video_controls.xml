@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_controls_previous_video">Previous video</string>
+    <string name="video_controls_next_video">Next video</string>
+    <string name="video_controls_seek_back">Back 10 seconds</string>
+    <string name="video_controls_seek_forward">Forward 10 seconds</string>
+    <string name="video_controls_stop">Stop</string>
+    <string name="video_controls_seek_position">Playback position</string>
+    <string name="video_controls_elapsed_time">Elapsed time</string>
+    <string name="video_controls_duration">Duration</string>
+    <string name="video_controls_brightness">Brightness %1$d%%</string>
+    <string name="video_controls_volume">Volume %1$d%%</string>
+    <string name="video_controls_seek_feedback">%1$s  %2$s</string>
+</resources>

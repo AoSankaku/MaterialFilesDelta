@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pref_key_file_date_format" translatable="false">file_date_format</string>
+    <string name="pref_default_value_file_date_format" translatable="false">locale</string>
+    <string name="settings_file_date_format_title">File date format</string>
+    <string-array name="settings_file_date_format_entries">
+        <item>Language default</item>
+        <item>Year-month-day (2026-10-03)</item>
+        <item>Year/month/day (2026/10/03)</item>
+        <item>Day/month/year (03/10/2026)</item>
+        <item>Month/day/year (10/03/2026)</item>
+    </string-array>
+    <string-array name="pref_entry_values_file_date_format" translatable="false">
+        <item>locale</item>
+        <item>yyyy-MM-dd</item>
+        <item>yyyy/MM/dd</item>
+        <item>dd/MM/yyyy</item>
+        <item>MM/dd/yyyy</item>
+    </string-array>
+</resources>

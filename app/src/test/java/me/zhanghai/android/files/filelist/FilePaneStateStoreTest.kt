@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Parcel
+import android.util.AtomicFile
 import java.io.File
 import java.net.URI
 import java8.nio.file.Path
@@ -102,6 +103,55 @@ class FilePaneStateStoreTest {
         assertTrue(sessionFile.length() > 1_000_000)
         assertTrue("Only the session key belongs in the Bundle", bundleSize < 1024)
         assertEquals(700, store.readSession(sessionId)!!.panes.size)
+    }
+
+    @Test
+    fun launcherSessionPointerSurvivesColdStoreAndExternalActionsDoNotRestoreIt() {
+        val root = File(temporaryFolder.root, "durable-pane-state")
+        val store = FilePaneStateStore(root)
+        val sessionId = FilePaneStateStore.newSessionId()
+        store.writeSession(sessionId, FilePaneSession(listOf(
+            FilePaneDescriptor(3L, Intent(Intent.ACTION_VIEW), title = "Files", path = "/files")
+        ), selectedId = 3L, nextId = 4L))
+        store.writeLatestSessionId(sessionId)
+
+        val processRestartedStore = FilePaneStateStore(root)
+        assertEquals(sessionId, processRestartedStore.readLatestSessionId())
+        assertEquals(3L, processRestartedStore.readSession(sessionId)!!.selectedId)
+
+        val interruptedWrite = AtomicFile(File(root, "active-session")).startWrite()
+        interruptedWrite.write(FilePaneStateStore.newSessionId().toByteArray(Charsets.US_ASCII))
+        interruptedWrite.close()
+        assertEquals("AtomicFile should restore the pointer from its backup",
+            sessionId, processRestartedStore.readLatestSessionId())
+
+        assertTrue(FileListActivity.isLauncherIntent(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        ))
+        assertFalse(FileListActivity.isLauncherIntent(Intent(Intent.ACTION_VIEW)))
+        assertFalse(FileListActivity.isLauncherIntent(Intent(Intent.ACTION_OPEN_DOCUMENT)))
+        assertFalse(FileListActivity.isLauncherIntent(Intent(Intent.ACTION_CREATE_DOCUMENT)))
+    }
+
+    @Test
+    fun legacyCacheSnapshotsCanBeReadAndWrittenIntoDurableStore() {
+        val durableRoot = File(temporaryFolder.root, "durable-pane-state")
+        val cacheRoot = File(temporaryFolder.root, "pane-cache")
+        val sessionId = FilePaneStateStore.newSessionId()
+        val legacyStore = FilePaneStateStore(cacheRoot)
+        legacyStore.writeSession(sessionId, FilePaneSession(listOf(
+            FilePaneDescriptor(0L, Intent(Intent.ACTION_VIEW), title = "Legacy", path = "/legacy")
+        ), selectedId = 0L, nextId = 1L))
+        legacyStore.writePaneState(sessionId, 0L, fileListState("file:///legacy", "old scroll"))
+
+        val migratedStore = FilePaneStateStore(durableRoot, cacheRoot)
+        assertEquals("Legacy", migratedStore.readSession(sessionId)!!.panes.single().title)
+        assertEquals("old scroll", scrollState(migratedStore.readPaneState(sessionId, 0L)!!))
+
+        migratedStore.writeSession(sessionId, migratedStore.readSession(sessionId)!!)
+        migratedStore.writePaneState(sessionId, 0L, fileListState("file:///legacy", "new scroll"))
+        assertTrue(File(File(durableRoot, sessionId), "session").exists())
+        assertEquals("new scroll", scrollState(migratedStore.readPaneState(sessionId, 0L)!!))
     }
 
     @Test

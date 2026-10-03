@@ -210,6 +210,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private var requestedInitialVaultUnlock = false
 
     private fun requireOrdinaryDirectory(): Boolean {
+        if (isShowingRecentFiles) {
+            showToast(R.string.recent_files_choose_directory)
+            return false
+        }
         if (viewModel.fileListStateful !is Success) {
             showToast(R.string.loading)
             return false
@@ -293,10 +297,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (this::adapter.isInitialized) {
             adapter.clear()
         }
-        (binding.root as FilePaneGestureLayout).apply {
-            gestureRegion = null
-            onSwipe = null
-        }
+        (binding.root as FilePaneGestureLayout).clearGestureCallbacks()
         super.onDestroyView()
     }
 
@@ -376,6 +377,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 }
             }
                 .also { callback ->
+                    viewModel.recentFilesLiveData.observe(viewLifecycleOwner) {
+                        callback.isEnabled = viewModel.canNavigateUpBreadcrumb
+                    }
                     viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) {
                         callback.isEnabled = viewModel.canNavigateUpBreadcrumb
                     }
@@ -473,10 +477,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         viewModel.selectedFilesLiveData.observe(viewLifecycleOwner) { onSelectedFilesChanged(it) }
         viewModel.pasteStateLiveData.observe(viewLifecycleOwner) { onPasteStateChanged(it) }
         Settings.FILE_NAME_ELLIPSIZE.observe(viewLifecycleOwner) { onFileNameEllipsizeChanged(it) }
+        me.zhanghai.android.files.settings.FileDateTimeSettings.DATE_FORMAT.observe(viewLifecycleOwner) {
+            adapter.notifyItemRangeChanged(0, adapter.itemCount)
+        }
         Settings.SHOW_CRYPTOMATOR_THUMBNAIL.observe(viewLifecycleOwner) {
             adapter.notifyItemRangeChanged(0, adapter.itemCount)
         }
         viewModel.fileListLiveData.observe(viewLifecycleOwner) { onFileListChanged(it) }
+        viewModel.recentFilesLiveData.observe(viewLifecycleOwner) {
+            binding.breadcrumbLayout.isVisible = !it
+            binding.speedDialView.isVisible = !it
+            onCurrentPathChanged(currentPath)
+            updateViewSortMenuItems()
+            requireActivity().invalidateOptionsMenu()
+        }
         Settings.FILE_LIST_SHOW_HIDDEN_FILES.observe(viewLifecycleOwner) {
             onShowHiddenFilesChanged(it)
         }
@@ -560,8 +574,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             CryptomatorSessions.hasUnlockedSessions(requireActivity().application)
         listOf(R.id.action_share, R.id.action_copy_path, R.id.action_open_in_terminal, R.id.action_navigate_to,
             R.id.action_add_bookmark, R.id.action_create_shortcut).forEach {
-            menu.findItem(it)?.isVisible = !currentPath.isCryptomatorPath
+            menu.findItem(it)?.isVisible = !isShowingRecentFiles && !currentPath.isCryptomatorPath
         }
+        menu.findItem(R.id.action_new_task).isVisible = !isShowingRecentFiles
 
         updateViewSortMenuItems()
         updateSelectAllMenuItem()
@@ -569,6 +584,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (isShowingRecentFiles && item.itemId in listOf(R.id.action_share, R.id.action_copy_path,
+                R.id.action_open_in_terminal, R.id.action_add_bookmark, R.id.action_create_shortcut,
+                R.id.action_new_task, R.id.action_navigate_to)) return true
         return when (item.itemId) {
             R.id.action_lock_vaults -> {
                 CryptomatorSessions.forApplication(requireActivity().application).lockAll()
@@ -730,10 +748,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
-        val files = stateful.value
+        val files = displayedFiles(stateful.value)
         val isSearching = viewModel.searchState.isSearching
-        if (stateful is Success && (!isSearching || files?.any { it.isCryptomatorVault } == true)) {
-            currentVaultRoot = files?.singleOrNull()?.takeIf {
+        if (stateful is Success && (!isSearching || stateful.value.any { it.isCryptomatorVault })) {
+            currentVaultRoot = stateful.value.singleOrNull()?.takeIf {
                 it.isVaultLauncher
             }?.path
             if (!requestedInitialVaultUnlock && currentVaultRoot != null && argsPath == currentPath &&
@@ -752,7 +770,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         when {
             stateful is Failure -> setListSubtitle(getString(R.string.error))
             stateful is Loading && !isSearching -> setListSubtitle(getString(R.string.loading))
-            else -> setListSubtitle(getSubtitle(files!!))
+            else -> setListSubtitle(getSubtitle(files.orEmpty()))
         }
         val hasFiles = !files.isNullOrEmpty()
         binding.swipeRefreshLayout.isRefreshing = stateful is Loading && (hasFiles || isSearching)
@@ -863,7 +881,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         menuBinding.sortOrderAscendingItem.isChecked = sortOptions.order == Order.ASCENDING
         menuBinding.sortDirectoriesFirstItem.isChecked = sortOptions.isDirectoriesFirst
         menuBinding.viewSortPathSpecificItem.isChecked = viewModel.isViewSortPathSpecific
-        menuBinding.viewSortPathSpecificItem.isVisible = !currentPath.isCryptomatorPath
+        menuBinding.viewSortPathSpecificItem.isVisible = !isShowingRecentFiles && !currentPath.isCryptomatorPath
+        menuBinding.viewSortItem.subMenu!!.setGroupVisible(R.id.group_sort, !isShowingRecentFiles)
     }
 
     private fun navigateUp() {
@@ -889,16 +908,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onShowHiddenFilesChanged(showHiddenFiles: Boolean) {
-        updateAdapterFileList()
+        onFileListChanged(viewModel.fileListStateful)
         updateShowHiddenFilesMenuItem()
     }
 
+    private fun displayedFiles(files: List<FileItem>?): List<FileItem>? =
+        if (Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat) files else files?.filterNot { it.isHidden }
+
     private fun updateAdapterFileList() {
-        var files = viewModel.fileListStateful.value ?: return
-        if (!Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat) {
-            files = files.filterNot { it.isHidden }
-        }
-        adapter.replaceListAndIsSearching(files, viewModel.searchState.isSearching)
+        val files = displayedFiles(viewModel.fileListStateful.value) ?: return
+        adapter.isShowingRecentFiles = isShowingRecentFiles
+        adapter.replaceListAndIsSearching(files, viewModel.searchState.isSearching || isShowingRecentFiles)
     }
 
     private fun updateShowHiddenFilesMenuItem() {
@@ -1098,7 +1118,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             val areAllFilesArchiveFiles = files.all { it.isArchiveFile }
             menu.findItem(R.id.action_extract).isVisible = areAllFilesArchiveFiles
             val isCurrentPathReadOnly = viewModel.currentPath.fileSystem.isReadOnly
-            menu.findItem(R.id.action_archive).isVisible = !isCurrentPathReadOnly
+            menu.findItem(R.id.action_archive).isVisible = !isShowingRecentFiles && !isCurrentPathReadOnly
             if (files.any { it.path.isCryptomatorContentPath }) {
                 listOf(R.id.action_copy, R.id.action_archive, R.id.action_extract,
                     R.id.action_share, R.id.action_copy_path)
@@ -1212,6 +1232,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun showCreateArchiveDialog(files: FileItemSet) {
+        if (!requireOrdinaryDirectory()) return
         if (!allowVaultOperation(files.map { it.path } + currentPath)) return
         CreateArchiveDialogFragment.show(files, this)
     }
@@ -1246,7 +1267,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun updateBottomToolbar() {
-        if (currentVaultRoot != null) {
+        if (currentVaultRoot != null || isShowingRecentFiles &&
+                viewModel.pickOptions?.mode != PickOptions.Mode.OPEN_FILE) {
             if (bottomActionMode.isActive) bottomActionMode.finish()
             return
         }
@@ -1382,7 +1404,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onBottomActionModeFinished() {
         val pickOptions = viewModel.pickOptions
-        if (pickOptions == null && currentVaultRoot == null) {
+        if (pickOptions == null && currentVaultRoot == null && !isShowingRecentFiles) {
             viewModel.clearPasteState()
         }
     }
@@ -1620,6 +1642,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun showRenameFileDialog(file: FileItem) {
+        if (isShowingRecentFiles) {
+            showToast(R.string.recent_files_choose_directory)
+            return
+        }
         if (!allowVaultOperation(listOf(file.path))) return
         RenameFileDialogFragment.show(file, this)
     }
@@ -1819,13 +1845,36 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 )
             }
         }
-        root.onSwipe = { direction, openDrawer ->
-            if (openDrawer) {
-                openNavigationDrawer()
-            } else if (supportsPanes) {
-                (requireActivity() as FileListActivity).movePane(direction)
+        root.onSwipe = null
+        root.onSwipeProgress = { distanceX, startTranslationX ->
+            (requireActivity() as FileListActivity).previewPaneSwipe(distanceX, startTranslationX)
+        }
+        root.onSwipeEnd = { direction, openDrawer, distanceX, startTranslationX ->
+            when {
+                openDrawer -> {
+                    openNavigationDrawer()
+                    true
+                }
+                supportsPanes ->
+                    (requireActivity() as FileListActivity).finishPaneSwipe(
+                        direction, distanceX, startTranslationX
+                    )
+                else -> false
             }
         }
+        root.onSwipeCancelled = { root.settlePaneContent() }
+    }
+
+    override val isShowingRecentFiles: Boolean get() = viewModel.isShowingRecentFiles
+
+    val paneDisplayTitle: String get() = if (isShowingRecentFiles)
+        getString(R.string.navigation_recent_files) else currentPath.name
+
+    val paneDisplayPath: String get() = if (isShowingRecentFiles) "" else currentPath.toUserFriendlyString()
+
+    override fun showRecentFiles() {
+        collapseSearchView()
+        viewModel.showRecentFiles(layoutManager.onSaveInstanceState())
     }
 
     override fun navigateToRoot(path: Path) {
@@ -1839,6 +1888,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun observeCurrentPath(owner: LifecycleOwner, observer: (Path) -> Unit) {
         viewModel.currentPathLiveData.observe(owner, observer)
+        viewModel.recentFilesLiveData.observe(owner) { observer(currentPath) }
     }
 
     override fun closeNavigationDrawer() {

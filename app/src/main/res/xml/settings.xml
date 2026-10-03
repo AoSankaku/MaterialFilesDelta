@@ -15,6 +15,14 @@
             android:key="@string/pref_key_locale"
             android:title="@string/settings_locale_title" />
 
+        <rikka.preference.SimpleMenuPreference
+            android:key="@string/pref_key_file_date_format"
+            android:title="@string/settings_file_date_format_title"
+            android:defaultValue="@string/pref_default_value_file_date_format"
+            android:entries="@array/settings_file_date_format_entries"
+            android:entryValues="@array/pref_entry_values_file_date_format"
+            app:useSimpleSummaryProvider="true" />
+
         <me.zhanghai.android.files.theme.custom.ThemeColorPreference
             android:key="@string/pref_key_theme_color"
             android:title="@string/settings_theme_color_title"

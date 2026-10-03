@@ -111,6 +111,20 @@ class FileListSavedStateTest {
         assertScrollState("descendant", secondRestoredAtDescendant.pendingState)
     }
 
+    @Test
+    fun recentModeRestoresItsOwnScrollWithoutReplacingDirectoryHistory() {
+        val savedState = FileListSavedState(
+            TrailData.of(path("file:///folder")).snapshot(scrollState("folder")),
+            false, "", false, "", fileItemSetOf(), true, true,
+            isShowingRecentFiles = true, recentLayoutState = scrollState("recent")
+        )
+        val restored = parcelRoundTrip(savedState)
+        assertTrue(restored.isShowingRecentFiles)
+        assertEquals("/folder", restored.trailData.currentPath.toString())
+        assertScrollState("folder", restored.trailData.pendingState)
+        assertScrollState("recent", restored.recentLayoutState)
+    }
+
     private fun path(uri: String): Path = LinuxFileSystemProvider.getPath(URI.create(uri))
 
     private fun selectedFile(path: Path): FileItem {

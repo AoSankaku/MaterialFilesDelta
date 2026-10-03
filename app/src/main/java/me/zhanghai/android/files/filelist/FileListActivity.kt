@@ -31,6 +31,8 @@ import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
+import me.zhanghai.android.files.ui.FilePaneGestureLayout
+import me.zhanghai.android.files.ui.paneSwipePreviewTranslation
 
 class FileListActivity : AppActivity() {
     private var fragment: FileListFragment? = null
@@ -42,6 +44,7 @@ class FileListActivity : AppActivity() {
     private var panePopup: ListPopupWindow? = null
     private lateinit var paneStateStore: FilePaneStateStore
     private lateinit var paneSessionId: String
+    private var usesPersistentLauncherSession = false
     private val lockListener = Runnable { purgeLockedVaults() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,10 +53,18 @@ class FileListActivity : AppActivity() {
         // activity-state transaction limit.
         val savedSessionId = savedInstanceState?.getString(STATE_PANE_SESSION_ID)
             ?.takeIf(FilePaneStateStore::isValidSessionId)
-        paneSessionId = savedSessionId ?: FilePaneStateStore.newSessionId()
-        paneStateStore = FilePaneStateStore(this)
+        usesPersistentLauncherSession = isLauncherIntent(intent)
+        paneStateStore = FilePaneStateStore(this, usesPersistentLauncherSession)
+        val launcherSessionId = if (savedSessionId == null && usesPersistentLauncherSession) {
+            paneStateStore.readLatestSessionId()
+        } else null
+        paneSessionId = savedSessionId ?: launcherSessionId ?: FilePaneStateStore.newSessionId()
         paneStateStore.pruneExpiredSessions(paneSessionId)
         val savedSession = savedSessionId?.let(paneStateStore::readSession)
+            ?: launcherSessionId?.let(paneStateStore::readSession)
+        if (savedSessionId == null && launcherSessionId != null && savedSession == null) {
+            paneSessionId = FilePaneStateStore.newSessionId()
+        }
 
         super.onCreate(savedInstanceState)
 
@@ -99,19 +110,7 @@ class FileListActivity : AppActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         saveCurrentPane()
-        paneStateStore.writeSession(
-            paneSessionId,
-            FilePaneSession(panes.ids.map { id ->
-                val pane = paneStates.getValue(id)
-                val sensitive = fileListStates[id]?.trailData?.trail?.firstOrNull { it.isCryptomatorPath }
-                if (sensitive != null) {
-                    val current = fileListStates.getValue(id).trailData.currentPath
-                    val root = if (current.isCryptomatorPath) sensitive.cryptomatorVaultRoot else current
-                    FilePaneDescriptor(id, intent = createViewIntent(root), title = root.name,
-                        path = root.toUserFriendlyString(), state = null)
-                } else pane
-            }, panes.selectedId, panes.nextId)
-        )
+        persistPaneSession()
         outState.putString(STATE_PANE_SESSION_ID, paneSessionId)
         super.onSaveInstanceState(outState)
     }
@@ -119,7 +118,7 @@ class FileListActivity : AppActivity() {
     override fun onDestroy() {
         CryptomatorSessions.forApplication(application).removeLockListener(lockListener)
         super.onDestroy()
-        if (isFinishing && !isChangingConfigurations) {
+        if (isFinishing && !isChangingConfigurations && !usesPersistentLauncherSession) {
             paneStateStore.deleteSession(paneSessionId)
         }
     }
@@ -127,6 +126,8 @@ class FileListActivity : AppActivity() {
     override fun onStop() {
         panePopup?.dismiss()
         panePopup = null
+        saveCurrentPane()
+        persistPaneSession()
         super.onStop()
     }
 
@@ -154,8 +155,8 @@ class FileListActivity : AppActivity() {
             return
         }
         paneStates.getValue(panes.selectedId).apply {
-            title = path.name
-            this.path = path.toUserFriendlyString()
+            title = source.paneDisplayTitle
+            this.path = source.paneDisplayPath
         }
         updatePaneHeader()
     }
@@ -244,6 +245,36 @@ class FileListActivity : AppActivity() {
         selectPane(panes.move(offset).selectedId)
     }
 
+    /** Updates the active content child as the finger moves over the pane. */
+    fun previewPaneSwipe(distanceX: Float, startTranslationX: Float = 0f) {
+        val layout = fragment?.view as? FilePaneGestureLayout ?: return
+        val direction = if (distanceX > 0) {
+            FilePaneGestureLayout.DIRECTION_PREVIOUS
+        } else {
+            FilePaneGestureLayout.DIRECTION_NEXT
+        }
+        val width = layout.width.coerceAtLeast(1)
+        val canMove = panes.move(direction) != panes
+        val resistance = (48 * resources.displayMetrics.density).coerceAtLeast(1f)
+        val displacement = paneSwipePreviewTranslation(
+            startTranslationX + distanceX, width, canMove, resistance
+        )
+        layout.setPaneContentTranslation(displacement)
+    }
+
+    /** Selects an adjacent pane and finishes the drag over the distance the finger left. */
+    fun finishPaneSwipe(
+        direction: Int, distanceX: Float, startTranslationX: Float = 0f
+    ): Boolean {
+        val selected = panes.move(direction)
+        if (selected == panes || supportFragmentManager.isStateSaved) return false
+        saveCurrentPane()
+        val previous = fragment
+        panes = selected
+        displayPane(previous, direction, distanceX, startTranslationX)
+        return true
+    }
+
     fun closePane(id: Long) {
         if (supportFragmentManager.isStateSaved) {
             return
@@ -279,14 +310,20 @@ class FileListActivity : AppActivity() {
         tag.removePrefix(PANE_TAG_PREFIX).takeIf { tag.startsWith(PANE_TAG_PREFIX) }
             ?.toLongOrNull()?.takeIf { it >= 0 && it < Long.MAX_VALUE }
 
-    private fun displayPane(previous: FileListFragment?, direction: Int) {
+    private fun displayPane(
+        previous: FileListFragment?, direction: Int, swipeDistanceX: Float? = null,
+        swipeStartTranslationX: Float = 0f
+    ) {
         val pane = paneStates.getValue(panes.selectedId)
         val next = FileListFragment().putArgs(FileListFragment.Args(pane.intent))
         next.setInitialSavedState(pane.state)
         fragment = next
         supportFragmentManager.commitNow {
             setReorderingAllowed(true)
-            if (direction > 0) {
+            if (swipeDistanceX != null) {
+                // The gesture already moved the old pane with the finger. The new pane only
+                // travels the distance left to finish that same physical motion.
+            } else if (direction > 0) {
                 setCustomAnimations(R.anim.file_pane_enter_from_right, R.anim.file_pane_exit_to_left)
             } else if (direction < 0) {
                 setCustomAnimations(R.anim.file_pane_enter_from_left, R.anim.file_pane_exit_to_right)
@@ -295,6 +332,39 @@ class FileListActivity : AppActivity() {
             add(android.R.id.content, next, paneTag(pane.id))
             setPrimaryNavigationFragment(next)
         }
+        swipeDistanceX?.let { distance ->
+            val width = findViewById<View>(android.R.id.content).width.coerceAtLeast(1)
+            val oldPaneOffset = paneSwipePreviewTranslation(
+                swipeStartTranslationX + distance, width, canMove = true,
+                resistancePixels = 0f
+            )
+            val incomingOffset = if (direction == FilePaneGestureLayout.DIRECTION_NEXT) {
+                width + oldPaneOffset
+            } else {
+                -width + oldPaneOffset
+            }
+            (next.view as? FilePaneGestureLayout)?.settleIncomingPane(incomingOffset, width)
+        }
+    }
+
+    private fun persistPaneSession() {
+        val descriptors = panes.ids.map { id ->
+            val pane = paneStates.getValue(id)
+            val state = fileListStates[id] ?: paneStateStore.readPaneState(paneSessionId, id)
+            val sensitivePath = state?.trailData?.trail?.firstOrNull { it.isCryptomatorPath }
+            if (sensitivePath != null) {
+                val current = state.trailData.currentPath
+                val root = if (current.isCryptomatorPath) sensitivePath.cryptomatorVaultRoot else current
+                FilePaneDescriptor(
+                    id, intent = createViewIntent(root), title = root.name,
+                    path = root.toUserFriendlyString(), state = null
+                )
+            } else pane
+        }
+        paneStateStore.writeSession(
+            paneSessionId, FilePaneSession(descriptors, panes.selectedId, panes.nextId)
+        )
+        if (usesPersistentLauncherSession) paneStateStore.writeLatestSessionId(paneSessionId)
     }
 
     private inner class PaneAdapter(
@@ -339,6 +409,11 @@ class FileListActivity : AppActivity() {
         private const val STATE_PANE_SESSION_ID = "filePaneSessionId"
 
         private const val PANE_TAG_PREFIX = "filePane:"
+
+        internal fun isLauncherIntent(intent: Intent): Boolean =
+            intent.action == Intent.ACTION_MAIN &&
+                (intent.hasCategory(Intent.CATEGORY_LAUNCHER) ||
+                    intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER))
 
         private fun paneTag(id: Long): String = "$PANE_TAG_PREFIX$id"
         fun createViewIntent(path: Path): Intent =

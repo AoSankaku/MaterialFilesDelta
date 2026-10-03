@@ -60,6 +60,11 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
     override val currentPath: Path
         get() = listener.currentPath
 
+    override val isShowingRecentFiles: Boolean
+        get() = listener.isShowingRecentFiles
+
+    override fun showRecentFiles() = listener.showRecentFiles()
+
     override fun navigateTo(path: Path) {
         listener.navigateTo(path)
     }
@@ -78,6 +83,8 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
 
     interface Listener {
         val currentPath: Path
+        val isShowingRecentFiles: Boolean
+        fun showRecentFiles()
         fun navigateTo(path: Path)
         fun navigateToRoot(path: Path)
         fun navigateToDefaultRoot()

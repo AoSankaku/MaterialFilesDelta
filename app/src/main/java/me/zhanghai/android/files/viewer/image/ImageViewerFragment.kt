@@ -156,6 +156,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             fileCache,
             mimeTypesByPath,
             { systemUiHelper.toggle() },
+            { position -> binding.viewPager.setCurrentItem(position, true) },
             args.position
         ).apply {
             replace(paths)

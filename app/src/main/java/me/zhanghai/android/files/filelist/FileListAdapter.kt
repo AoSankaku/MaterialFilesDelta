@@ -55,6 +55,12 @@ class FileListAdapter(
     scope: CoroutineScope
 ) : AnimatedListAdapter<FileItem, FileListAdapter.ViewHolder>(CALLBACK), PopupTextProvider {
     private var isSearching = false
+    var isShowingRecentFiles: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            notifyItemRangeChanged(0, itemCount)
+        }
 
     private lateinit var _viewType: FileViewType
     var viewType: FileViewType
@@ -357,12 +363,12 @@ class FileListAdapter(
         menu.findItem(R.id.action_copy)
             .setTitle(if (isArchivePath) R.string.file_item_action_extract else R.string.copy)
         menu.findItem(R.id.action_delete).isVisible = !isReadOnly
-        menu.findItem(R.id.action_rename).isVisible = !isReadOnly
+        menu.findItem(R.id.action_rename).isVisible = !isShowingRecentFiles && !isReadOnly
         menu.findItem(R.id.action_encrypt_folder).isVisible = !isReadOnly && isDirectory &&
             !file.isCryptomatorVault && CryptomatorCreateActivity.isSupported(path) &&
             path.parent?.let { CryptomatorCreateActivity.isSupported(it) } == true
         menu.findItem(R.id.action_extract).isVisible = file.isArchiveFile
-        menu.findItem(R.id.action_archive).isVisible = !isArchivePath
+        menu.findItem(R.id.action_archive).isVisible = !isShowingRecentFiles && !isArchivePath
         menu.findItem(R.id.action_open_with).isVisible = !file.isCryptomatorVault
         menu.findItem(R.id.action_open_raw_vault).isVisible =
             file.isCryptomatorVault && !hasPickOptions

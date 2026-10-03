@@ -61,6 +61,7 @@ internal class ImageViewerAdapter(
     private val fileCache: ImageViewerFileCache,
     private val mimeTypesByPath: Map<Path, MimeType>,
     private val listener: (View) -> Unit,
+    private val onNavigateToPosition: (Int) -> Unit,
     initialPosition: Int
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
     private val boundHolders = linkedSetOf<ViewHolder>()
@@ -92,7 +93,7 @@ internal class ImageViewerAdapter(
         boundHolders += holder
         val mimeType = mimeTypeFor(path)
         if (mimeType.isVideo) {
-            bindVideo(holder, path, mimeType, generation)
+            bindVideo(holder, path, mimeType, position, generation)
         } else if (path.isCryptomatorPath) {
             binding.progress.isVisible = position != currentPosition || !foreground
             if (position == currentPosition && foreground) loadVaultImage(holder, path, generation)
@@ -153,9 +154,17 @@ internal class ImageViewerAdapter(
     private fun mimeTypeFor(path: Path): MimeType =
         mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())
 
-    private fun bindVideo(holder: ViewHolder, path: Path, mimeType: MimeType, generation: Int) {
+    private fun bindVideo(holder: ViewHolder, path: Path, mimeType: MimeType, position: Int, generation: Int) {
         val binding = holder.binding
         val player = VideoPlaybackView(binding.root.context)
+        val previousVideoPosition = VideoNavigationPolicy.findPosition(itemCount, position, -1) {
+            mimeTypeFor(getItem(it)).isVideo
+        }
+        val nextVideoPosition = VideoNavigationPolicy.findPosition(itemCount, position, 1) {
+            mimeTypeFor(getItem(it)).isVideo
+        }
+        player.onPreviousVideo = previousVideoPosition?.let { target -> { onNavigateToPosition(target) } }
+        player.onNextVideo = nextVideoPosition?.let { target -> { onNavigateToPosition(target) } }
         player.onPlaybackError = {
             if (holder.isBoundTo(generation)) {
                 binding.errorText.text = binding.root.context.getString(R.string.video_preview_failed)

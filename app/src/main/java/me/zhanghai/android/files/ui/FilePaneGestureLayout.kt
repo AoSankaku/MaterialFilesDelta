@@ -5,17 +5,33 @@
 
 package me.zhanghai.android.files.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import androidx.annotation.AttrRes
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.util.valueCompat
 
 enum class PaneSwipeRegion {
     PANE,
     DRAWER
 }
+
+internal fun paneSwipePreviewTranslation(
+    distanceX: Float, paneWidth: Int, canMove: Boolean, resistancePixels: Float
+): Float = if (canMove) {
+    distanceX.coerceIn(-paneWidth.coerceAtLeast(1).toFloat(), paneWidth.coerceAtLeast(1).toFloat())
+} else {
+    (distanceX * BOUNDARY_RESISTANCE).coerceIn(-resistancePixels, resistancePixels)
+}
+
+private const val BOUNDARY_RESISTANCE = 0.2f
 
 /** A touch target that turns horizontal swipes into file-pane navigation gestures. */
 class FilePaneGestureLayout @JvmOverloads constructor(
@@ -27,11 +43,25 @@ class FilePaneGestureLayout @JvmOverloads constructor(
     /** Receives a physical direction and whether a rightward swipe should open the drawer. */
     var onSwipe: ((direction: Int, openDrawer: Boolean) -> Unit)? = null
 
+    /** Receives continuous physical displacement after a horizontal pane swipe is classified. */
+    var onSwipeProgress: ((distanceX: Float, startTranslationX: Float) -> Unit)? = null
+
+    /** Returns true when the host accepted the gesture and will finish the pane transition. */
+    var onSwipeEnd: ((direction: Int, openDrawer: Boolean, distanceX: Float,
+        startTranslationX: Float) -> Boolean)? = null
+
+    /** Called after a canceled, short, or rejected gesture so the current pane can settle back. */
+    var onSwipeCancelled: (() -> Unit)? = null
+
     private val swipeGesture = PaneSwipeGesture(
         touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
         minimumSwipeDistance = 48f * resources.displayMetrics.density
     )
     private var isHandlingSwipe = false
+    private var lastReportedDisplacement: Float? = null
+    private var settleAnimator: ValueAnimator? = null
+    private var swipeStartTranslationX = 0f
+    private var hasSettledCurrentGesture = false
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
@@ -62,6 +92,13 @@ class FilePaneGestureLayout @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 val region = gestureRegion?.invoke(event.x, event.y)
                 swipeGesture.begin(event.x, event.y, region)
+                lastReportedDisplacement = null
+                swipeStartTranslationX = if (region == PaneSwipeRegion.PANE) {
+                    settleAnimator?.cancel()
+                    settleAnimator = null
+                    getChildAt(0)?.translationX ?: 0f
+                } else 0f
+                hasSettledCurrentGesture = false
                 // Keep an accepted stream if no child handles DOWN, so an empty part of the pane
                 // can still finish a swipe. Excluded regions remain unhandled.
                 isHandlingSwipe = region != null
@@ -69,19 +106,24 @@ class FilePaneGestureLayout @JvmOverloads constructor(
             }
             MotionEvent.ACTION_MOVE -> {
                 val shouldIntercept = swipeGesture.move(event.x, event.y)
+                if (shouldIntercept) reportSwipeProgress(swipeGesture.displacement(event.x))
                 isHandlingSwipe = isHandlingSwipe || shouldIntercept
                 return shouldIntercept
             }
             MotionEvent.ACTION_UP -> {
                 val shouldIntercept = swipeGesture.move(event.x, event.y)
                 if (!shouldIntercept) {
+                    val activeRegion = swipeGesture.region
                     swipeGesture.cancel()
+                    if (activeRegion == PaneSwipeRegion.PANE) settleCurrentGesture()
+                } else {
+                    reportSwipeProgress(swipeGesture.displacement(event.x))
                 }
                 isHandlingSwipe = isHandlingSwipe || shouldIntercept
                 return shouldIntercept
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
-                swipeGesture.cancel()
+                cancelSwipe()
                 return false
             }
         }
@@ -91,21 +133,124 @@ class FilePaneGestureLayout @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         val handled = isHandlingSwipe
         when (event.actionMasked) {
-            MotionEvent.ACTION_MOVE -> swipeGesture.move(event.x, event.y)
+            MotionEvent.ACTION_MOVE -> {
+                if (swipeGesture.move(event.x, event.y)) {
+                    reportSwipeProgress(swipeGesture.displacement(event.x))
+                }
+            }
             MotionEvent.ACTION_UP -> {
-                swipeGesture.finish(event.x, event.y)?.let { (direction, openDrawer) ->
-                    onSwipe?.invoke(direction, openDrawer)
+                val activeRegion = swipeGesture.region
+                val displacement = swipeGesture.displacement(event.x)
+                val result = swipeGesture.finish(event.x, event.y)
+                val accepted = if (result != null) {
+                    val (direction, openDrawer) = result
+                    val finish = onSwipeEnd
+                    if (finish != null) {
+                        finish(direction, openDrawer, displacement, swipeStartTranslationX)
+                    } else {
+                        onSwipe?.invoke(direction, openDrawer)
+                        false
+                    }
+                } else {
+                    false
                 }
                 swipeGesture.cancel()
                 isHandlingSwipe = false
+                lastReportedDisplacement = null
+                if (!accepted && activeRegion == PaneSwipeRegion.PANE) settleCurrentGesture()
             }
-            MotionEvent.ACTION_CANCEL -> {
-                swipeGesture.cancel()
-                isHandlingSwipe = false
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> swipeGesture.cancel()
+            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> cancelSwipe()
         }
         return handled
+    }
+
+    /** Translates the content child while keeping this touch-coordinate surface stationary. */
+    fun setPaneContentTranslation(distanceX: Float) {
+        val content = getChildAt(0) ?: return
+        settleAnimator?.cancel()
+        settleAnimator = null
+        content.translationX = distanceX
+    }
+
+    /** Animate a canceled or rejected drag back to its resting position. */
+    fun settlePaneContent() {
+        val content = getChildAt(0) ?: return
+        animatePaneContent(content, content.translationX, 0f, SETTLE_DURATION_MILLIS)
+    }
+
+    /** Place a newly selected pane at the distance left by the finger and settle it home. */
+    fun settleIncomingPane(distanceX: Float, paneWidth: Int) {
+        val content = getChildAt(0) ?: return
+        content.translationX = distanceX
+        val fraction = (kotlin.math.abs(distanceX) / paneWidth.coerceAtLeast(1)).coerceIn(0f, 1f)
+        animatePaneContent(content, distanceX, 0f, (SETTLE_DURATION_MILLIS * fraction).toLong())
+    }
+
+    override fun onDetachedFromWindow() {
+        settleAnimator?.cancel()
+        settleAnimator = null
+        getChildAt(0)?.translationX = 0f
+        swipeGesture.cancel()
+        isHandlingSwipe = false
+        lastReportedDisplacement = null
+        swipeStartTranslationX = 0f
+        hasSettledCurrentGesture = false
+        super.onDetachedFromWindow()
+    }
+
+    /** Release host closures when the owning Fragment permanently destroys this view. */
+    fun clearGestureCallbacks() {
+        gestureRegion = null
+        onSwipe = null
+        onSwipeProgress = null
+        onSwipeEnd = null
+        onSwipeCancelled = null
+    }
+
+    private fun reportSwipeProgress(distanceX: Float) {
+        if (distanceX == lastReportedDisplacement) return
+        lastReportedDisplacement = distanceX
+        if (swipeGesture.region == PaneSwipeRegion.PANE) {
+            onSwipeProgress?.invoke(distanceX, swipeStartTranslationX)
+        }
+    }
+
+    private fun cancelSwipe() {
+        val hadPaneSwipe = swipeGesture.region == PaneSwipeRegion.PANE &&
+            (isHandlingSwipe || swipeGesture.isHorizontal)
+        swipeGesture.cancel()
+        isHandlingSwipe = false
+        lastReportedDisplacement = null
+        if (hadPaneSwipe) settleCurrentGesture()
+    }
+
+    private fun settleCurrentGesture() {
+        if (hasSettledCurrentGesture) return
+        hasSettledCurrentGesture = true
+        onSwipeCancelled?.invoke() ?: settlePaneContent()
+    }
+
+    private fun animatePaneContent(
+        content: android.view.View, from: Float, to: Float, durationMillis: Long
+    ) {
+        settleAnimator?.cancel()
+        if (!Settings.FILE_LIST_ANIMATION.valueCompat || durationMillis == 0L) {
+            content.translationX = to
+            settleAnimator = null
+            return
+        }
+        val animator = ValueAnimator.ofFloat(from, to).apply {
+            duration = durationMillis
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { content.translationX = it.animatedValue as Float }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (settleAnimator === animation) settleAnimator = null
+                }
+            })
+        }
+        settleAnimator = animator
+        animator.start()
     }
 
     companion object {
@@ -116,6 +261,7 @@ class FilePaneGestureLayout @JvmOverloads constructor(
         const val DIRECTION_NEXT = 1
 
         private const val MINIMUM_SWIPE_WIDTH_RATIO = 0.15f
+        private const val SETTLE_DURATION_MILLIS = 240L
     }
 }
 
@@ -126,13 +272,17 @@ internal class PaneSwipeGesture(
 ) {
     private enum class Axis { HORIZONTAL, VERTICAL }
 
-    private var region: PaneSwipeRegion? = null
     private var downX = 0f
     private var downY = 0f
     private var axis: Axis? = null
+    var region: PaneSwipeRegion? = null
+        private set
 
     val isAxisUndecided: Boolean
         get() = region != null && axis == null
+
+    val isHorizontal: Boolean
+        get() = region != null && axis == Axis.HORIZONTAL
 
     fun begin(x: Float, y: Float, region: PaneSwipeRegion?) {
         this.region = region
@@ -155,6 +305,8 @@ internal class PaneSwipeGesture(
         }
         return axis == Axis.HORIZONTAL
     }
+
+    fun displacement(x: Float): Float = x - downX
 
     fun finish(x: Float, y: Float): Pair<Int, Boolean>? {
         val activeRegion = region
@@ -184,4 +336,5 @@ internal class PaneSwipeGesture(
         region = null
         axis = null
     }
+
 }

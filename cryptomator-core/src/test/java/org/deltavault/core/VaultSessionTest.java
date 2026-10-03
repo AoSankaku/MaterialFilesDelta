@@ -26,6 +26,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -224,6 +225,23 @@ public class VaultSessionTest {
 				assertArrayEquals(expected, actual);
 				Arrays.fill(actual, (byte) 0);
 			}
+			byte[] replacement = new byte[expected.length];
+			for (int i = 0; i < replacement.length; i++) replacement[i] = (byte) (i * 23 + i / 2053);
+			TestPlaintextReader replacementSource = new TestPlaintextReader(replacement);
+			session.overwrite(node, replacementSource);
+			assertTrue(replacementSource.closed);
+			try (VaultStream stream = session.openStream(node)) {
+				byte[] actual = new byte[replacement.length];
+				int offset = 0;
+				while (offset < actual.length) {
+					int count = Math.min(RemoteStore.MAX_RANGE_BYTES, actual.length - offset);
+					assertEquals(count, stream.read(offset, actual, offset, count));
+					offset += count;
+				}
+				assertArrayEquals(replacement, actual);
+				Arrays.fill(actual, (byte) 0);
+			}
+			Arrays.fill(replacement, (byte) 0);
 		}
 		Arrays.fill(expected, (byte) 0);
 		store.close();
@@ -298,6 +316,56 @@ public class VaultSessionTest {
 			try (VaultSession.ReadFile file = session.read(find(session.list(""), "exists.bin"))) {
 				assertArrayEquals(new byte[]{4, 5, 6}, file.bytes);
 			}
+		}
+		store.close();
+	}
+
+	@Test
+	public void streamedOverwriteKeepsOriginalOnReadFailureAndRejectsConcurrentChange() throws Exception {
+		MemoryStore store = newVault("SIV_GCM", fixtureMasterkeyFile);
+		try (VaultSession session = VaultSession.unlock(store, PASSWORD.clone())) {
+			session.writeNew("", "replace.bin", "original".getBytes(StandardCharsets.UTF_8));
+			VaultSession.Node node = find(session.list(""), "replace.bin");
+			byte[] originalCiphertext = store.bytes(node.path);
+
+			TestPlaintextReader broken = new TestPlaintextReader("replacement".getBytes(StandardCharsets.UTF_8));
+			broken.failAfter = 3;
+			assertThrows(IOException.class, () -> session.overwrite(node, broken));
+			assertTrue(broken.closed);
+			assertArrayEquals(originalCiphertext, store.bytes(node.path));
+
+			byte[] externalCiphertext = new byte[]{7, 8, 9};
+			store.afterNextConditionalStreamTransfer = () -> store.replace(node.path, externalCiphertext);
+			TestPlaintextReader concurrent = new TestPlaintextReader("concurrent".getBytes(StandardCharsets.UTF_8));
+			assertThrows(IOException.class, () -> session.overwrite(node, concurrent));
+			assertTrue(concurrent.closed);
+			assertArrayEquals(externalCiphertext, store.bytes(node.path));
+			Arrays.fill(originalCiphertext, (byte) 0);
+		}
+		store.close();
+	}
+
+	@Test
+	public void cancellingDuringOverwriteEtagSnapshotStopsAfterTheCurrentBoundedRead() throws Exception {
+		MemoryStore store = newVault("SIV_GCM", fixtureMasterkeyFile);
+		try (VaultSession session = VaultSession.unlock(store, PASSWORD.clone())) {
+			session.writeNew("", "replace.bin", new byte[]{1, 2, 3});
+			VaultSession.Node node = find(session.list(""), "replace.bin");
+			byte[] originalCiphertext = store.bytes(node.path);
+			TestPlaintextReader source = new TestPlaintextReader(new byte[]{4, 5, 6});
+			int publicationsBefore = store.streamPublishCount;
+			store.interruptAfterCiphertextRead = true;
+			try {
+				assertThrows(IOException.class, () -> session.overwrite(node, source));
+			} finally {
+				assertTrue("the injected interrupt should be preserved", Thread.interrupted());
+			}
+			assertTrue(source.closed);
+			assertEquals("plaintext source must not be read before the target ETag is captured", 0, source.reads);
+			assertEquals(1, store.ciphertextReadCalls);
+			assertEquals(publicationsBefore, store.streamPublishCount);
+			assertArrayEquals(originalCiphertext, store.bytes(node.path));
+			Arrays.fill(originalCiphertext, (byte) 0);
 		}
 		store.close();
 	}
@@ -420,6 +488,24 @@ public class VaultSessionTest {
 			assertTrue(session.list("").isEmpty());
 			assertTrue(store.paths().stream().anyMatch(path -> path.matches(".*/[0-9a-fA-F-]{36}\\.upload(/.*)?")));
 		}
+	}
+
+	@Test
+	public void cancellationAfterLongNameContentUploadDoesNotPublishTheEntry() throws Exception {
+		MemoryStore store = newVault("SIV_GCM", fixtureMasterkeyFile);
+		try (VaultSession session = VaultSession.unlock(store, PASSWORD.clone())) {
+			String longName = "cancelled-" + "z".repeat(230);
+			TestPlaintextReader source = new TestPlaintextReader(new byte[]{1, 2, 3});
+			store.afterNextStreamTransfer = () -> Thread.currentThread().interrupt();
+			try {
+				assertThrows(IOException.class, () -> session.writeNew("", longName, source));
+			} finally {
+				assertTrue("the injected interrupt should be preserved", Thread.interrupted());
+			}
+			assertTrue(source.closed);
+			assertTrue(session.list("").isEmpty());
+		}
+		store.close();
 	}
 
 	@Test
@@ -571,6 +657,10 @@ public class VaultSessionTest {
 		private boolean failNextMove;
 		private int streamPublishCount;
 		private String failPath;
+		private boolean interruptAfterCiphertextRead;
+		private int ciphertextReadCalls;
+		private Runnable afterNextStreamTransfer;
+		private Runnable afterNextConditionalStreamTransfer;
 
 		MemoryStore() {
 			directories.add("");
@@ -627,8 +717,14 @@ public class VaultSessionTest {
 				@Override public long size() { return pinned.length; }
 				@Override public void readFully(long position, byte[] destination, int offset, int length) throws IOException {
 					if (readerClosed) throw new IOException("Reader is closed");
+					if (readerClosed || closed) throw new IOException("Reader was revoked");
 					RemoteStore.checkRange(pinned.length, position, destination, offset, length);
 					System.arraycopy(pinned, (int) position, destination, offset, length);
+					ciphertextReadCalls++;
+					if (interruptAfterCiphertextRead) {
+						interruptAfterCiphertextRead = false;
+						Thread.currentThread().interrupt();
+					}
 				}
 				@Override public void close() { readerClosed = true; Arrays.fill(pinned, (byte) 0); }
 			};
@@ -696,13 +792,64 @@ public class VaultSessionTest {
 				}
 				if (total != ciphertextSize) throw new IOException("Stream was shorter than its declared size");
 				byte[] bytes = output.toByteArray();
-				try { put(path, bytes, null, true); streamPublishCount++; }
+				try {
+					Runnable hook = afterNextStreamTransfer;
+					afterNextStreamTransfer = null;
+					if (hook != null) hook.run();
+					put(path, bytes, null, true);
+					streamPublishCount++;
+				}
 				finally { Arrays.fill(bytes, (byte) 0); }
 			} finally {
 				Arrays.fill(buffer, (byte) 0);
 				byte[] bytes = output.toByteArray();
 				Arrays.fill(bytes, (byte) 0);
 			}
+		}
+
+		@Override
+		public void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize, String expectedEtag) throws IOException {
+			if (ciphertextSize < 0 || ciphertextSize > Integer.MAX_VALUE) throw new IOException("Invalid test object size");
+			ByteArrayOutputStream output = new ByteArrayOutputStream((int) ciphertextSize);
+			byte[] buffer = new byte[8192];
+			try {
+				ByteBuffer target = ByteBuffer.wrap(buffer);
+				long total = 0;
+				while (true) {
+					target.clear();
+					int count = ciphertext.read(target);
+					if (count < 0) break;
+					if (count == 0) continue;
+					if (count > ciphertextSize - total) throw new IOException("Stream exceeded its declared size");
+					output.write(buffer, 0, count);
+					total += count;
+				}
+				if (total != ciphertextSize) throw new IOException("Stream was shorter than its declared size");
+				byte[] bytes = output.toByteArray();
+				try {
+					Runnable hook = afterNextConditionalStreamTransfer;
+					afterNextConditionalStreamTransfer = null;
+					if (hook != null) hook.run();
+					ensureOpen();
+					Stored old = files.get(path);
+					if (old == null || !contentEtag(old.bytes).equals(expectedEtag)) throw new IOException("Conditional update failed");
+					Arrays.fill(old.bytes, (byte) 0);
+					files.put(path, new Stored(bytes.clone(), "\"" + nextEtag++ + "\""));
+					putOrder.add(path);
+					streamPublishCount++;
+				} finally { Arrays.fill(bytes, (byte) 0); }
+			} finally {
+				Arrays.fill(buffer, (byte) 0);
+				byte[] bytes = output.toByteArray();
+				Arrays.fill(bytes, (byte) 0);
+			}
+		}
+
+		private static String contentEtag(byte[] bytes) {
+			try {
+				String digest = Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes));
+				return "\"sha256-" + digest + "\"";
+			} catch (java.security.GeneralSecurityException e) { throw new AssertionError(e); }
 		}
 
 		@Override
@@ -789,10 +936,12 @@ public class VaultSessionTest {
 		private boolean changeSizeAfterRead;
 		private boolean changedSize;
 		private long failAfter = -1;
+		private int reads;
 
 		TestPlaintextReader(byte[] bytes) { this.bytes = bytes.clone(); }
 		@Override public long size() { return bytes.length + (changedSize ? 1 : 0); }
 		@Override public void readFully(long position, byte[] destination, int offset, int length) throws IOException {
+			reads++;
 			if (closed) throw new IOException("Reader is closed");
 			RemoteStore.checkRange(bytes.length, position, destination, offset, length);
 			if (failAfter >= 0 && position + length > failAfter) throw new IOException("Injected reader failure");

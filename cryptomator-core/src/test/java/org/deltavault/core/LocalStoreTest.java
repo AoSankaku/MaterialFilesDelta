@@ -110,6 +110,86 @@ public class LocalStoreTest {
         corruptStore.close();
     }
 
+    @Test public void streamedOverwriteSupportsLargeOriginalAndRetainsVerifiedRecoveryCopy() throws Exception {
+        MemoryTree tree = new MemoryTree();
+        tree.changeIdsOnRename = true;
+        byte[] original = new byte[17 * 1024 * 1024 + 29];
+        for (int i = 0; i < original.length; i++) original[i] = (byte) (i * 13 + i / 71);
+        byte[] replacement = bytes("small replacement");
+        tree.file("root", "large.c9r", original);
+        LocalStore store = new LocalStore(tree);
+        String digest = Base64.getUrlEncoder().withoutPadding().encodeToString(MessageDigest.getInstance("SHA-256").digest(original));
+        String etag = "\"sha256-" + digest + "\"";
+
+        store.putStream("large.c9r", Channels.newChannel(new ByteArrayInputStream(replacement)), replacement.length, etag);
+
+        assertArrayEquals(replacement, tree.dataAt("root", "large.c9r"));
+        List<LocalStore.Document> backups = tree.children("root").stream()
+                .filter(document -> LocalStore.isRecoveryName(document.name)).toList();
+        assertEquals(1, backups.size());
+        assertArrayEquals(original, tree.nodes.get(backups.get(0).id).data);
+        assertFalse(tree.children("root").stream().anyMatch(document -> document.name.endsWith(".upload")));
+        Arrays.fill(original, (byte) 0);
+        store.close();
+    }
+
+    @Test public void streamedOverwritePreservesOriginalOnReadFailureOrConcurrentChange() throws Exception {
+        MemoryTree failedTree = new MemoryTree();
+        byte[] oldCiphertext = bytes("original ciphertext");
+        failedTree.file("root", "cipher.c9r", oldCiphertext);
+        LocalStore failedStore = new LocalStore(failedTree);
+        String failedEtag;
+        try (RemoteStore.Blob blob = failedStore.get("cipher.c9r", 64)) { failedEtag = blob.etag; }
+        ReadableByteChannel broken = new ReadableByteChannel() {
+            private boolean sent;
+            private boolean open = true;
+            @Override public int read(ByteBuffer destination) throws IOException {
+                if (sent) throw new IOException("Injected stream failure");
+                sent = true;
+                destination.put((byte) 1);
+                return 1;
+            }
+            @Override public boolean isOpen() { return open; }
+            @Override public void close() { open = false; }
+        };
+        assertThrows(IOException.class, () -> failedStore.putStream("cipher.c9r", broken, 2, failedEtag));
+        assertArrayEquals(oldCiphertext, failedTree.dataAt("root", "cipher.c9r"));
+        assertFalse(failedTree.children("root").stream().anyMatch(document -> document.name.endsWith(".upload")));
+        failedStore.close();
+
+        MemoryTree changedTree = new MemoryTree();
+        changedTree.file("root", "cipher.c9r", oldCiphertext);
+        LocalStore changedStore = new LocalStore(changedTree);
+        String changedEtag;
+        try (RemoteStore.Blob blob = changedStore.get("cipher.c9r", 64)) { changedEtag = blob.etag; }
+        byte[] externalCiphertext = bytes("external ciphertext");
+        changedTree.afterNextStreamWrite = () -> changedTree.replace("root", "cipher.c9r", externalCiphertext);
+        assertThrows(IOException.class, () -> changedStore.putStream("cipher.c9r",
+                Channels.newChannel(new ByteArrayInputStream(bytes("replacement"))), 11, changedEtag));
+        assertArrayEquals(externalCiphertext, changedTree.dataAt("root", "cipher.c9r"));
+        assertFalse(changedTree.children("root").stream().anyMatch(document -> document.name.endsWith(".upload")));
+        assertFalse(changedTree.children("root").stream().anyMatch(document -> LocalStore.isRecoveryName(document.name)));
+        changedStore.close();
+    }
+
+    @Test public void streamedOverwritePublicationFailureRestoresOriginal() throws Exception {
+        MemoryTree tree = new MemoryTree();
+        byte[] original = bytes("original ciphertext");
+        tree.file("root", "cipher.c9r", original);
+        LocalStore store = new LocalStore(tree);
+        String etag;
+        try (RemoteStore.Blob blob = store.get("cipher.c9r", 64)) { etag = blob.etag; }
+        tree.failRenameToName = "cipher.c9r";
+
+        assertThrows(IOException.class, () -> store.putStream("cipher.c9r",
+                Channels.newChannel(new ByteArrayInputStream(bytes("replacement"))), 11, etag));
+
+        assertArrayEquals(original, tree.dataAt("root", "cipher.c9r"));
+        assertFalse(tree.children("root").stream().anyMatch(document -> LocalStore.isRecoveryName(document.name)));
+        assertFalse(tree.children("root").stream().anyMatch(document -> document.name.endsWith(".upload")));
+        store.close();
+    }
+
     @Test public void providerAutoRenameDuringStageCreationIsRejectedAndOwnedDocumentRemoved() throws Exception {
         MemoryTree tree = new MemoryTree();
         tree.autoRenameNextCreate = true;
@@ -317,6 +397,7 @@ public class LocalStoreTest {
         boolean throwAfterAnyRename;
         boolean truncateNextStreamWrite;
         Runnable afterNextRename;
+        Runnable afterNextStreamWrite;
 
         MemoryTree() { nodes.put("root", new Node("root", "", true, null)); }
         @Override public String rootId() { return "root"; }
@@ -394,6 +475,9 @@ public class LocalStoreTest {
                     } else {
                         node.data = bytes.clone();
                     }
+                    Runnable hook = afterNextStreamWrite;
+                    afterNextStreamWrite = null;
+                    if (hook != null) hook.run();
                 } finally {
                     Arrays.fill(bytes, (byte) 0);
                     writtenDocumentNames.add(node.name);

@@ -3,6 +3,7 @@ package org.deltavault.core;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.charset.StandardCharsets;
@@ -148,70 +149,10 @@ public final class LocalStore implements RemoteStore {
             if (utf8Length(basename) > MAX_BACKUP_SOURCE_BYTES) {
                 throw new IOException("The encrypted filename is too long for a recoverable overwrite.");
             }
-
-            String currentDigest = digest(original.id);
-            if (!etagForDigest(currentDigest).equals(expectedEtag)) throw versionConflict();
-
-            String stageName = UUID.randomUUID().toString() + ".upload";
-            Document stage = createOwned(parent.id, stageName, false, children(parent.id));
-            boolean stagePublished = false;
-            boolean originalMoved = false;
-            boolean originalRenameInFlight = false;
-            boolean stageRenameInFlight = false;
-            String backupName = null;
-            try {
+            replaceExisting(parent, basename, original, expectedEtag, MAX_CIPHERTEXT_BYTES, -1, false, stage -> {
                 writeAndVerify(stage, bytes);
-                ensureOpen();
-                if (!expectedEtag.equals(etagForDigest(digest(original.id)))) throw versionConflict();
-
-                backupName = newBackupName(basename, parent.id);
-                // A provider may complete a rename and then report an I/O failure.
-                originalMoved = true;
-                originalRenameInFlight = true;
-                try {
-                    original = renameExact(parent.id, original, backupName);
-                } catch (RenameFailure renameFailure) {
-                    Document observed = renameFailure.actual;
-                    if (observed != null && !observed.directory && expectedEtag.equals(safeDigest(observed.id, renameFailure))) {
-                        original = observed;
-                    }
-                    throw renameFailure;
-                }
-                originalRenameInFlight = false;
-                if (!expectedEtag.equals(etagForDigest(digest(original.id)))) {
-                    throw new IOException("The original encrypted file changed while it was being moved to recovery storage.");
-                }
-
-                if (findByName(children(parent.id), basename) != null) throw versionConflict();
-                stageRenameInFlight = true;
-                try {
-                    stage = renameExact(parent.id, stage, basename);
-                    stagePublished = true;
-                } catch (RenameFailure renameFailure) {
-                    Document completed = findPublishedCipher(parent.id, basename, etag(bytes), renameFailure);
-                    if (completed == null) throw renameFailure;
-                    stage = completed;
-                    stagePublished = true;
-                }
-                stageRenameInFlight = false;
-            } catch (IOException | RuntimeException failure) {
-                if (originalRenameInFlight && failure instanceof RenameFailure renameFailure
-                        && renameFailure.actual != null && !renameFailure.actual.directory
-                        && expectedEtag.equals(safeDigest(renameFailure.actual.id, failure))) {
-                    original = renameFailure.actual;
-                }
-                if (!stagePublished) {
-                    if (stageRenameInFlight && failure instanceof RenameFailure renameFailure && renameFailure.actual != null
-                            && !renameFailure.actual.directory && etag(bytes).equals(safeDigest(renameFailure.actual.id, failure))) {
-                        stage = renameFailure.actual;
-                    }
-                    deleteOwned(stage.id, failure);
-                }
-                if (originalMoved) restoreOriginalIfSafe(parent.id, original, basename, expectedEtag, failure);
-                if (failure instanceof IOException io) throw io;
-                throw new IOException("Local storage operation failed.", failure);
-            }
-            // The old ciphertext intentionally remains under its recoverable backup name.
+                return etag(bytes);
+            });
         } finally {
             mutationGate.unlock();
         }
@@ -241,10 +182,12 @@ public final class LocalStore implements RemoteStore {
             try {
                 sourceDigest = writeStreamAndVerify(stage.id, ciphertext, ciphertextSize);
                 ensureOpen();
+                ensureNotInterrupted();
                 if (findByName(children(parent.id), basename) != null) {
                     throw new IOException("The destination already exists.");
                 }
                 String expectedEtag = etagForDigest(sourceDigest);
+                ensureNotInterrupted();
                 try {
                     stage = renameExact(parent.id, stage, basename);
                     published = true;
@@ -264,6 +207,33 @@ public final class LocalStore implements RemoteStore {
                 if (failure instanceof IOException io) throw io;
                 throw new IOException("Local storage operation failed.", failure);
             }
+        } finally {
+            mutationGate.unlock();
+        }
+    }
+
+    /** Streams a verified replacement while retaining the old ciphertext under its recovery name. */
+    @Override public void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize, String expectedEtag) throws IOException {
+        ensureOpen();
+        validatePath(path, false);
+        requireExpectedEtag(expectedEtag);
+        if (ciphertext == null || ciphertextSize < 0 || ciphertextSize > MAX_STREAM_CIPHERTEXT_BYTES) {
+            throw new IOException("Invalid or oversized ciphertext stream");
+        }
+        mutationGate.lock();
+        try {
+            ensureOpen();
+            String parentPath = parentPath(path);
+            String basename = basename(path);
+            Document parent = parentPath.isEmpty() ? new Document(rootId, "", true) : resolve(parentPath, true);
+            if (!parent.directory) throw new IOException("The requested parent is not a folder.");
+            Document original = findByName(children(parent.id), basename);
+            if (original == null || original.directory) throw new IOException("The file to overwrite no longer exists.");
+            if (utf8Length(basename) > MAX_BACKUP_SOURCE_BYTES) {
+                throw new IOException("The encrypted filename is too long for a recoverable overwrite.");
+            }
+            replaceExisting(parent, basename, original, expectedEtag, MAX_STREAM_CIPHERTEXT_BYTES, ciphertextSize, true,
+                    stage -> etagForDigest(writeStreamAndVerify(stage.id, ciphertext, ciphertextSize)));
         } finally {
             mutationGate.unlock();
         }
@@ -380,20 +350,105 @@ public final class LocalStore implements RemoteStore {
 
     private String writeStreamAndVerify(String id, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
         ensureOpen();
+        ensureNotInterrupted();
         DigestingChannel input = new DigestingChannel(ciphertext, ciphertextSize);
         try {
             tree.write(id, input, ciphertextSize);
             input.requireComplete();
             ensureOpen();
+            ensureNotInterrupted();
             String sourceDigest = input.digest();
-            String stagedDigest = digest(id, ciphertextSize, true);
+            String stagedDigest = digest(id, ciphertextSize, true, true);
             if (!sourceDigest.equals(stagedDigest)) {
                 throw new IOException("The staged encrypted file did not match the streamed bytes.");
             }
+            ensureNotInterrupted();
             return sourceDigest;
         } finally {
             input.close();
         }
+    }
+
+    /** Performs the recoverable rename transaction shared by byte-array and streamed overwrites. */
+    private void replaceExisting(Document parent, String basename, Document initialOriginal, String expectedEtag,
+            long maxOriginalBytes, long exactReplacementSize, boolean interruptible, StageWriter writeStage) throws IOException {
+        Document original = initialOriginal;
+        if (!expectedEtag.equals(etagForDigest(digest(original.id, maxOriginalBytes, false, interruptible)))) throw versionConflict();
+
+        String stageName = UUID.randomUUID() + ".upload";
+        Document stage = createOwned(parent.id, stageName, false, children(parent.id));
+        boolean stagePublished = false;
+        boolean originalMoved = false;
+        boolean originalRenameInFlight = false;
+        boolean stageRenameInFlight = false;
+        String replacementEtag = null;
+        try {
+            replacementEtag = writeStage.write(stage);
+            ensureOpen();
+            if (interruptible) ensureNotInterrupted();
+            if (!expectedEtag.equals(etagForDigest(digest(original.id, maxOriginalBytes, false, interruptible)))) throw versionConflict();
+
+            String backupName = newBackupName(basename, parent.id);
+            if (interruptible) ensureNotInterrupted();
+            // A provider may complete a rename and then report an I/O failure.
+            originalMoved = true;
+            originalRenameInFlight = true;
+            try {
+                original = renameExact(parent.id, original, backupName);
+            } catch (RenameFailure renameFailure) {
+                Document observed = renameFailure.actual;
+                if (observed != null && !observed.directory
+                        && expectedEtag.equals(safeDigestBounded(observed.id, renameFailure, maxOriginalBytes))) {
+                    original = observed;
+                }
+                throw renameFailure;
+            }
+            originalRenameInFlight = false;
+            if (!expectedEtag.equals(etagForDigest(digest(original.id, maxOriginalBytes, false, interruptible)))) {
+                throw new IOException("The original encrypted file changed while it was being moved to recovery storage.");
+            }
+
+            if (interruptible) ensureNotInterrupted();
+            if (findByName(children(parent.id), basename) != null) throw versionConflict();
+            if (interruptible) ensureNotInterrupted();
+            stageRenameInFlight = true;
+            try {
+                stage = renameExact(parent.id, stage, basename);
+                stagePublished = true;
+            } catch (RenameFailure renameFailure) {
+                Document completed = exactReplacementSize >= 0
+                        ? findPublishedCipher(parent.id, basename, replacementEtag, renameFailure, exactReplacementSize)
+                        : findPublishedCipher(parent.id, basename, replacementEtag, renameFailure);
+                if (completed == null) throw renameFailure;
+                stage = completed;
+                stagePublished = true;
+            }
+            stageRenameInFlight = false;
+        } catch (IOException | RuntimeException failure) {
+            if (originalRenameInFlight && failure instanceof RenameFailure renameFailure
+                    && renameFailure.actual != null && !renameFailure.actual.directory
+                    && expectedEtag.equals(safeDigestBounded(renameFailure.actual.id, failure, maxOriginalBytes))) {
+                original = renameFailure.actual;
+            }
+            if (!stagePublished) {
+                if (stageRenameInFlight && failure instanceof RenameFailure renameFailure && renameFailure.actual != null
+                        && !renameFailure.actual.directory && replacementMatches(renameFailure.actual.id, failure,
+                                replacementEtag, exactReplacementSize)) {
+                    stage = renameFailure.actual;
+                }
+                deleteOwned(stage.id, failure);
+            }
+            if (originalMoved) restoreOriginalIfSafe(parent.id, original, basename, expectedEtag, maxOriginalBytes, failure);
+            if (failure instanceof IOException io) throw io;
+            throw new IOException("Local storage operation failed.", failure);
+        }
+        // The old ciphertext intentionally remains under its recoverable backup name.
+    }
+
+    private boolean replacementMatches(String id, Throwable failure, String expectedEtag, long exactSize) {
+        if (expectedEtag == null) return false;
+        String actual = exactSize >= 0 ? safeDigest(id, failure, exactSize) : safeDigest(id, failure);
+        return expectedEtag.equals(actual);
     }
 
     private Document createOwned(String parentId, String requestedName, boolean directory, List<Document> before) throws IOException {
@@ -455,11 +510,16 @@ public final class LocalStore implements RemoteStore {
     }
 
     private void restoreOriginalIfSafe(String parentId, Document original, String originalName, String expectedEtag, Throwable failure) {
+        restoreOriginalIfSafe(parentId, original, originalName, expectedEtag, MAX_CIPHERTEXT_BYTES, failure);
+    }
+
+    private void restoreOriginalIfSafe(String parentId, Document original, String originalName, String expectedEtag,
+            long maxBytes, Throwable failure) {
         try {
             ensureOpen();
             Document currentOriginalName = findByName(children(parentId), originalName);
             if (currentOriginalName != null) return;
-            if (!expectedEtag.equals(etagForDigest(digest(original.id)))) {
+            if (!expectedEtag.equals(etagForDigest(digest(original.id, maxBytes, false)))) {
                 throw new IOException("The retained recovery copy changed and was left untouched.");
             }
             renameExact(parentId, original, originalName);
@@ -565,7 +625,12 @@ public final class LocalStore implements RemoteStore {
     }
 
     private String digest(String id, long maxBytes, boolean requireExactSize) throws IOException {
+        return digest(id, maxBytes, requireExactSize, false);
+    }
+
+    private String digest(String id, long maxBytes, boolean requireExactSize, boolean interruptible) throws IOException {
         ensureOpen();
+        if (interruptible) ensureNotInterrupted();
         MessageDigest digest = sha256();
         InputStream stream = tree.read(id);
         if (stream == null) throw new IOException("The document provider returned no file stream.");
@@ -574,8 +639,12 @@ public final class LocalStore implements RemoteStore {
         try (InputStream input = stream) {
             ensureOpen();
             int count;
-            while ((count = input.read(buffer)) != -1) {
+            while (true) {
+                if (interruptible) ensureNotInterrupted();
+                count = input.read(buffer);
+                if (count == -1) break;
                 ensureOpen();
+                if (interruptible) ensureNotInterrupted();
                 if (count > maxBytes - total) throw new IOException("The encrypted file exceeds the supported size limit.");
                 if (count > 0) {
                     digest.update(buffer, 0, count);
@@ -583,6 +652,7 @@ public final class LocalStore implements RemoteStore {
                 }
             }
             ensureOpen();
+            if (interruptible) ensureNotInterrupted();
             if (requireExactSize && total != maxBytes) throw new IOException("The staged encrypted file has an unexpected size.");
             return Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest());
         } finally {
@@ -596,6 +666,11 @@ public final class LocalStore implements RemoteStore {
 
     private String safeDigest(String id, Throwable failure) {
         try { return etagForDigest(digest(id)); }
+        catch (IOException | RuntimeException e) { failure.addSuppressed(e); return null; }
+    }
+
+    private String safeDigestBounded(String id, Throwable failure, long maxBytes) {
+        try { return etagForDigest(digest(id, maxBytes, false)); }
         catch (IOException | RuntimeException e) { failure.addSuppressed(e); return null; }
     }
 
@@ -641,6 +716,10 @@ public final class LocalStore implements RemoteStore {
 
     private void ensureOpen() throws IOException {
         if (closed) throw new IOException("Local storage is closed.");
+    }
+
+    private static void ensureNotInterrupted() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Local storage stream was cancelled.");
     }
 
     private static void validatePath(String path, boolean allowRoot) {
@@ -694,6 +773,11 @@ public final class LocalStore implements RemoteStore {
 
     private static IOException versionConflict() { return new IOException("The encrypted file changed. Reload it before saving."); }
 
+    @FunctionalInterface
+    private interface StageWriter {
+        String write(Document stage) throws IOException;
+    }
+
     private static final class WipingOutput extends ByteArrayOutputStream {
         WipingOutput(int capacity) { super(Math.max(0, capacity)); }
         byte[] copyBytes() { return Arrays.copyOf(buf, count); }
@@ -718,6 +802,7 @@ public final class LocalStore implements RemoteStore {
 
         @Override public int read(ByteBuffer destination) throws IOException {
             ensureOpen();
+            ensureNotInterrupted();
             if (closed) throw new IOException("Stream is closed.");
             if (!destination.hasRemaining()) return 0;
             if (eof) return -1;
@@ -732,6 +817,7 @@ public final class LocalStore implements RemoteStore {
                     return -1;
                 }
                 ensureOpen();
+                ensureNotInterrupted();
                 if (count == 0) {
                     if (++zeroReads > 64) throw new IOException("Ciphertext stream made no progress.");
                     return 0;
@@ -747,6 +833,7 @@ public final class LocalStore implements RemoteStore {
                 return -1;
             }
             ensureOpen();
+            ensureNotInterrupted();
             if (count == 0) {
                 if (++zeroReads > 64) throw new IOException("Ciphertext stream made no progress.");
                 return 0;

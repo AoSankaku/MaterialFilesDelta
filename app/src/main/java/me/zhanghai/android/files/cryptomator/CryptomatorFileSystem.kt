@@ -6,6 +6,7 @@ import android.os.Parcel
 import android.os.Parcelable
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.URI
 import java.util.UUID
@@ -63,6 +64,7 @@ import me.zhanghai.android.files.provider.common.FileTimeParceler
 import me.zhanghai.android.files.provider.common.decodedPathByteString
 import me.zhanghai.android.files.util.readParcelable
 import me.zhanghai.android.files.util.readParcelableListCompat
+import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultSession
 import org.deltavault.core.VaultStream
 import java.nio.ByteBuffer
@@ -164,6 +166,41 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
     /** Discard an uncommitted vault output stream after a failed copy or write. */
     fun abortOutputStream(stream: OutputStream) {
         (stream as? ChannelOutputStream)?.abort()
+    }
+
+    /** Copies with bounded memory, closes the input, and publishes only complete ciphertext. */
+    fun copyFrom(
+        file: Path,
+        input: InputStream,
+        size: Long,
+        replaceExisting: Boolean,
+        progressIntervalMillis: Long,
+        progressListener: ((Long) -> Unit)?
+    ) {
+        val path = file.requireCryptomatorPath()
+        val fileSystem = path.fileSystem
+        val source = VaultCopySource(input, size, progressIntervalMillis, progressListener)
+        try {
+            fileSystem.register(source)
+            fileSystem.ensureOpen(path)
+            val existing = fileSystem.resolveNodeOrNull(path)
+            if (existing != null && !replaceExisting) throw FileAlreadyExistsException(file.errorDescription())
+            if (existing?.directory == true || path.toAbsolutePath().normalize().nameCount == 0) {
+                throw IsDirectoryException(file.errorDescription())
+            }
+            if (existing == null) {
+                val absolute = path.toAbsolutePath().normalize()
+                val parent = absolute.parent ?: fileSystem.rootDirectory
+                fileSystem.entry!!.session.writeNew(fileSystem.getDirectoryId(parent), absolute.fileName.toString(), source)
+            } else {
+                fileSystem.entry!!.session.overwrite(existing, source)
+            }
+            fileSystem.ensureOpen(path)
+            fileSystem.notifyChanged()
+        } finally {
+            source.close()
+            fileSystem.unregister(source)
+        }
     }
 
     @Throws(IOException::class)
@@ -329,29 +366,16 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
             throw FileAlreadyExistsException(target.errorDescription())
         }
         if (existingTarget?.directory == true) throw IsDirectoryException(target.errorDescription())
-        val read = sourcePath.fileSystem.entry!!.session.read(sourceNode)
+        val stream = sourcePath.fileSystem.entry!!.session.openStream(sourceNode)
+        val input = VaultInputStream(sourcePath.fileSystem, stream)
         try {
-            if (read.bytes.size > MAX_PLAINTEXT_BYTES) throw IOException("File exceeds the in-memory edit limit")
-            val output = if (existingTarget == null) {
-                newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-            } else {
-                newOutputStream(target, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
-            }
-            try {
-                output.write(read.bytes)
-                copyOptions.progressListener?.invoke(read.bytes.size.toLong())
-                output.close()
-            } catch (error: Throwable) {
-                abortOutputStream(output)
-                try {
-                    output.close()
-                } catch (_: Throwable) {
-                    // Keep the original transfer/commit failure.
-                }
-                throw error
+            sourcePath.fileSystem.register(input)
+            input.use {
+                copyFrom(target, it, stream.size(), copyOptions.replaceExisting,
+                    copyOptions.progressIntervalMillis, copyOptions.progressListener)
             }
         } finally {
-            read.close()
+            input.close()
         }
     }
 
@@ -727,6 +751,83 @@ private class WipingReadResource(read: VaultSession.ReadFile) : VaultMemoryResou
     override fun revoke() {
         read.get()?.close()
         read.clear()
+    }
+}
+
+/** Sequential adapter for the core's fixed-length source; it never retains plaintext itself. */
+private class VaultCopySource(
+    private val input: InputStream,
+    private val length: Long,
+    private val progressIntervalMillis: Long,
+    private val progressListener: ((Long) -> Unit)?
+) : RemoteStore.Reader, VaultMemoryResource {
+    @Volatile private var closed = false
+    private var position = 0L
+    private var pendingProgress = 0L
+    private var lastProgressMillis = System.currentTimeMillis()
+    private var complete = false
+
+    override fun size(): Long {
+        ensureOpen()
+        if (length < 0) throw IOException("Copy source size is unavailable")
+        if (position == length) finish()
+        return length
+    }
+
+    override fun readFully(position: Long, destination: ByteArray, offset: Int, length: Int) {
+        ensureOpen()
+        RemoteStore.checkRange(this.length, position, destination, offset, length)
+        if (position != this.position) throw IOException("Copy source must be read sequentially")
+        var used = 0
+        var zeroReads = 0
+        while (used < length) {
+            ensureOpen()
+            val count = input.read(destination, offset + used, length - used)
+            if (count < 0) throw IOException("Copy source ended before its declared size")
+            if (count == 0) {
+                if (++zeroReads > 64) throw IOException("Copy source made no progress")
+                continue
+            }
+            zeroReads = 0
+            used += count
+            this.position += count
+            pendingProgress += count
+            ensureOpen()
+            val now = System.currentTimeMillis()
+            if (progressListener != null && now - lastProgressMillis >= progressIntervalMillis) {
+                progressListener.invoke(pendingProgress)
+                pendingProgress = 0
+                lastProgressMillis = now
+            }
+        }
+        if (this.position == this.length) finish()
+    }
+
+    private fun finish() {
+        if (complete) return
+        ensureOpen()
+        if (input.read() != -1) throw IOException("Copy source exceeds its declared size")
+        ensureOpen()
+        if (pendingProgress > 0 || length == 0L) progressListener?.invoke(pendingProgress)
+        pendingProgress = 0
+        complete = true
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        try {
+            input.close()
+        } catch (_: IOException) {
+            // Revocation and cleanup must continue even if a source provider fails to close.
+        }
+    }
+
+    override fun revoke() = close()
+
+    private fun ensureOpen() {
+        if (closed) throw IOException("Copy source is closed")
+        if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
     }
 }
 

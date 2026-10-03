@@ -181,4 +181,9 @@ object Settings {
             R.string.pref_key_read_remote_files_for_thumbnail,
             R.bool.pref_default_value_read_remote_files_for_thumbnail
         )
+
+    val SHOW_CRYPTOMATOR_THUMBNAIL: SettingLiveData<Boolean> = BooleanSettingLiveData(
+        R.string.pref_key_show_cryptomator_thumbnail,
+        R.bool.pref_default_value_show_cryptomator_thumbnail
+    )
 }

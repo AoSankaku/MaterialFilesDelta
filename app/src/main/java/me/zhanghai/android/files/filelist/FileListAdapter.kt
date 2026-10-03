@@ -25,6 +25,7 @@ import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.coil.AppIconPackageName
+import me.zhanghai.android.files.coil.disableCryptomatorThumbnailCaching
 import me.zhanghai.android.files.compat.foregroundCompat
 import me.zhanghai.android.files.compat.getDrawableCompat
 import me.zhanghai.android.files.compat.isSingleLineCompat
@@ -293,7 +294,7 @@ class FileListAdapter(
         }
         holder.directoryThumbnailImage?.isVisible = isDirectory
         holder.thumbnailOutlineView?.isVisible = !isDirectory
-        val supportsThumbnail = !file.isCryptomatorVault && !path.isCryptomatorPath && file.supportsThumbnail
+        val supportsThumbnail = !file.isCryptomatorVault && file.supportsThumbnail
         val shouldLoadThumbnailIcon = supportsThumbnail && holder.thumbnailIconImage != null &&
             file.mimeType.isApk
         val attributes = file.attributes
@@ -312,6 +313,7 @@ class FileListAdapter(
             isVisible = shouldLoadThumbnail
             if (shouldLoadThumbnail) {
                 load(path to attributes) {
+                    disableCryptomatorThumbnailCaching(path)
                     listener { _, _ ->
                         val iconImage = holder.thumbnailIconImage ?: holder.iconImage
                         iconImage.isVisible = false

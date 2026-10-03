@@ -640,6 +640,8 @@
     <string name="settings_show_pdf_thumbnail_pre_28_title">PDF ドキュメントのサムネイルを表示する</string>
     <string name="settings_show_pdf_thumbnail_pre_28_summary">古いバージョンの Android ではアプリが不安定になる可能性があります</string>
     <string name="settings_read_remote_files_for_thumbnail_title">リモートファイルのサムネイルを読み込む</string>
+    <string name="settings_show_cryptomator_thumbnail_title">Cryptomator の画像サムネイルを表示</string>
+    <string name="settings_show_cryptomator_thumbnail_summary">小さな JPEG、PNG、WebP 画像をメモリに読み込みます。サムネイルは保存されません。</string>
 
     <string name="about_title">このアプリについて</string>
     <string name="about_version_title">バージョン</string>

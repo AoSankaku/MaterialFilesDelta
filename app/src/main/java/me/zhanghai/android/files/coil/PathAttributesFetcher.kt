@@ -23,6 +23,8 @@ import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.compat.use
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.file.isApk
@@ -57,7 +59,8 @@ import me.zhanghai.android.files.util.setDataSource as appSetDataSource
 class PathAttributesKeyer : Keyer<Pair<Path, BasicFileAttributes>> {
     override fun key(data: Pair<Path, BasicFileAttributes>, options: Options): String {
         val (path, attributes) = data
-        return "$path:${attributes.lastModifiedInstant.toEpochMilli()}"
+        val source = if (path.isCryptomatorContentPath) path.toUri().toString() else path.toString()
+        return "$source:${attributes.lastModifiedInstant.toEpochMilli()}"
     }
 }
 
@@ -75,6 +78,18 @@ class PathAttributesFetcher(
         // @see android.provider.MediaStore.ThumbnailConstants.MINI_SIZE
         val isThumbnail = width is Dimension.Pixels && width.px <= 512
             && height is Dimension.Pixels && height.px <= 384
+        if (path.isCryptomatorContentPath) {
+            if (!path.isCryptomatorPath || !Settings.SHOW_CRYPTOMATOR_THUMBNAIL.valueCompat ||
+                !isThumbnail) return null
+            val mimeType = AndroidFileTypeDetector.getMimeType(path, attributes).asMimeType()
+            if (mimeType.value.substringBefore(';') !in cryptomatorThumbnailMimeTypes) return null
+            width as Dimension.Pixels
+            height as Dimension.Pixels
+            val thumbnail = decodeCryptomatorThumbnail(path, width.px, height.px) ?: return null
+            return DrawableResult(
+                thumbnail.toDrawable(options.context.resources), true, path.dataSource
+            )
+        }
         if (isThumbnail) {
             width as Dimension.Pixels
             height as Dimension.Pixels

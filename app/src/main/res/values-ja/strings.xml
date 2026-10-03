@@ -239,6 +239,7 @@
     <string name="file_create_directory_title">新しいフォルダ</string>
 
     <string name="file_list_title">ファイル</string>
+    <string name="file_list_press_back_again_to_exit">もう一度戻ると終了します</string>
     <string name="file_pane_title_format">%1$d/%2$d · %3$s</string>
     <string name="file_pane_menu_title_format">%1$d. %2$s</string>
     <string name="file_pane_switch">フォルダーのペインを切り替え</string>

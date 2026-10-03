@@ -97,6 +97,7 @@ import me.zhanghai.android.files.terminal.Terminal
 import me.zhanghai.android.files.ui.AppBarLayoutExpandHackListener
 import me.zhanghai.android.files.ui.CoordinatorAppBarLayout
 import me.zhanghai.android.files.ui.DrawerLayoutOnBackPressedCallback
+import me.zhanghai.android.files.ui.DoubleBackToExitOnBackPressedCallback
 import me.zhanghai.android.files.ui.FilePaneGestureLayout
 import me.zhanghai.android.files.ui.FixQueryChangeSearchView
 import me.zhanghai.android.files.ui.OverlayToolbarActionMode
@@ -180,6 +181,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         get() = args.intent
 
     private val viewModel by viewModels { { FileListViewModel() } }
+
+    private val exitOnBackPressedCallback = DoubleBackToExitOnBackPressedCallback(
+        showWarning = { showToast(R.string.file_list_press_back_again_to_exit) },
+        onConfirmedBack = { requireActivity().onBackPressedDispatcher.onBackPressed() }
+    )
 
     private lateinit var binding: Binding
 
@@ -335,6 +341,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
 
         val viewLifecycleOwner = viewLifecycleOwner
+        // Register first so folder navigation and transient UI retain priority over exiting.
+        addOnBackPressedCallback(exitOnBackPressedCallback)
+        viewModel.pickOptionsLiveData.observe(viewLifecycleOwner) {
+            updateExitOnBackPressedCallback()
+        }
         addOnBackPressedCallback(
             object : OnBackPressedCallback(false) {
                 override fun handleOnBackPressed() {
@@ -458,6 +469,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!viewModel.isStorageAccessRequested) {
             ensureNotificationPermission()
         }
+    }
+
+    override fun onStop() {
+        exitOnBackPressedCallback.reset()
+        super.onStop()
     }
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
@@ -668,6 +684,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        exitOnBackPressedCallback.reset()
         currentVaultRoot = null
         binding.root.isSaveFromParentEnabled = !path.isCryptomatorPath
         if (path.isCryptomatorPath) {
@@ -679,7 +696,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onSearchViewExpandedChanged(expanded: Boolean) {
+        updateExitOnBackPressedCallback()
         updateViewSortMenuItems()
+    }
+
+    private fun updateExitOnBackPressedCallback() {
+        exitOnBackPressedCallback.reset()
+        exitOnBackPressedCallback.isEnabled =
+            viewModel.pickOptions == null && !viewModel.isSearchViewExpanded
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {

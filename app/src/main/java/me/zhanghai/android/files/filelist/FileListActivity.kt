@@ -8,17 +8,21 @@ package me.zhanghai.android.files.filelist
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.BaseAdapter
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.ListPopupWindow
 import androidx.fragment.app.commitNow
 import androidx.activity.viewModels
 import androidx.lifecycle.ViewModel
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java8.nio.file.Path
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.AppActivity
@@ -42,6 +46,7 @@ class FileListActivity : AppActivity() {
     // Cache-only snapshots stay authoritative during a live session, even when cache I/O fails.
     private val fileListStates get() = paneMemory.fileListStates
     private var panePopup: ListPopupWindow? = null
+    private var paneDialog: AlertDialog? = null
     private lateinit var paneStateStore: FilePaneStateStore
     private lateinit var paneSessionId: String
     private var usesPersistentLauncherSession = false
@@ -126,6 +131,8 @@ class FileListActivity : AppActivity() {
     override fun onStop() {
         panePopup?.dismiss()
         panePopup = null
+        paneDialog?.dismiss()
+        paneDialog = null
         saveCurrentPane()
         persistPaneSession()
         super.onStop()
@@ -186,6 +193,11 @@ class FileListActivity : AppActivity() {
             return
         }
         panePopup?.dismiss()
+        paneDialog?.dismiss()
+        if (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) {
+            showSecurePaneMenu(anchor.context)
+            return
+        }
         val popup = ListPopupWindow(anchor.context).apply {
             anchorView = anchor
             isModal = true
@@ -194,7 +206,7 @@ class FileListActivity : AppActivity() {
                 .coerceAtMost(resources.displayMetrics.widthPixels -
                     (32 * resources.displayMetrics.density).toInt())
         }
-        popup.setAdapter(PaneAdapter(panes.ids.map { paneStates.getValue(it) }, popup))
+        popup.setAdapter(PaneAdapter(panes.ids.map { paneStates.getValue(it) }, popup::dismiss))
         popup.setOnItemClickListener { _, _, position, _ ->
             popup.dismiss()
             if (position == panes.ids.size) addPane() else selectPane(panes.ids[position])
@@ -203,6 +215,33 @@ class FileListActivity : AppActivity() {
         panePopup = popup
         popup.show()
         popup.setSelection(panes.selectedIndex)
+    }
+
+    private fun showSecurePaneMenu(context: Context) {
+        // PopupWindow has no public secure-window flag. Keep decrypted pane names in a dialog
+        // whose window is protected before it is shown, including names from inactive panes.
+        lateinit var shown: AlertDialog
+        val adapter = PaneAdapter(panes.ids.map { paneStates.getValue(it) }) { shown.dismiss() }
+        shown = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.file_pane_switch)
+            .setAdapter(adapter) { _, position ->
+                shown.dismiss()
+                if (position == panes.ids.size) addPane() else selectPane(panes.ids[position])
+            }
+            .create()
+        shown.window?.apply {
+            addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 31) setHideOverlayWindows(true)
+        }
+        shown.setOnDismissListener { if (paneDialog === shown) paneDialog = null }
+        paneDialog = shown
+        shown.show()
+        shown.window?.setLayout(
+            (360 * resources.displayMetrics.density).toInt().coerceAtMost(
+                resources.displayMetrics.widthPixels - (32 * resources.displayMetrics.density).toInt()
+            ), ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        shown.listView.setSelection(panes.selectedIndex)
     }
 
     private fun addPane() {
@@ -379,7 +418,7 @@ class FileListActivity : AppActivity() {
 
     private inner class PaneAdapter(
         private val items: List<FilePaneDescriptor>,
-        private val popup: ListPopupWindow
+        private val dismissMenu: () -> Unit
     ) : BaseAdapter() {
         override fun getCount(): Int = items.size + 1
         override fun getItem(position: Int): FilePaneDescriptor? = items.getOrNull(position)
@@ -409,7 +448,7 @@ class FileListActivity : AppActivity() {
                 R.string.file_pane_close_description_format, position + 1, pane.title
             )
             binding.closeButton.setOnClickListener {
-                popup.dismiss()
+                dismissMenu()
                 ConfirmCloseFilePaneDialogFragment.show(pane.id, pane.title, this@FileListActivity)
             }
             return binding.root

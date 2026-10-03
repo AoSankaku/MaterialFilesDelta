@@ -4,6 +4,8 @@ Material Files recognizes Cryptomator vault markers and opens an authenticated v
 
 Vault access requires Android 8.0 (API 26) or newer. The app itself continues to support its existing lower minimum SDK; older Android releases do not enable this feature.
 
+Screenshots are blocked while browsing decrypted vault directories, entering a vault password, or previewing vault files. Protection covers the background screen and any open dialogs, including file and pane confirmations. The pane selector uses a protected dialog when the screen is secure, so names and paths from inactive vault panes remain protected too. Protection remains active for that screen's lifetime so switching panes or closing a preview cannot expose decrypted names during transitions.
+
 ## Use
 
 Open a detected vault root in Material Files. The first time a local external-storage vault is opened, Android asks you to grant read/write access to that exact vault folder. Choose the vault itself; selecting its parent or another folder is rejected. After the grant, enter the vault password. Passwords are never saved. Existing document-tree paths use their persisted grant; on Android versions before API 29 the vault must be the tree grant's root because the platform cannot verify containment beneath opaque document IDs.

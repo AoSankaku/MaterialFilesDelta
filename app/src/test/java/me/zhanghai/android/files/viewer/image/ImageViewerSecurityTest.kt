@@ -3,6 +3,7 @@ package me.zhanghai.android.files.viewer.image
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import java.io.Serializable
 import java.net.URI
 import java.util.UUID
@@ -50,6 +51,7 @@ class ImageViewerSecurityTest {
         Robolectric.buildActivity(ImageViewerActivity::class.java, expiredVaultIntent())
             .create(savedState).use { controller ->
                 assertTrue(controller.get().isFinishing)
+                assertTrue(controller.get().window.attributes.flags and FLAG_SECURE != 0)
             }
     }
 

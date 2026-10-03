@@ -31,6 +31,9 @@ internal fun paneSwipePreviewTranslation(
     distanceX: Float, paneWidth: Int, canMove: Boolean, resistancePixels: Float
 ): Float = if (canMove) {
     distanceX.coerceIn(-paneWidth.coerceAtLeast(1).toFloat(), paneWidth.coerceAtLeast(1).toFloat())
+} else if (distanceX > 0f) {
+    // A rightward swipe at the first pane opens the drawer without moving the pane.
+    0f
 } else {
     (distanceX * BOUNDARY_RESISTANCE).coerceIn(-resistancePixels, resistancePixels)
 }

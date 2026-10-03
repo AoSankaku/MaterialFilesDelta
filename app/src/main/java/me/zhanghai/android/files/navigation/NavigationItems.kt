@@ -48,7 +48,6 @@ val navigationItems: List<NavigationItem?>
                 addAll(storageVolumeItems)
             }
             add(AddStorageItem())
-            add(RecentFilesItem())
             val standardDirectoryItems = standardDirectoryItems
             if (standardDirectoryItems.isNotEmpty()) {
                 add(null)
@@ -214,11 +213,22 @@ private class AddStorageItem : NavigationItem() {
 }
 
 private val standardDirectoryItems: List<NavigationItem>
-    @Size(min = 0)
-    get() =
-        StandardDirectoriesLiveData.valueCompat
-            .filter { it.isEnabled }
-            .map { StandardDirectoryItem(it) }
+    @Size(min = 1)
+    get() {
+        val directories = StandardDirectoriesLiveData.valueCompat.filter { it.isEnabled }
+        return buildList {
+            for (directory in directories) {
+                add(StandardDirectoryItem(directory))
+                if (directory.relativePath == Environment.DIRECTORY_PICTURES) {
+                    add(RecentFilesItem())
+                }
+            }
+            // Keep Recent available in the same section when Pictures is hidden.
+            if (directories.none { it.relativePath == Environment.DIRECTORY_PICTURES }) {
+                add(RecentFilesItem())
+            }
+        }
+    }
 
 private class StandardDirectoryItem(
     private val standardDirectory: StandardDirectory

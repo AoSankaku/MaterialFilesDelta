@@ -67,9 +67,8 @@ class FileListAdapter(
         get() = _viewType
         set(value) {
             _viewType = value
-            if (!isSearching) {
-                super.replace(list, true)
-            }
+            // Recreate holders for the new layout, preserving recent/search result order.
+            super.replace(list, true)
         }
 
     private lateinit var _sortOptions: FileSortOptions

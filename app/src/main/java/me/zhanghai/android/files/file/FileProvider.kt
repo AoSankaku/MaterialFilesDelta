@@ -32,9 +32,7 @@ import java8.nio.file.FileSystemLoopException
 import java8.nio.file.NoSuchFileException
 import java8.nio.file.OpenOption
 import java8.nio.file.Path
-import me.zhanghai.android.files.cryptomator.isCryptomatorPath
-import me.zhanghai.android.files.provider.archive.isArchivePath
-import me.zhanghai.android.files.provider.archive.archiveFile
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import java8.nio.file.Paths
 import java8.nio.file.StandardOpenOption
 import me.zhanghai.android.files.BuildConfig
@@ -64,9 +62,7 @@ import java.nio.channels.ClosedByInterruptException
 class FileProvider : ContentProvider() {
     private val Uri.checkedFileProviderPath: Path
         get() = fileProviderPath.also {
-            var source = it
-            while (source.isArchivePath) source = source.archiveFile
-            if (source.isCryptomatorPath && Binder.getCallingUid() != Process.myUid()) {
+            if (it.isCryptomatorContentPath && Binder.getCallingUid() != Process.myUid()) {
                 throw SecurityException("Vault files may only be opened inside this app")
             }
         }

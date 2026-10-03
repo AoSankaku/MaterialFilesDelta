@@ -10,6 +10,7 @@ import android.os.Bundle
 import java8.nio.file.Path
 import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.app.application
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.asMimeTypeOrNull
 import me.zhanghai.android.files.file.fileProviderUri
@@ -26,7 +27,7 @@ class OpenFileActivity : AppActivity() {
         val intent = intent
         val path = intent.extraPath
         val mimeType = intent.type?.asMimeTypeOrNull()
-        if (path != null && mimeType != null) {
+        if (path != null && mimeType != null && !path.isCryptomatorContentPath) {
             openFile(path, mimeType)
         }
         finish()

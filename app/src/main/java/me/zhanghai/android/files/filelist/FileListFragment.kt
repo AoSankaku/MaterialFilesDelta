@@ -61,6 +61,7 @@ import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.app.application
@@ -221,7 +222,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun allowVaultOperation(paths: List<Path>): Boolean {
-        if (paths.any { it.isCryptomatorPath }) {
+        if (paths.any { it.isCryptomatorContentPath }) {
             showToast(R.string.cryptomator_operation_unsupported)
             return false
         }
@@ -947,7 +948,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             showToast(R.string.loading)
             return
         }
-        if (currentVaultRoot != null ||
+        if (currentVaultRoot != null || paths.any { it.isCryptomatorContentPath } ||
             viewModel.fileListStateful.value?.any { it.path in paths && it.isCryptomatorVault } == true) {
             showToast(R.string.cryptomator_vault_not_pickable)
             return
@@ -1033,8 +1034,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             menu.findItem(R.id.action_extract).isVisible = areAllFilesArchiveFiles
             val isCurrentPathReadOnly = viewModel.currentPath.fileSystem.isReadOnly
             menu.findItem(R.id.action_archive).isVisible = !isCurrentPathReadOnly
-            if (files.any { it.path.isCryptomatorPath }) {
-                listOf(R.id.action_archive, R.id.action_extract, R.id.action_share, R.id.action_copy_path)
+            if (files.any { it.path.isCryptomatorContentPath }) {
+                listOf(R.id.action_copy, R.id.action_archive, R.id.action_extract,
+                    R.id.action_share, R.id.action_copy_path)
                     .forEach { menu.findItem(it)?.isVisible = false }
             }
         }
@@ -1123,6 +1125,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun copyFiles(files: FileItemSet) {
+        if (!allowVaultOperation(files.map { it.path })) return
         viewModel.addToPasteState(true, files)
         viewModel.selectFiles(files, false)
     }
@@ -1322,6 +1325,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun pasteFiles(targetDirectory: Path) {
         if (!requireOrdinaryDirectory()) return
         val pasteState = viewModel.pasteState
+        if (pasteState.files.any { it.path.isCryptomatorContentPath }) {
+            showToast(R.string.cryptomator_operation_unsupported)
+            viewModel.clearPasteState()
+            return
+        }
         if (viewModel.pasteState.copy) {
             FileJobService.copy(
                 makePathListForJob(pasteState.files), targetDirectory, requireContext()

@@ -11,12 +11,18 @@ import android.view.View
 import androidx.fragment.app.commit
 import java8.nio.file.Path
 import me.zhanghai.android.files.app.AppActivity
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.util.putArgs
 
 class ImageViewerActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (intent.extraPathList.any { it.isCryptomatorContentPath }) {
+            finish()
+            return
+        }
 
         // Calls ensureSubDecor().
         findViewById<View>(android.R.id.content)

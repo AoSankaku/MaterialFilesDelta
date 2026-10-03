@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 import me.zhanghai.android.files.provider.archive.ArchiveFileSystemProvider
+import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -171,6 +174,30 @@ class ImageViewerFileCacheTest {
             val cache = ImageViewerFileCache(cacheDirectory)
 
             assertSame(path, runBlocking { cache.resolve(path) })
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun vaultBackedArchiveEntryIsRejectedBeforeCreatingPlaintextCache() {
+        val (root, cacheDirectory) = createCacheDirectory()
+        try {
+            val vaultRoot = CryptomatorFileSystemProvider.restorePath(
+                Paths.get(URI.create("file:///tmp/vault")), UUID.randomUUID().toString(), null
+            )
+            val entry = vaultRoot.resolve("private.zip").createArchiveRootPath().resolve("photo.png")
+            val cache = ImageViewerFileCache(cacheDirectory) {
+                throw AssertionError("Vault content must never be opened by the disk cache")
+            }
+
+            try {
+                runBlocking { cache.resolve(entry) }
+                throw AssertionError("Vault archive entry must be rejected")
+            } catch (_: IOException) {
+                // The vault entry is blocked before creating any cache directory or file.
+            }
+            assertFalse(cacheDirectory.exists())
         } finally {
             root.deleteRecursively()
         }

@@ -27,6 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.databinding.ImageViewerFragmentBinding
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.archive.isArchivePath
@@ -67,6 +68,10 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         super.onCreate(savedInstanceState)
 
         paths = (savedInstanceState?.getState<State>()?.paths ?: argsPaths).toMutableList()
+        if (paths.any { it.isCryptomatorContentPath }) {
+            paths.clear()
+            requireActivity().finish()
+        }
 
         setHasOptionsMenu(true)
     }

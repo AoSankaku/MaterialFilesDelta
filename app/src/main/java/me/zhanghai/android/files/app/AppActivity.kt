@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.app
 
 import android.os.Bundle
+import android.os.Build
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper
@@ -30,6 +31,7 @@ abstract class AppActivity : AppCompatActivity() {
         CustomThemeHelper.apply(this)
 
         super.onCreate(savedInstanceState)
+        protectUnlockedVault()
     }
 
     override fun onSupportNavigateUp(): Boolean {
@@ -41,8 +43,13 @@ abstract class AppActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        protectUnlockedVault()
+    }
+
+    private fun protectUnlockedVault() {
         if (CryptomatorSessions.hasUnlockedSessions(application)) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         }
     }
 }

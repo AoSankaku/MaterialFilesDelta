@@ -22,6 +22,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.provider.common.newInputStream
 
 internal class ImageViewerFileCache(
@@ -34,6 +35,9 @@ internal class ImageViewerFileCache(
     private val cachedPaths = mutableMapOf<Path, Path>()
 
     suspend fun resolve(path: Path): Path {
+        if (path.isCryptomatorContentPath) {
+            throw IOException("Vault files cannot be written to the image cache")
+        }
         if (!path.isArchivePath) {
             return path
         }

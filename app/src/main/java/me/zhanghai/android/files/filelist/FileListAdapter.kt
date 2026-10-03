@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import me.zhanghai.android.fastscroll.PopupTextProvider
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.coil.AppIconPackageName
 import me.zhanghai.android.files.compat.foregroundCompat
@@ -249,7 +250,8 @@ class FileListAdapter(
         val hasPickOptions = pickOptions != null
         val isReadOnly = path.fileSystem.isReadOnly || path.isCryptomatorPath
         menu.findItem(R.id.action_cut).isVisible = !hasPickOptions && !isReadOnly
-        menu.findItem(R.id.action_copy).isVisible = !hasPickOptions
+        menu.findItem(R.id.action_copy).isVisible =
+            !hasPickOptions && !path.isCryptomatorContentPath
         val checked = file in selectedFiles
         holder.itemLayout.isChecked = checked
         holder.nameText.apply {

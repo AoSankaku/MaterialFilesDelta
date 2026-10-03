@@ -47,6 +47,7 @@ import me.zhanghai.android.files.file.loadFileItem
 import me.zhanghai.android.files.filelist.OpenFileAsDialogActivity
 import me.zhanghai.android.files.filelist.OpenFileAsDialogFragment
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveWriter
@@ -626,6 +627,9 @@ class ArchiveFileJob(
 ) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
+        if (!archiveFile.isCryptomatorPath && sources.any { it.isCryptomatorContentPath }) {
+            throw IOException("Vault files cannot be archived into a plaintext destination")
+        }
         val scanInfo = scan(sources, R.plurals.file_job_archive_scan_notification_title_format)
         val channel = archiveFile.newByteChannel(
             StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
@@ -742,6 +746,9 @@ private fun FileJob.postArchiveNotification(transferInfo: TransferInfo, currentF
 class CopyFileJob(private val sources: List<Path>, private val targetDirectory: Path) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
+        if (!targetDirectory.isCryptomatorPath && sources.any { it.isCryptomatorContentPath }) {
+            throw IOException("Vault files cannot be copied to a plaintext destination")
+        }
         val isExtract = sources.all { it.isArchivePath }
         val scanInfo = scan(
             sources, if (isExtract) {
@@ -1077,6 +1084,9 @@ private fun FileJob.postDeleteNotification(transferInfo: TransferInfo, currentPa
 class MoveFileJob(private val sources: List<Path>, private val targetDirectory: Path) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
+        if (!targetDirectory.isCryptomatorPath && sources.any { it.isCryptomatorContentPath }) {
+            throw IOException("Vault files cannot be moved to a plaintext destination")
+        }
         val sourcesToMove = mutableListOf<Path>()
         for (source in sources) {
             val target = targetDirectory.resolveForeign(source.fileName)
@@ -1518,6 +1528,9 @@ private fun FileJob.open(
     @StringRes notificationTextRes: Int,
     intentCreator: (Path) -> Intent
 ) {
+    if (file.isCryptomatorContentPath) {
+        throw IOException("Vault files cannot be extracted into an open cache")
+    }
     val isExtract = file.isArchivePath
     val scanInfo = scan(
         file, if (isExtract) {

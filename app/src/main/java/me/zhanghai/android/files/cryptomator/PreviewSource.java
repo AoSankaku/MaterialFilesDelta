@@ -26,11 +26,15 @@ final class PreviewSource implements AutoCloseable {
     private ParcelFileDescriptor descriptor;
 
     PreviewSource(Context context, VaultStream stream) throws IOException {
-        if (stream == null) throw new IOException("Missing PDF stream");
+        this(context, stream, MAX_PDF_BYTES, "PDF");
+    }
+
+    PreviewSource(Context context, VaultStream stream, long maxBytes, String description) throws IOException {
+        if (stream == null) throw new IOException("Missing " + description + " stream");
         long length;
         try { length = stream.size(); }
         catch (IOException | RuntimeException | LinkageError | OutOfMemoryError e) { stream.close(); throw e; }
-        if (length < 0 || length > MAX_PDF_BYTES) { stream.close(); throw new IOException("PDF exceeds the preview size limit"); }
+        if (length < 0 || length > maxBytes) { stream.close(); throw new IOException(description + " exceeds the preview size limit"); }
         ReadCallback created;
         try { created = new ReadCallback(stream, null, length); }
         catch (OutOfMemoryError e) { stream.close(); throw e; }

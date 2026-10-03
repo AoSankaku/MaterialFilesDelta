@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_image_maximum_scale_title">Maximum image zoom</string>
+    <string name="settings_image_maximum_scale_summary">Relative to the size fitted to the screen; also applies to vault images</string>
+    <string name="pref_key_image_maximum_scale" translatable="false">key_image_maximum_scale</string>
+    <string name="pref_default_value_image_maximum_scale" translatable="false">8</string>
+    <string-array name="settings_image_maximum_scale_entries" translatable="false">
+        <item>2×</item>
+        <item>4×</item>
+        <item>8×</item>
+        <item>16×</item>
+        <item>32×</item>
+    </string-array>
+    <string-array name="pref_entry_values_image_maximum_scale" translatable="false">
+        <item>2</item>
+        <item>4</item>
+        <item>8</item>
+        <item>16</item>
+        <item>32</item>
+    </string-array>
+</resources>

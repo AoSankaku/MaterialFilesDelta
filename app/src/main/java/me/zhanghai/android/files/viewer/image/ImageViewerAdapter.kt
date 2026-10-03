@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.viewer.image
 
+import android.app.Activity
 import android.graphics.BitmapFactory
 import android.view.View
 import android.view.ViewGroup
@@ -20,6 +21,7 @@ import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView.DefaultOnImageEventListener
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,27 +29,44 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.ensureActive
+import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
+import me.zhanghai.android.files.cryptomator.SecureImagePreview
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.coil.fadeIn
 import me.zhanghai.android.files.databinding.ImageViewerItemBinding
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.file.asMimeTypeOrNull
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.file.guessFromPath
+import me.zhanghai.android.files.file.isImage
+import me.zhanghai.android.files.file.isVideo
+import me.zhanghai.android.files.R
 import me.zhanghai.android.files.provider.common.AndroidFileTypeDetector
 import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.common.readAttributes
+import me.zhanghai.android.files.settings.ImageZoomSettings
 import me.zhanghai.android.files.ui.SimpleAdapter
 import me.zhanghai.android.files.util.fadeInUnsafe
 import me.zhanghai.android.files.util.fadeOutUnsafe
 import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.shortAnimTime
+import me.zhanghai.android.files.viewer.video.VideoPlaybackView
 import kotlin.math.max
+import kotlin.math.min
 
 internal class ImageViewerAdapter(
     private val lifecycleOwner: LifecycleOwner,
     private val fileCache: ImageViewerFileCache,
-    private val listener: (View) -> Unit
+    private val mimeTypesByPath: Map<Path, MimeType>,
+    private val listener: (View) -> Unit,
+    initialPosition: Int
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
+    private val boundHolders = linkedSetOf<ViewHolder>()
+    private var currentPosition = initialPosition
+    private var foreground = false
+
     override val hasStableIds: Boolean
         get() = true
 
@@ -58,13 +77,28 @@ internal class ImageViewerAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         holder.imageLoadJob?.cancel()
+        disposeNativeViews(holder)
         val generation = ++holder.bindingGeneration
         val path = getItem(position)
+        holder.path = path
         val binding = holder.binding
         resetImageViews(binding, isLoading = true)
         binding.image.setOnPhotoTapListener { view, _, _ -> listener(view) }
         binding.largeImage.setOnClickListener(listener)
-        holder.imageLoadJob = loadImage(holder, path, generation)
+        if (path.isCryptomatorContentPath && !path.isCryptomatorPath) {
+            showError(binding, IllegalStateException(contextMessage(binding, R.string.cryptomator_preview_failed)))
+            return
+        }
+        boundHolders += holder
+        val mimeType = mimeTypeFor(path)
+        if (mimeType.isVideo) {
+            bindVideo(holder, path, mimeType, generation)
+        } else if (path.isCryptomatorPath) {
+            binding.progress.isVisible = position != currentPosition || !foreground
+            if (position == currentPosition && foreground) loadVaultImage(holder, path, generation)
+        } else {
+            holder.imageLoadJob = loadImage(holder, path, generation)
+        }
     }
 
     override fun onViewRecycled(holder: ViewHolder) {
@@ -73,8 +107,154 @@ internal class ImageViewerAdapter(
         holder.imageLoadJob?.cancel()
         holder.imageLoadJob = null
         ++holder.bindingGeneration
+        boundHolders -= holder
+        disposeNativeViews(holder)
         resetImageViews(holder.binding, isLoading = false)
     }
+
+    fun setCurrentPosition(position: Int) {
+        currentPosition = position
+        updateActivePages()
+    }
+
+    fun setForeground(foreground: Boolean) {
+        this.foreground = foreground
+        updateActivePages()
+    }
+
+    fun close() {
+        foreground = false
+        boundHolders.toList().forEach { holder ->
+            holder.imageLoadJob?.cancel()
+            holder.imageLoadJob = null
+            disposeNativeViews(holder)
+        }
+        boundHolders.clear()
+    }
+
+    private fun updateActivePages() {
+        for (holder in boundHolders) {
+            val position = holder.bindingAdapterPosition
+            val isActive = foreground && position == currentPosition
+            holder.videoPlayer?.setActive(isActive)
+            val path = holder.path ?: continue
+            if (path.isCryptomatorPath && mimeTypeFor(path).isImage) {
+                if (isActive && holder.securePreview == null) {
+                    loadVaultImage(holder, path, holder.bindingGeneration)
+                } else if (!isActive) {
+                    holder.imageLoadJob?.cancel()
+                    holder.imageLoadJob = null
+                    closeSecurePreview(holder)
+                }
+            }
+        }
+    }
+
+    private fun mimeTypeFor(path: Path): MimeType =
+        mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())
+
+    private fun bindVideo(holder: ViewHolder, path: Path, mimeType: MimeType, generation: Int) {
+        val binding = holder.binding
+        val player = VideoPlaybackView(binding.root.context)
+        player.onPlaybackError = {
+            if (holder.isBoundTo(generation)) {
+                binding.errorText.text = binding.root.context.getString(R.string.video_preview_failed)
+                binding.errorText.isVisible = true
+            }
+        }
+        holder.videoPlayer = player
+        binding.videoContainer.addView(
+            player, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        binding.videoContainer.isVisible = true
+        holder.imageLoadJob = lifecycleOwner.lifecycleScope.launch {
+            val resolvedPath = try {
+                if (path.isCryptomatorPath) path else fileCache.resolve(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                e.printStackTrace()
+                if (holder.isBoundTo(generation)) showError(binding, e)
+                return@launch
+            }
+            if (holder.isBoundTo(generation)) player.open(resolvedPath, mimeType)
+        }
+        player.setActive(foreground && holder.bindingAdapterPosition == currentPosition)
+        binding.progress.isVisible = false
+        binding.image.isVisible = false
+        binding.largeImage.isVisible = false
+    }
+
+    private fun loadVaultImage(holder: ViewHolder, path: Path, generation: Int) {
+        if (!holder.isBoundTo(generation) || holder.securePreview != null || !foreground
+            || holder.bindingAdapterPosition != currentPosition) return
+        holder.imageLoadJob?.cancel()
+        holder.imageLoadJob = lifecycleOwner.lifecycleScope.launch {
+            val pendingRead = AtomicReference<org.deltavault.core.VaultSession.ReadFile?>()
+            val image = try {
+                runInterruptible(Dispatchers.IO) {
+                    CryptomatorFileSystemProvider.readVaultFile(path).also(pendingRead::set)
+                }
+            } catch (e: CancellationException) {
+                pendingRead.getAndSet(null)?.close()
+                throw e
+            } catch (e: Exception) {
+                pendingRead.getAndSet(null)?.close()
+                currentCoroutineContext().ensureActive()
+                e.printStackTrace()
+                if (holder.isBoundTo(generation)) showError(holder.binding, e)
+                return@launch
+            }
+            if (!holder.isBoundTo(generation) || !foreground || holder.bindingAdapterPosition != currentPosition) {
+                pendingRead.getAndSet(null)?.close() ?: image.close()
+                return@launch
+            }
+            try {
+                val activity = holder.binding.root.context as Activity
+                val preview = SecureImagePreview(activity, image, path.fileName.toString()) {
+                    if (holder.isBoundTo(generation)) {
+                        showError(holder.binding, IllegalStateException(activity.getString(R.string.cryptomator_preview_failed)))
+                    }
+                }
+                pendingRead.set(null)
+                holder.securePreview = preview
+                holder.binding.secureImageContainer.removeAllViews()
+                holder.binding.secureImageContainer.addView(
+                    preview.view,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+                holder.binding.secureImageContainer.isVisible = true
+                holder.binding.progress.isVisible = false
+            } catch (e: Exception) {
+                e.printStackTrace()
+                pendingRead.getAndSet(null)?.close() ?: image.close()
+                if (holder.isBoundTo(generation)) showError(holder.binding, e)
+            }
+        }
+    }
+
+    private fun closeSecurePreview(holder: ViewHolder) {
+        val preview = holder.securePreview ?: return
+        holder.securePreview = null
+        holder.binding.secureImageContainer.removeAllViews()
+        holder.binding.secureImageContainer.isVisible = false
+        preview.setForeground(false)
+        preview.close()
+    }
+
+    private fun disposeNativeViews(holder: ViewHolder) {
+        closeSecurePreview(holder)
+        holder.videoPlayer?.let { player ->
+            player.onPlaybackError = null
+            player.clearSource()
+            holder.binding.videoContainer.removeView(player)
+        }
+        holder.videoPlayer = null
+    }
+
+    private fun contextMessage(binding: ImageViewerItemBinding, id: Int): String =
+        binding.root.context.getString(id)
 
     private fun resetImageViews(binding: ImageViewerItemBinding, isLoading: Boolean) {
         binding.image.dispose()
@@ -90,6 +270,10 @@ internal class ImageViewerAdapter(
         binding.errorText.text = null
         binding.image.isVisible = false
         binding.largeImage.isVisible = false
+        binding.videoContainer.isVisible = false
+        binding.videoContainer.removeAllViews()
+        binding.secureImageContainer.isVisible = false
+        binding.secureImageContainer.removeAllViews()
         binding.image.alpha = 1f
         binding.largeImage.alpha = 1f
     }
@@ -138,6 +322,8 @@ internal class ImageViewerAdapter(
         if (!imageInfo.shouldUseLargeImageView) {
             binding.image.apply {
                 isVisible = true
+                val maximumScale = ImageZoomSettings.maximumScale()
+                setScaleLevels(1f, min(1.75f, maximumScale), maximumScale)
                 load(path to imageInfo.attributes) {
                     size(Size.ORIGINAL)
                     fadeIn(context.shortAnimTime)
@@ -165,7 +351,9 @@ internal class ImageViewerAdapter(
                 setOnImageEventListener(object : DefaultOnImageEventListener() {
                     override fun onReady() {
                         if (holder.isBoundTo(generation)) {
-                            setDoubleTapZoomScale(binding.largeImage.cropScale)
+                            val maximumScale = minScale * ImageZoomSettings.maximumScale()
+                            maxScale = maximumScale
+                            setDoubleTapZoomScale(binding.largeImage.cropScale.coerceAtMost(maximumScale))
                             binding.progress.fadeOutUnsafe()
                             binding.largeImage.fadeInUnsafe(true)
                         }
@@ -223,6 +411,8 @@ internal class ImageViewerAdapter(
         binding.errorText.fadeInUnsafe(true)
         binding.image.isVisible = false
         binding.largeImage.isVisible = false
+        binding.videoContainer.isVisible = false
+        binding.secureImageContainer.isVisible = false
     }
 
     companion object {
@@ -233,6 +423,9 @@ internal class ImageViewerAdapter(
     class ViewHolder(val binding: ImageViewerItemBinding) : RecyclerView.ViewHolder(binding.root) {
         internal var imageLoadJob: Job? = null
         internal var bindingGeneration = 0
+        internal var path: Path? = null
+        internal var videoPlayer: VideoPlaybackView? = null
+        internal var securePreview: SecureImagePreview? = null
 
         internal fun isBoundTo(generation: Int): Boolean = bindingGeneration == generation
     }

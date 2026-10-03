@@ -186,4 +186,9 @@ object Settings {
         R.string.pref_key_show_cryptomator_thumbnail,
         R.bool.pref_default_value_show_cryptomator_thumbnail
     )
+
+    val MEDIA_VIEWER_INCLUDE_VIDEOS: SettingLiveData<Boolean> = BooleanSettingLiveData(
+        R.string.pref_key_media_viewer_include_videos,
+        R.bool.pref_default_value_media_viewer_include_videos
+    )
 }

@@ -1,6 +1,6 @@
 # Cryptomator vault support
 
-Material Files recognizes Cryptomator vault markers and opens the vault in a dedicated, non-exported screen rather than showing its ciphertext layout as an ordinary folder.
+Material Files recognizes Cryptomator vault markers and opens an authenticated view of the vault in the file panes. The encrypted layout stays hidden until explicitly opened as an ordinary folder.
 
 Vault access requires Android 8.0 (API 26) or newer. The app itself continues to support its existing lower minimum SDK; older Android releases do not enable this feature.
 
@@ -10,7 +10,11 @@ Open a detected vault root in Material Files. The first time a local external-st
 
 Use **Import file** to encrypt a selected file into the current vault folder. If the app locks while the system file picker is open, it asks for the password again and resumes the import into the folder you originally selected. **Auto-lock settings** lets you lock immediately or after 15, 30, 60, 120, or 300 seconds in the background. Manual lock and background lock revoke open streams and clear decrypted screen contents. Use **Return to file panes**, or Back at the vault root, to return to ordinary folders while retaining the session in process memory. Reopening that vault restores its navigation without another password prompt. Pane switching and in-app image/video previews do not start the background deadline. Leaving Material Files (including opening an external viewer with **Open with**) does. Closing the process or recreating the vault screen without its explicit return action requires unlocking again; sessions and decrypted navigation are never serialized in pane state.
 
-The in-app viewer supports UTF-8 text up to 1 MiB, PNG/JPEG/WebP/AVIF images up to 16 MiB, and PDF files up to 256 MiB. Image and PDF parsing runs in a keyless isolated Android process; the viewer receives only bounded rendered bitmaps. PDF controls let you move between pages and zoom images or pages. Imports are limited to 16 MiB; each directory listing is limited to 10,000 entries. Text files can be created or edited, and folders can be created. Other file types stay encrypted in the vault and are not passed to another app.
+The in-app viewer supports UTF-8 text up to 1 MiB, PNG/JPEG/WebP/AVIF images up to 16 MiB, PDF files up to 256 MiB, and videos supported by libVLC. Image and PDF parsing runs in a keyless isolated Android process; the viewer receives only bounded rendered bitmaps. Video decoding uses libVLC in the app process, reading an authenticated, seekable, private descriptor without writing a decrypted file. Only the selected video page plays; leaving the page or backgrounding the viewer releases the decoder and descriptor. Locking the vault closes the viewer and revokes its source.
+
+Images and videos have separate swipe lists by default. Enable **Include videos while browsing images** in Settings to put them in the same list, preserving the file pane's sort order. Video controls support play/pause and seeking; pinch to enlarge the video and drag to pan. **Maximum image zoom** selects a limit of 2×, 4×, 8×, 16×, or 32× relative to the size fitted to the screen, including vault images. The default is 8×. PDF controls let you move between pages and zoom images or pages. Imports are limited to 16 MiB; each directory listing is limited to 10,000 entries. Text files can be created or edited, and folders can be created. Other file types stay encrypted in the vault and are not passed to another app.
+
+The vault item's three-dot menu also offers **Open as ordinary folder**. Confirming its warning displays the encrypted files without unlocking or decrypting them. This permission is temporary and applies to that pane and vault only; re-entering after leaving requires confirmation again. Changes to encrypted files can damage the vault. A separate warning appears before deleting, editing, moving, renaming, or writing into this encrypted layout, and cancelling leaves the requested operation unapplied. This does not authorize copying decrypted vault content into ordinary files.
 
 ## Create and encrypt folders
 
@@ -30,7 +34,7 @@ The integration reuses the existing SAF adapter and passes opaque document IDs t
 
 Do not modify the vault concurrently from another app or device while Material Files is writing to it. SAF providers do not expose atomic compare-and-swap writes, so an external writer can race an app update even though the integration stages and verifies ciphertext.
 
-Only Cryptomator format 8 password vaults are supported. The supported authenticated cipher combinations are `SIV_GCM` and `SIV_CTRMAC`. Legacy formats, Hub-key vaults, network/WebDAV vaults, and video playback are not supported by this integration.
+Only Cryptomator format 8 password vaults are supported. The supported authenticated cipher combinations are `SIV_GCM` and `SIV_CTRMAC`. Legacy formats, Hub-key vaults, and network/WebDAV vaults are not supported by this integration.
 
 AVIF uses the bundled libavif Android decoder with dav1d and libyuv. The native dependency's license inventory, component notices, libyuv patent grant, and NDK cpufeatures notice are bundled under `app/src/main/assets/licenses/` and listed in the app's license dialog.
 

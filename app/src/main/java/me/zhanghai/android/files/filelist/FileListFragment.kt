@@ -60,7 +60,6 @@ import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
-import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
@@ -85,6 +84,7 @@ import me.zhanghai.android.files.file.extension
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.isApk
 import me.zhanghai.android.files.file.isImage
+import me.zhanghai.android.files.file.isVideo
 import me.zhanghai.android.files.filejob.FileJobService
 import me.zhanghai.android.files.filelist.FileSortOptions.By
 import me.zhanghai.android.files.filelist.FileSortOptions.Order
@@ -148,6 +148,7 @@ import me.zhanghai.android.files.util.valueCompat
 import me.zhanghai.android.files.util.viewModels
 import me.zhanghai.android.files.util.withChooser
 import me.zhanghai.android.files.viewer.image.ImageViewerActivity
+import me.zhanghai.android.files.viewer.image.MediaViewerPolicy
 
 class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.Listener,
     ConfirmReplaceFileDialogFragment.Listener, OpenApkDialogFragment.Listener,
@@ -1518,30 +1519,24 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun openFileWithIntent(file: FileItem, withChooser: Boolean) {
         val path = file.path
         val mimeType = file.mimeType
-        if (path.isCryptomatorPath) {
-            if (VideoPreviewActivity.isSupported(path, mimeType)) {
-                startActivitySafe(VideoPreviewActivity.createIntent(requireContext(), path, mimeType))
-            } else {
-                me.zhanghai.android.files.cryptomator.CryptomatorFileDialogFragment.show(this, path)
-            }
+        if (path.isCryptomatorContentPath && !path.isCryptomatorPath) {
+            showToast(R.string.cryptomator_operation_unsupported)
             return
         }
-        if (!withChooser && !path.isArchivePath &&
-            CryptomatorSessions.hasUnlockedSessions(requireActivity().application)) {
-            if (VideoPreviewActivity.isSupported(path, mimeType)) {
-                startActivitySafe(VideoPreviewActivity.createIntent(requireContext(), path, mimeType))
-                return
-            }
-            if (mimeType.isImage) {
-                val intent = path.fileProviderUri.createViewIntent(mimeType)
-                    .setClass(requireContext(), ImageViewerActivity::class.java)
-                    .apply {
-                        extraPath = path
-                        maybeAddImageViewerActivityExtras(this, path, mimeType)
-                    }
-                startActivitySafe(intent)
-                return
-            }
+        if ((mimeType.isImage || mimeType.isVideo) && (!withChooser || path.isCryptomatorPath)) {
+            val intent = Intent(requireContext(), ImageViewerActivity::class.java)
+                .setAction(Intent.ACTION_VIEW)
+                .setType(mimeType.value)
+                .apply {
+                    extraPath = path
+                    maybeAddImageViewerActivityExtras(this, path, mimeType)
+                }
+            startActivitySafe(intent)
+            return
+        }
+        if (path.isCryptomatorPath) {
+            me.zhanghai.android.files.cryptomator.CryptomatorFileDialogFragment.show(this, path)
+            return
         }
         if (path.isArchivePath) {
             val imageViewerExtras = if (mimeType.isImage) {
@@ -1580,16 +1575,21 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun maybeAddImageViewerActivityExtras(intent: Intent, path: Path, mimeType: MimeType) {
-        if (!mimeType.isImage) {
+        if (!mimeType.isImage && !mimeType.isVideo) {
             return
         }
+        val combineImagesAndVideos = Settings.MEDIA_VIEWER_INCLUDE_VIDEOS.valueCompat
         var paths = mutableListOf<Path>()
+        var mimeTypes = mutableListOf<String>()
         // We need the ordered list from our adapter instead of the list from FileListLiveData.
         for (index in 0..<adapter.itemCount) {
             val file = adapter.getItem(index)
             val filePath = file.path
-            if (file.mimeType.isImage || filePath == path) {
+            if (filePath == path || MediaViewerPolicy.includes(
+                    file.mimeType, mimeType, combineImagesAndVideos
+                )) {
                 paths.add(filePath)
+                mimeTypes.add(if (filePath == path) mimeType.value else file.mimeType.value)
             }
         }
         var position = paths.indexOf(path)
@@ -1601,9 +1601,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             val start = (position - IMAGE_VIEWER_ACTIVITY_PATH_LIST_SIZE_MAX / 2)
                 .coerceIn(0, paths.size - IMAGE_VIEWER_ACTIVITY_PATH_LIST_SIZE_MAX)
             paths = paths.subList(start, start + IMAGE_VIEWER_ACTIVITY_PATH_LIST_SIZE_MAX)
+            mimeTypes = mimeTypes.subList(start, start + IMAGE_VIEWER_ACTIVITY_PATH_LIST_SIZE_MAX)
             position -= start
         }
-        ImageViewerActivity.putExtras(intent, paths, position)
+        ImageViewerActivity.putExtras(intent, paths, position, mimeTypes)
     }
 
     override fun cutFile(file: FileItem) {

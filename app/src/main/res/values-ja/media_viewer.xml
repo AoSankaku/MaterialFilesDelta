@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_media_viewer_title">メディアビューアー</string>
+    <string name="settings_media_viewer_include_videos_title">画像の閲覧中に動画も表示</string>
+    <string name="settings_media_viewer_include_videos_summary">対応する画像と動画を同じスワイプ可能なギャラリーに表示します</string>
+    <string name="video_preview_play">再生</string>
+    <string name="video_preview_pause">一時停止</string>
+    <string name="video_preview_failed">この動画を再生できません。</string>
+</resources>

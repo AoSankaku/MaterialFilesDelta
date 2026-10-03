@@ -22,6 +22,11 @@ import org.cryptomator.cryptolib.common.EncryptingReadableByteChannel;
 import org.deltavault.core.RemoteStore;
 import org.deltavault.core.VaultSession;
 import org.deltavault.core.VaultStream;
+import org.videolan.libvlc.LibVLC;
+import org.videolan.libvlc.Media;
+import org.videolan.libvlc.MediaPlayer;
+import org.videolan.libvlc.util.VLCVideoLayout;
+import me.zhanghai.android.files.viewer.video.VideoPlaybackView;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -43,7 +48,7 @@ import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Real platform PDF / libavif decoding through an authenticated, private RAM descriptor. */
+/** Real PDF, image, and libVLC decoding through authenticated, private descriptors. */
 public final class CryptomatorNativePreviewTest extends InstrumentationTestCase {
     private static final int FIXTURE_GREEN = Color.rgb(20, 170, 40);
     private static final int FIXTURE_RED = Color.rgb(230, 26, 26);
@@ -136,6 +141,203 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
         activity = (CryptomatorActivity) getInstrumentation().startActivitySync(intent);
         fixture = new Fixture(getInstrumentation().getContext());
         setField(activity, "session", fixture.session);
+    }
+
+    public void testLibVlcPlaysAndSeeksEncryptedVideoWithoutPlaintextFiles() throws Exception {
+        start();
+        AtomicReference<LibVLC> library = new AtomicReference<>();
+        AtomicReference<MediaPlayer> player = new AtomicReference<>();
+        AtomicReference<SecureVideoSource> source = new AtomicReference<>();
+        AtomicReference<AlertDialog> dialog = new AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean videoOutput = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean();
+        VaultStream stream = fixture.session.openStream(fixture.nodes.get("outside-preview.mp4"));
+        try {
+            getInstrumentation().runOnMainSync(() -> {
+                library.set(new LibVLC(activity, new java.util.ArrayList<>(List.of("--no-video-title-show", "--no-audio"))));
+                player.set(new MediaPlayer(library.get()));
+                VLCVideoLayout layout = new VLCVideoLayout(activity);
+                AlertDialog window = new AlertDialog.Builder(activity).setView(layout).create();
+                dialog.set(window);
+                window.show();
+                window.getWindow().setLayout(-1, -1);
+                window.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                player.get().attachViews(layout, null, false, true);
+                player.get().setEventListener(event -> {
+                    if (event.type == MediaPlayer.Event.Vout && event.getVoutCount() > 0) videoOutput.set(true);
+                    if (event.type == MediaPlayer.Event.EncounteredError) failed.set(true);
+                });
+            });
+            Map<String, String> baseline = snapshot(activity);
+            source.set(new SecureVideoSource(activity, stream));
+            getInstrumentation().runOnMainSync(() -> {
+                Media media = new Media(library.get(), source.get().getDescriptor().getFileDescriptor());
+                media.addOption(":input-repeat=-1");
+                player.get().setMedia(media);
+                media.release();
+                player.get().play();
+            });
+            await("libVLC did not decode the authenticated video stream", () -> videoOutput.get() || failed.get());
+            assertFalse("libVLC failed to decode vault video", failed.get());
+            java.util.concurrent.atomic.AtomicBoolean seekable = new java.util.concurrent.atomic.AtomicBoolean();
+            await("vault video did not become seekable", () -> {
+                getInstrumentation().runOnMainSync(() -> seekable.set(player.get().isSeekable() && player.get().getLength() > 0));
+                return seekable.get();
+            });
+            AtomicReference<Long> seekTarget = new AtomicReference<>();
+            getInstrumentation().runOnMainSync(() -> {
+                player.get().pause();
+                seekTarget.set(player.get().getLength() / 2);
+                player.get().setTime(seekTarget.get());
+            });
+            java.util.concurrent.atomic.AtomicBoolean sought = new java.util.concurrent.atomic.AtomicBoolean();
+            await("libVLC could not seek the vault descriptor", () -> {
+                getInstrumentation().runOnMainSync(() -> sought.set(Math.abs(player.get().getTime() - seekTarget.get()) < 300));
+                return sought.get();
+            });
+            assertEquals("vault video persisted plaintext app files", baseline, snapshot(activity));
+            fixture.session.close();
+            try { stream.size(); fail("locked video stream remained readable"); }
+            catch (IOException expected) { }
+            source.get().close();
+            PreviewSource proxy = (PreviewSource) field(source.get(), "source");
+            ProxyFileDescriptorCallback callback = (ProxyFileDescriptorCallback) field(proxy, "callback");
+            byte[] output = new byte[16];
+            Arrays.fill(output, (byte) 0x7d);
+            try { callback.onRead(0, output.length, output); fail("closed video returned plaintext"); }
+            catch (ErrnoException expected) { assertEquals(OsConstants.EBADF, expected.errno); }
+            assertAllZero("revoked video read retained plaintext", output);
+        } finally {
+            getInstrumentation().runOnMainSync(() -> {
+                if (player.get() != null) {
+                    player.get().setEventListener(null);
+                    player.get().stop();
+                    player.get().detachViews();
+                    player.get().release();
+                }
+                if (dialog.get() != null) dialog.get().dismiss();
+                if (library.get() != null) library.get().release();
+            });
+            if (source.get() != null) source.get().close();
+            stream.close();
+            finish();
+        }
+    }
+
+    public void testOrdinaryVideoPinchAndBackgroundRelease() throws Exception {
+        start();
+        File ordinary = new File(activity.getFilesDir(), "native-libvlc-test.mp4");
+        AtomicReference<VideoPlaybackView> video = new AtomicReference<>();
+        AtomicReference<AlertDialog> dialog = new AtomicReference<>();
+        try {
+            try (InputStream input = getInstrumentation().getContext().getAssets().open("outside-preview.mp4");
+                 java.io.OutputStream output = new java.io.FileOutputStream(ordinary)) {
+                byte[] buffer = new byte[4096];
+                int count;
+                while ((count = input.read(buffer)) >= 0) output.write(buffer, 0, count);
+            }
+            getInstrumentation().runOnMainSync(() -> {
+                VideoPlaybackView view = new VideoPlaybackView(activity);
+                video.set(view);
+                AlertDialog window = new AlertDialog.Builder(activity).setView(view).create();
+                dialog.set(window);
+                window.show();
+                window.getWindow().setLayout(-1, -1);
+                view.open(java8.nio.file.Paths.get(ordinary.getAbsolutePath()));
+                view.setActive(true);
+            });
+            java.util.concurrent.atomic.AtomicBoolean playing = new java.util.concurrent.atomic.AtomicBoolean();
+            await("ordinary libVLC video did not play", () -> {
+                getInstrumentation().runOnMainSync(() -> playing.set(video.get().isPlaying()));
+                return playing.get();
+            });
+            java.util.concurrent.atomic.AtomicBoolean laidOut = new java.util.concurrent.atomic.AtomicBoolean();
+            await("video TextureView was not laid out", () -> {
+                getInstrumentation().runOnMainSync(() -> {
+                    android.view.TextureView texture = findTexture(video.get());
+                    laidOut.set(texture != null && texture.getWidth() > 0 && texture.getHeight() > 0);
+                });
+                return laidOut.get();
+            });
+            AtomicReference<Throwable> gestureFailure = new AtomicReference<>();
+            getInstrumentation().runOnMainSync(() -> {
+                try {
+                    android.view.TextureView texture = findTexture(video.get());
+                    assertNotNull("video must use a TextureView for pinch zoom", texture);
+                    long down = SystemClock.uptimeMillis();
+                    float x = texture.getWidth() / 2f;
+                    float y = texture.getHeight() / 2f;
+                    float initial = texture.getWidth() * 0.2f;
+                    sendTouch(texture, down, down, android.view.MotionEvent.ACTION_DOWN, x - initial, y, 0, 0, false);
+                    sendTouch(texture, down, down + 20,
+                            android.view.MotionEvent.ACTION_POINTER_DOWN | (1 << android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                            x - initial, y, x + initial, y, true);
+                    sendTouch(texture, down, down + 80, android.view.MotionEvent.ACTION_MOVE,
+                            x - texture.getWidth() * 0.3f, y, x + texture.getWidth() * 0.3f, y, true);
+                    sendTouch(texture, down, down + 140, android.view.MotionEvent.ACTION_MOVE,
+                            x - texture.getWidth() * 0.4f, y, x + texture.getWidth() * 0.4f, y, true);
+                    float enlarged = texture.getWidth() * 0.45f;
+                    sendTouch(texture, down, down + 180, android.view.MotionEvent.ACTION_MOVE,
+                            x - enlarged, y, x + enlarged, y, true);
+                    sendTouch(texture, down, down + 200,
+                            android.view.MotionEvent.ACTION_POINTER_UP | (1 << android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                            x - enlarged, y, x + enlarged, y, true);
+                    sendTouch(texture, down, down + 220, android.view.MotionEvent.ACTION_UP, x - enlarged, y, 0, 0, false);
+                    assertNotNull("TextureView touch listener was not installed", field(video.get(), "textureView"));
+                    assertTrue("pinch did not enlarge video (width=" + texture.getWidth() + ")",
+                            ((Float) field(video.get(), "zoomScale")) > 1f);
+                    Object descriptor = field(video.get(), "sourceDescriptor");
+                    assertNotNull(descriptor);
+                    video.get().setActive(false);
+                    assertNull("background page retained a decoder", field(video.get(), "mediaPlayer"));
+                    assertNull("background page retained a source", field(video.get(), "sourceDescriptor"));
+                    try {
+                        ((android.os.ParcelFileDescriptor) descriptor).getFd();
+                        fail("background source descriptor remained open");
+                    } catch (IllegalStateException expected) { }
+                } catch (Throwable failure) { gestureFailure.set(failure); }
+            });
+            if (gestureFailure.get() instanceof Error error) throw error;
+            if (gestureFailure.get() instanceof Exception exception) throw exception;
+        } finally {
+            getInstrumentation().runOnMainSync(() -> {
+                if (video.get() != null) video.get().releasePlayback();
+                if (dialog.get() != null) dialog.get().dismiss();
+            });
+            ordinary.delete();
+            finish();
+        }
+    }
+
+    private static android.view.TextureView findTexture(android.view.View view) {
+        if (view instanceof android.view.TextureView texture) return texture;
+        if (view instanceof android.view.ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                android.view.TextureView texture = findTexture(group.getChildAt(i));
+                if (texture != null) return texture;
+            }
+        }
+        return null;
+    }
+
+    private static void sendTouch(android.view.TextureView view, long down, long time, int action,
+                                  float firstX, float firstY, float secondX, float secondY, boolean twoPointers) {
+        int count = twoPointers ? 2 : 1;
+        android.view.MotionEvent.PointerProperties[] properties = new android.view.MotionEvent.PointerProperties[count];
+        android.view.MotionEvent.PointerCoords[] coordinates = new android.view.MotionEvent.PointerCoords[count];
+        for (int i = 0; i < count; i++) {
+            properties[i] = new android.view.MotionEvent.PointerProperties();
+            properties[i].id = i;
+            properties[i].toolType = android.view.MotionEvent.TOOL_TYPE_FINGER;
+            coordinates[i] = new android.view.MotionEvent.PointerCoords();
+            coordinates[i].x = i == 0 ? firstX : secondX;
+            coordinates[i].y = i == 0 ? firstY : secondY;
+            coordinates[i].pressure = 1f;
+            coordinates[i].size = 1f;
+        }
+        android.view.MotionEvent event = android.view.MotionEvent.obtain(down, time, action, count,
+                properties, coordinates, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+        try { view.dispatchTouchEvent(event); } finally { event.recycle(); }
     }
 
     private Handle open(String name) throws Exception {
@@ -308,7 +510,7 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
         final Map<String, VaultSession.Node> nodes = new LinkedHashMap<>();
 
         Fixture(Context context) throws Exception {
-            for (String name : new String[] {"image.png", "image.jpg", "image.webp", "image.avif", "pages.pdf", "broken.avif", "broken.pdf"}) {
+            for (String name : new String[] {"image.png", "image.jpg", "image.webp", "image.avif", "pages.pdf", "broken.avif", "broken.pdf", "outside-preview.mp4"}) {
                 byte[] clear;
                 if (name.startsWith("broken")) clear = new byte[] {1, 2, 3, 4, 5, 6, 7};
                 else try (InputStream input = context.getAssets().open(name)) { clear = readSmallAsset(input); }

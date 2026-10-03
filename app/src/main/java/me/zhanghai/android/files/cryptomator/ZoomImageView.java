@@ -13,7 +13,7 @@ import android.view.View;
 
 /** RAM-only, non-saveable image surface with pinch zoom, panning and double-tap reset. */
 final class ZoomImageView extends View {
-    private static final float MAX_SCALE = 8f;
+    private final float maximumScale;
     private final Matrix matrix = new Matrix();
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private final float[] values = new float[9];
@@ -26,6 +26,7 @@ final class ZoomImageView extends View {
 
     ZoomImageView(Context context) {
         super(context);
+        maximumScale = me.zhanghai.android.files.settings.ImageZoomSettings.maximumScale();
         setBackgroundColor(Color.BLACK);
         setSaveEnabled(false);
         setFocusable(true);
@@ -51,7 +52,7 @@ final class ZoomImageView extends View {
             @Override public boolean onDoubleTap(MotionEvent event) {
                 if (image == null) return true;
                 if (scale > fitScale * 1.05f) fitImage();
-                else applyScale(Math.min(2f, MAX_SCALE), event.getX(), event.getY());
+                else applyScale(Math.min(2f, maximumScale), event.getX(), event.getY());
                 return true;
             }
         });
@@ -82,6 +83,9 @@ final class ZoomImageView extends View {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (getParent() != null && (event.getPointerCount() > 1 || scale > fitScale * 1.001f)) {
+            getParent().requestDisallowInterceptTouchEvent(true);
+        }
         boolean scaleHandled = scaleDetector.onTouchEvent(event);
         boolean gestureHandled = gestureDetector.onTouchEvent(event);
         if (event.getActionMasked() == MotionEvent.ACTION_UP) {
@@ -89,6 +93,10 @@ final class ZoomImageView extends View {
             pinching = false;
         } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
             pinching = false;
+        }
+        if (getParent() != null && (event.getActionMasked() == MotionEvent.ACTION_UP
+                || event.getActionMasked() == MotionEvent.ACTION_CANCEL)) {
+            getParent().requestDisallowInterceptTouchEvent(false);
         }
         return scaleHandled || gestureHandled || pinching || super.onTouchEvent(event);
     }
@@ -114,7 +122,7 @@ final class ZoomImageView extends View {
 
     private void applyScale(float factor, float focusX, float focusY) {
         if (image == null || !Float.isFinite(factor) || factor <= 0f) return;
-        float next = Math.max(fitScale, Math.min(fitScale * MAX_SCALE, scale * factor));
+        float next = Math.max(fitScale, Math.min(fitScale * maximumScale, scale * factor));
         float applied = next / scale;
         if (!Float.isFinite(applied) || applied <= 0f) return;
         matrix.postScale(applied, applied, focusX, focusY);

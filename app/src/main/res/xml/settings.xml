@@ -118,4 +118,21 @@
             android:summary="@string/settings_show_cryptomator_thumbnail_summary"
             android:defaultValue="@bool/pref_default_value_show_cryptomator_thumbnail" />
     </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/settings_media_viewer_title">
+        <rikka.preference.SimpleMenuPreference
+            android:key="@string/pref_key_image_maximum_scale"
+            android:title="@string/settings_image_maximum_scale_title"
+            android:summary="@string/settings_image_maximum_scale_summary"
+            android:defaultValue="@string/pref_default_value_image_maximum_scale"
+            android:entries="@array/settings_image_maximum_scale_entries"
+            android:entryValues="@array/pref_entry_values_image_maximum_scale"
+            app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_media_viewer_include_videos"
+            android:title="@string/settings_media_viewer_include_videos_title"
+            android:summary="@string/settings_media_viewer_include_videos_summary"
+            android:defaultValue="@bool/pref_default_value_media_viewer_include_videos" />
+    </PreferenceCategory>
 </PreferenceScreen>

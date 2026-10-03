@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_image_maximum_scale_title">画像の最大拡大倍率</string>
+    <string name="settings_image_maximum_scale_summary">画面に収まる大きさを基準とした倍率です。vault 内の画像にも適用されます</string>
+</resources>

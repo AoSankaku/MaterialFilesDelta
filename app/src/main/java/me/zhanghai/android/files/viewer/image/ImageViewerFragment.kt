@@ -29,9 +29,14 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.databinding.ImageViewerFragmentBinding
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.file.guessFromPath
+import me.zhanghai.android.files.file.MimeType
+import me.zhanghai.android.files.file.isVideo
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.delete
 import me.zhanghai.android.files.ui.DepthPageTransformer
@@ -40,6 +45,7 @@ import me.zhanghai.android.files.util.ParcelableListParceler
 import me.zhanghai.android.files.util.ParcelableState
 import me.zhanghai.android.files.util.args
 import me.zhanghai.android.files.util.createSendImageIntent
+import me.zhanghai.android.files.util.createSendStreamIntent
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.util.finish
@@ -54,9 +60,9 @@ import java.io.IOException
 
 class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     private val args by args<Args>()
-    private val argsPaths by lazy { args.intent.extraPathList }
 
     private lateinit var paths: MutableList<Path>
+    private var mimeTypesByPath: Map<Path, MimeType> = emptyMap()
 
     private lateinit var binding: ImageViewerFragmentBinding
 
@@ -65,13 +71,43 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     private lateinit var adapter: ImageViewerAdapter
 
     private lateinit var fileCache: ImageViewerFileCache
+    private var lockListenerRegistered = false
+
+    private val hasVaultPaths: Boolean
+        get() = paths.any { it.isCryptomatorPath }
+
+    private val lockListener = Runnable {
+        if (isAdded) {
+            if (::adapter.isInitialized) adapter.close()
+            paths.clear()
+            args.intent.extraPathList = emptyList()
+            requireActivity().intent.extraPathList = emptyList()
+            arguments?.clear()
+            if (::binding.isInitialized) binding.toolbar.subtitle = null
+            requireActivity().finish()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        paths = (savedInstanceState?.getState<State>()?.paths ?: argsPaths).toMutableList()
-        if (paths.any { it.isCryptomatorContentPath }) {
+        paths = try {
+            (savedInstanceState?.getState<State>()?.paths ?: args.intent.extraPathList).toMutableList()
+        } catch (e: RuntimeException) {
+            // A Cryptomator path URI stops resolving as soon as its mount is locked or the
+            // process is restored without the in-memory vault session.
+            e.printStackTrace()
+            mutableListOf()
+        }
+        mimeTypesByPath = MediaViewerPolicy.mimeTypes(
+            paths,
+            ImageViewerActivity.mimeTypesFrom(args.intent),
+            args.position,
+            args.intent.type
+        )
+        if (paths.any { it.isCryptomatorContentPath && !it.isCryptomatorPath }) {
             paths.clear()
+            mimeTypesByPath = emptyMap()
             requireActivity().finish()
         }
 
@@ -115,7 +151,13 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         // This will set up window flags.
         systemUiHelper.show()
         fileCache = ImageViewerFileCache(requireContext())
-        adapter = ImageViewerAdapter(viewLifecycleOwner, fileCache) { systemUiHelper.toggle() }.apply {
+        adapter = ImageViewerAdapter(
+            viewLifecycleOwner,
+            fileCache,
+            mimeTypesByPath,
+            { systemUiHelper.toggle() },
+            args.position
+        ).apply {
             replace(paths)
         }
         binding.viewPager.apply {
@@ -127,10 +169,15 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             setPageTransformer(DepthPageTransformer)
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
+                    this@ImageViewerFragment.adapter.setCurrentPosition(position)
                     updateTitle()
                     activity.invalidateOptionsMenu()
                 }
             })
+        }
+        if (hasVaultPaths) {
+            CryptomatorSessions.forApplication(requireActivity().application).addLockListener(lockListener)
+            lockListenerRegistered = true
         }
     }
 
@@ -149,7 +196,26 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
-        outState.putState(State(paths))
+        if (!hasVaultPaths) outState.putState(State(paths))
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::adapter.isInitialized) adapter.setForeground(true)
+    }
+
+    override fun onStop() {
+        if (::adapter.isInitialized) adapter.setForeground(false)
+        super.onStop()
+    }
+
+    override fun onDestroyView() {
+        if (lockListenerRegistered && isAdded) {
+            CryptomatorSessions.forApplication(requireActivity().application).removeLockListener(lockListener)
+            lockListenerRegistered = false
+        }
+        if (::adapter.isInitialized) adapter.close()
+        super.onDestroyView()
     }
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
@@ -163,6 +229,8 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
 
         menu.findItem(R.id.action_delete)?.isVisible = paths.isNotEmpty()
             && !currentPath.isArchivePath
+        menu.findItem(R.id.action_share)?.isVisible = paths.isNotEmpty()
+            && !currentPath.isCryptomatorContentPath
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
@@ -209,6 +277,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             return
         }
         paths.removeAll(listOf(path))
+        mimeTypesByPath = mimeTypesByPath - path
         if (paths.isEmpty()) {
             finish()
             return
@@ -251,7 +320,13 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
                 showToast(e.toString())
                 return@launch
             }
-            val intent = resolvedPath.fileProviderUri.createSendImageIntent()
+            val mimeType = mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())
+            val sendIntent = if (mimeType.isVideo) {
+                resolvedPath.fileProviderUri.createSendStreamIntent(mimeType)
+            } else {
+                resolvedPath.fileProviderUri.createSendImageIntent()
+            }
+            val intent = sendIntent
                 .apply { extraPath = resolvedPath }
                 .withChooser()
             startActivitySafe(intent)

@@ -233,9 +233,9 @@ public final class NativeSessionScenario {
         AtomicBoolean observedPlayback = new AtomicBoolean();
         while (SystemClock.elapsedRealtime() < deadline) {
             runOnMain(instrumentation, () -> {
-                if (!Boolean.TRUE.equals(getField(activity, "prepared"))) return;
-                Object video = getField(activity, "videoView");
-                if (video instanceof android.widget.VideoView && ((android.widget.VideoView) video).isPlaying()) {
+                Object video = getField(activity, "playerView");
+                if (video instanceof me.zhanghai.android.files.viewer.video.VideoPlaybackView
+                        && ((me.zhanghai.android.files.viewer.video.VideoPlaybackView) video).isPlaying()) {
                     observedPlayback.set(true);
                 }
             });

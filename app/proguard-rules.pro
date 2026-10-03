@@ -61,3 +61,6 @@
 
 # libavif JNI resolves decoder classes and Info fields by their original names.
 -keep class org.aomedia.avif.android.** { *; }
+
+# libVLC's AAR has no consumer rules; JNI resolves its classes, callbacks, and fields by name.
+-keep class org.videolan.libvlc.** { *; }

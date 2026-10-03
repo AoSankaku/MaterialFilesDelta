@@ -13,6 +13,7 @@ import org.cryptomator.cryptolib.common.MasterkeyFileAccess;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.nio.channels.ReadableByteChannel;
@@ -22,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Base64;
 import javax.security.auth.DestroyFailedException;
 import javax.security.auth.Destroyable;
 import java.text.Normalizer;
@@ -328,20 +330,24 @@ public final class VaultSession implements AutoCloseable {
 			WipingCryptomatorEncryptingChannel encrypted = WipingCryptomatorEncryptingChannel.create(this, plainChannel, cryptor);
 			try (ExpectedLengthChannel ciphertext = new ExpectedLengthChannel(encrypted, expectedCiphertextSize)) {
 				if (entryName.endsWith(".c9r")) {
+					ensureStreamNotInterrupted();
 					store.putStream(parentPath + "/" + entryName, ciphertext, expectedCiphertextSize);
 				} else {
 					String stagePath = createUploadStage(parentPath);
 					byte[] nameBytes = encryptedFullName.getBytes(StandardCharsets.UTF_8);
 					try {
 						store.put(stagePath + "/name.c9s", nameBytes, null, true);
+						ensureStreamNotInterrupted();
 						store.putStream(stagePath + "/contents.c9r", ciphertext, expectedCiphertextSize);
 						ensureOpen();
+						ensureStreamNotInterrupted();
 						store.move(stagePath, parentPath + "/" + entryName);
 					} finally {
 						Arrays.fill(nameBytes, (byte) 0);
 					}
 				}
 				ciphertext.requireComplete();
+				ensureStreamNotInterrupted();
 			}
 			ensureOpen();
 			if (source.size() != plaintextSize) throw new IOException("Plaintext source size changed during encryption");
@@ -369,6 +375,66 @@ public final class VaultSession implements AutoCloseable {
 			store.put(node.contentPath, ciphertext, etag, false);
 		} finally {
 			Arrays.fill(ciphertext, (byte) 0);
+		}
+	}
+
+	/** Re-encrypts a fixed-length plaintext source and conditionally replaces an existing file. */
+	public void overwrite(Node node, RemoteStore.Reader plaintext) throws IOException {
+		if (plaintext == null) throw new IOException("Plaintext source is required");
+		try {
+			registerWriter(plaintext);
+		} catch (IOException | RuntimeException failure) {
+			try { plaintext.close(); } catch (RuntimeException closeFailure) { failure.addSuppressed(closeFailure); }
+			throw failure;
+		}
+		try (RemoteStore.Reader source = plaintext) {
+			ensureOpen();
+			validateNode(node);
+			if (node.directory) throw new IOException("Cannot overwrite a directory as a file");
+
+			// Snapshot the ciphertext ETag completely before asking the plaintext source for its size or bytes.
+			RemoteStore.Reader current = store.openReader(node.contentPath);
+			if (current == null) throw new IOException("Storage provider returned no ciphertext reader");
+			String expectedEtag;
+			try {
+				registerWriter(current);
+				expectedEtag = digestCiphertext(current);
+			} finally {
+				unregisterWriter(current);
+				current.close();
+			}
+			validateStrongEtag(expectedEtag);
+
+			long plaintextSize = source.size();
+			if (plaintextSize < 0 || plaintextSize > MAX_STREAM_CIPHERTEXT_BYTES) {
+				throw new IOException("Plaintext file exceeds the 1 TiB streaming limit");
+			}
+			long expectedCiphertextSize;
+			try {
+				int headerSize = cryptor.fileHeaderCryptor().headerSize();
+				long contentSize = cryptor.fileContentCryptor().ciphertextSize(plaintextSize);
+				expectedCiphertextSize = Math.addExact((long) headerSize, contentSize);
+				if (headerSize <= 0 || contentSize < 0 || expectedCiphertextSize > MAX_STREAM_CIPHERTEXT_BYTES) {
+					throw new IOException("Encrypted file exceeds the 1 TiB streaming limit");
+				}
+			} catch (IllegalArgumentException | ArithmeticException e) {
+				throw new IOException("Plaintext file size cannot be represented by the Cryptomator format", e);
+			}
+
+			ReadableByteChannel plainChannel = new PlaintextReaderChannel(this, source, plaintextSize);
+			WipingCryptomatorEncryptingChannel encrypted = WipingCryptomatorEncryptingChannel.create(this, plainChannel, cryptor);
+			try (ExpectedLengthChannel ciphertext = new ExpectedLengthChannel(encrypted, expectedCiphertextSize)) {
+				store.putStream(node.contentPath, ciphertext, expectedCiphertextSize, expectedEtag);
+				ciphertext.requireComplete();
+			}
+			ensureOpen();
+			if (source.size() != plaintextSize) throw new IOException("Plaintext source size changed during encryption");
+		} catch (IOException e) {
+			throw e;
+		} catch (RuntimeException e) {
+			throw new IOException("Unable to stream encrypted file content", e);
+		} finally {
+			unregisterWriter(plaintext);
 		}
 	}
 
@@ -460,6 +526,60 @@ public final class VaultSession implements AutoCloseable {
 
 	boolean isOpenForStream() {
 		return !closed;
+	}
+
+	private void registerWriter(RemoteStore.Reader reader) throws IOException {
+		synchronized (streamsGate) {
+			ensureOpen();
+			activeWriters.add(reader);
+		}
+	}
+
+	private void unregisterWriter(RemoteStore.Reader reader) {
+		synchronized (streamsGate) {
+			activeWriters.remove(reader);
+		}
+	}
+
+	private String digestCiphertext(RemoteStore.Reader reader) throws IOException {
+		ensureStreamNotInterrupted();
+		long size = reader.size();
+		ensureStreamNotInterrupted();
+		if (size < 0 || size > MAX_STREAM_CIPHERTEXT_BYTES) {
+			throw new IOException("Encrypted file exceeds the 1 TiB streaming limit");
+		}
+		MessageDigest digest;
+		try {
+			digest = MessageDigest.getInstance("SHA-256");
+		} catch (GeneralSecurityException e) {
+			throw new IOException("SHA-256 is unavailable", e);
+		}
+		byte[] buffer = new byte[RemoteStore.MAX_RANGE_BYTES];
+		try {
+			long position = 0;
+			while (position < size) {
+				ensureOpen();
+				ensureStreamNotInterrupted();
+				int count = (int) Math.min((long) buffer.length, size - position);
+				reader.readFully(position, buffer, 0, count);
+				ensureOpen();
+				ensureStreamNotInterrupted();
+				digest.update(buffer, 0, count);
+				position += count;
+			}
+			ensureStreamNotInterrupted();
+			if (reader.size() != size) throw new IOException("Encrypted file size changed while it was being checked");
+			ensureStreamNotInterrupted();
+			ensureOpen();
+			String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(digest.digest());
+			return "\"sha256-" + encoded + "\"";
+		} finally {
+			Arrays.fill(buffer, (byte) 0);
+		}
+	}
+
+	private static void ensureStreamNotInterrupted() throws InterruptedIOException {
+		if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Encrypted file operation was cancelled");
 	}
 
 	void unregisterStream(VaultStream stream) {

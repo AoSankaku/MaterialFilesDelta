@@ -51,14 +51,14 @@ internal object ForeignCopyMove {
                     emptyArray()
                 }
                 source.newInputStream(*openOptions).use { inputStream ->
-                    val outputOptions = if (copyOptions.replaceExisting && target.isCryptomatorPath)
-                        arrayOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                            StandardOpenOption.TRUNCATE_EXISTING)
-                    else arrayOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-                    // Keep the abortable vault stream exposed until the transfer is committed.
-                    val outputStream = if (target.isCryptomatorPath)
-                        CryptomatorFileSystemProvider.newOutputStream(target, *outputOptions)
-                    else target.newOutputStream(*outputOptions)
+                    if (target.isCryptomatorPath) {
+                        CryptomatorFileSystemProvider.copyFrom(
+                            target, inputStream, sourceAttributes.size(), copyOptions.replaceExisting,
+                            copyOptions.progressIntervalMillis, copyOptions.progressListener
+                        )
+                        return@use
+                    }
+                    val outputStream = target.newOutputStream(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                     var successful = false
                     try {
                         inputStream.copyTo(
@@ -67,13 +67,10 @@ internal object ForeignCopyMove {
                         )
                         successful = true
                     } finally {
-                        if (!successful && target.isCryptomatorPath) {
-                            CryptomatorFileSystemProvider.abortOutputStream(outputStream)
-                        }
                         try {
                             outputStream.close()
                         } finally {
-                            if (!successful && !target.isCryptomatorPath) {
+                            if (!successful) {
                                 try {
                                     target.deleteIfExists()
                                 } catch (e: IOException) {

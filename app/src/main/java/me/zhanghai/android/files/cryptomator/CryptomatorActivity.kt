@@ -8,14 +8,12 @@ package me.zhanghai.android.files.cryptomator
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
-import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
-import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
@@ -26,7 +24,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import java.io.IOException
-import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
@@ -53,7 +50,6 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         private const val IMPORT_REQUEST = 100
         private const val TREE_REQUEST = 101
         private const val TEXT_LIMIT = 1024 * 1024
-        private const val IMPORT_LIMIT = 16 * 1024 * 1024
 
         @JvmStatic
         fun createIntent(context: Context, root: Path): Intent =
@@ -89,8 +85,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
     private var document: DocumentViewer? = null
     private var busy = false
     private var stopped = false
-    private var importStream: InputStream? = null
-    private var importPlain: ByteArray? = null
+    private var importSource: VaultImportSource? = null
     private var importPickerDestination: String? = null
     private var pendingImportUri: Uri? = null
     private var pendingImportDestination: String? = null
@@ -261,14 +256,13 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         sessionEntry = null
         detachedForPaneReturn = true
 
-        val input: InputStream?
+        val activeImport: VaultImportSource?
         val plaintext: List<ByteArray>
         val passwords: List<CharArray>
         synchronized(connectionGate) {
             epoch.incrementAndGet()
-            input = importStream
-            importStream = null
-            importPlain = null
+            activeImport = importSource
+            importSource = null
             plaintext = ArrayList(trackedPlaintext)
             trackedPlaintext.clear()
             passwords = ArrayList(trackedPasswords)
@@ -287,7 +281,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         dialogs.forEach {
             try { it.dismiss() } catch (_: RuntimeException) { } catch (_: LinkageError) { } catch (_: OutOfMemoryError) { }
         }
-        try { input?.close() } catch (_: IOException) { }
+        activeImport?.close()
         plaintext.forEach { Arrays.fill(it, 0) }
         passwords.forEach { Arrays.fill(it, '\u0000') }
         // Drop all decrypted names and views before returning to the file panes.
@@ -840,48 +834,27 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         val importEpoch = epoch.get()
         perform(
             work = { vault ->
-                val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null).use { cursor: Cursor? ->
-                    if (cursor == null || !cursor.moveToFirst()) throw IOException("Imported file name is unavailable.")
-                    cursor.getString(0) ?: throw IOException("Imported file name is unavailable.")
+                val source = VaultImportSource(contentResolver, uri) {
+                    if (epoch.get() != importEpoch) throw IOException("The vault was locked.")
                 }
-                val plain = ByteArray(IMPORT_LIMIT)
+                val registered = synchronized(connectionGate) {
+                    if (epoch.get() != importEpoch) false else {
+                        importSource = source
+                        true
+                    }
+                }
+                if (!registered) {
+                    source.close()
+                    throw IOException("The vault was locked.")
+                }
                 try {
-                    if (!trackPlaintext(plain, importEpoch)) throw IOException("The vault was locked.")
-                    val input = contentResolver.openInputStream(uri) ?: throw IOException("Unable to open imported file.")
-                    synchronized(connectionGate) {
-                        if (epoch.get() != importEpoch) {
-                            input.close()
-                            throw IOException("The vault was locked.")
-                        }
-                        importStream = input
-                        importPlain = plain
-                    }
-                    input.use {
-                        var used = 0
-                        while (used < plain.size) {
-                            if (epoch.get() != importEpoch) throw IOException("The vault was locked.")
-                            val count = it.read(plain, used, plain.size - used)
-                            if (count == -1) break
-                            used += count
-                        }
-                        if (used == plain.size && it.read() != -1) throw IOException("Imported files are limited to 16 MiB.")
-                        if (epoch.get() != importEpoch) throw IOException("The vault was locked.")
-                        val exact = plain.copyOf(used)
-                        try {
-                            if (!trackPlaintext(exact, importEpoch)) throw IOException("The vault was locked.")
-                            vault.writeNew(destination, name, exact)
-                        } finally {
-                            wipePlaintext(exact)
-                        }
-                    }
+                    val reader = source.prepare()
+                    vault.writeNew(destination, source.name, reader)
                     null
                 } finally {
-                    wipePlaintext(plain)
+                    source.close()
                     synchronized(connectionGate) {
-                        if (importPlain === plain) {
-                            importPlain = null
-                            importStream = null
-                        }
+                        if (importSource === source) importSource = null
                     }
                 }
             },
@@ -891,16 +864,15 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
 
     private fun lock(visible: Boolean, sessionAlreadyRevoked: Boolean = false) {
         val activeStore: LocalStore?
-        val input: InputStream?
+        val activeImport: VaultImportSource?
         val plaintext: List<ByteArray>
         val passwords: List<CharArray>
         synchronized(connectionGate) {
             epoch.incrementAndGet()
             activeStore = store
             store = null
-            input = importStream
-            importStream = null
-            importPlain = null
+            activeImport = importSource
+            importSource = null
             plaintext = ArrayList(trackedPlaintext)
             trackedPlaintext.clear()
             passwords = ArrayList(trackedPasswords)
@@ -917,9 +889,9 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         val activeViewer = document
         document = null
         documentDialog = null
+        activeImport?.close()
         try { activeStore?.close() } catch (_: Exception) { }
         try { activeSession?.close() } catch (_: Exception) { }
-        try { input?.close() } catch (_: IOException) { }
         // Revoke storage and session streams before renderer teardown can wait on a read.
         closeDocumentViewer(activeViewer)
         plaintext.forEach { Arrays.fill(it, 0) }

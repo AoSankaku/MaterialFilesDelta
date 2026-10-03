@@ -5,9 +5,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.channels.ReadableByteChannel
 import java.nio.charset.StandardCharsets
 import java8.nio.file.LinkOption
 import java8.nio.file.FileAlreadyExistsException
@@ -36,6 +40,108 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
+    @Test
+    fun copiesAndReplacesLargeFilesThroughBothCopyPaths() {
+        val fixture = Fixture()
+        try {
+            val root = fixture.mount()
+            val size = 17L * 1024 * 1024 + 123
+            val source = root.resolve("video.mp4")
+            var imported = 0L
+            CryptomatorFileSystemProvider.copyFrom(
+                source, PatternInputStream(size, 7), size, false, 0, { imported += it }
+            )
+            assertEquals(size, imported)
+            assertPattern(source, size, 7)
+
+            val foreignTarget = root.resolve("foreign-copy.mp4")
+            var foreignCopied = 0L
+            ForeignCopyMove.copy(source, foreignTarget, ProgressCopyOption(0) { foreignCopied += it })
+            assertEquals(size, foreignCopied)
+            assertPattern(foreignTarget, size, 7)
+
+            val vaultTarget = root.resolve("vault-copy.mp4")
+            var vaultCopied = 0L
+            CryptomatorFileSystemProvider.copy(source, vaultTarget,
+                ProgressCopyOption(0) { vaultCopied += it })
+            assertEquals(size, vaultCopied)
+            assertPattern(vaultTarget, size, 7)
+
+            val replacementSize = size + 321
+            CryptomatorFileSystemProvider.copyFrom(
+                source, PatternInputStream(replacementSize, 19), replacementSize, true, 0, null
+            )
+            ForeignCopyMove.copy(source, foreignTarget, StandardCopyOption.REPLACE_EXISTING)
+            CryptomatorFileSystemProvider.copy(source, vaultTarget, StandardCopyOption.REPLACE_EXISTING)
+            assertPattern(foreignTarget, replacementSize, 19)
+            assertPattern(vaultTarget, replacementSize, 19)
+
+            // A later transfer failure preserves a large existing target and publishes no new file.
+            val failedNew = root.resolve("cancelled.mp4")
+            for (target in listOf(foreignTarget, failedNew)) {
+                expectCopyFailure {
+                    ForeignCopyMove.copy(source, target, StandardCopyOption.REPLACE_EXISTING,
+                        ProgressCopyOption(0) { throw InterruptedIOException("Cancelled transfer") })
+                }
+                expectCopyFailure {
+                    CryptomatorFileSystemProvider.copyFrom(
+                        target, PatternInputStream(replacementSize, 31, 16L * 1024 * 1024 + 1),
+                        replacementSize, true, 0, null
+                    )
+                }
+            }
+            assertPattern(foreignTarget, replacementSize, 19)
+            assertMissing(failedNew)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun rejectsChangedSourceSizesWithoutPublishing() {
+        val fixture = Fixture()
+        try {
+            val root = fixture.mount()
+            val existing = root.resolve("existing.txt")
+            val original = "keep the original".toByteArray()
+            CryptomatorFileSystemProvider.newOutputStream(existing).use { it.write(original) }
+            val newTarget = root.resolve("new.txt")
+            for (target in listOf(existing, newTarget)) {
+                for (declaredSize in listOf(0L, 2L, 4L)) {
+                    expectCopyFailure {
+                        CryptomatorFileSystemProvider.copyFrom(
+                            target, ByteArrayInputStream(byteArrayOf(1, 2, 3)), declaredSize, true, 0, null
+                        )
+                    }
+                    assertArrayEquals(original, read(existing))
+                    assertMissing(newTarget)
+                }
+            }
+            val empty = root.resolve("empty.txt")
+            CryptomatorFileSystemProvider.copyFrom(empty, ByteArrayInputStream(ByteArray(0)), 0, false, 0, null)
+            assertArrayEquals(ByteArray(0), read(empty))
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun lockingVaultClosesCopySourceAndStopsTransfer() {
+        val fixture = Fixture()
+        try {
+            val root = fixture.mount()
+            val input = PatternInputStream(17L * 1024 * 1024, 3)
+            expectCopyFailure {
+                CryptomatorFileSystemProvider.copyFrom(root.resolve("interrupted.mp4"), input,
+                    input.length, false, 0, { fixture.revoke() })
+            }
+            assertTrue(input.closed)
+            assertTrue(input.position < input.length)
+        } finally {
+            fixture.close()
+        }
+    }
+
     @Test
     fun foreignCopiesReplaceFilesAndDiscardFailedTransfers() {
         val fixture = Fixture()
@@ -215,6 +321,69 @@ class CryptomatorFileSystemTest {
 
     private fun read(path: Path): ByteArray = CryptomatorFileSystemProvider.newInputStream(path).use { it.readBytes() }
 
+    private fun expectCopyFailure(copy: () -> Unit) {
+        try {
+            copy()
+            throw AssertionError("A failed copy must not publish its contents")
+        } catch (_: IOException) {
+            // Expected: a failed source never reaches ciphertext publication.
+        }
+    }
+
+    private fun assertMissing(path: Path) {
+        try {
+            CryptomatorFileSystemProvider.newInputStream(path).close()
+            throw AssertionError("An incomplete copy must not create a destination")
+        } catch (_: NoSuchFileException) {
+            // Expected.
+        }
+    }
+
+    private fun assertPattern(path: Path, size: Long, seed: Int) {
+        CryptomatorFileSystemProvider.newInputStream(path).use { input ->
+            val buffer = ByteArray(8192)
+            var position = 0L
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                assertTrue((0 until count).all { buffer[it] == ((position + it + seed) % 251).toByte() })
+                position += count
+            }
+            assertEquals(size, position)
+            buffer.fill(0)
+        }
+    }
+
+    private class PatternInputStream(
+        val length: Long,
+        private val seed: Int,
+        private val failureAt: Long = Long.MAX_VALUE
+    ) : InputStream() {
+        var position = 0L
+            private set
+        var closed = false
+            private set
+
+        override fun read(): Int {
+            if (closed) throw IOException("Source closed")
+            if (position >= failureAt) throw IOException("Source read failed")
+            return if (position == length) -1 else ((position++ + seed) % 251).toInt()
+        }
+
+        override fun read(destination: ByteArray, offset: Int, length: Int): Int {
+            if (closed) throw IOException("Source closed")
+            if (position >= failureAt) throw IOException("Source read failed")
+            if (length == 0) return 0
+            if (position == this.length) return -1
+            val count = minOf(length.toLong(), this.length - position, failureAt - position).toInt()
+            for (index in 0 until count) destination[offset + index] = ((position + index + seed) % 251).toByte()
+            position += count
+            return count
+        }
+
+        override fun close() { closed = true }
+    }
+
     private fun contains(bytes: ByteArray, needle: ByteArray): Boolean {
         if (needle.isEmpty()) return true
         return (0..bytes.size - needle.size).any { start ->
@@ -312,6 +481,21 @@ class CryptomatorFileSystemTest {
                 if (value.directory) throw IOException("Cannot write a folder")
                 value.bytes.fill(0)
                 value.bytes = ciphertext.clone()
+            }
+
+            override fun write(id: String, ciphertext: ReadableByteChannel, size: Long) {
+                val output = ByteArrayOutputStream(size.toInt())
+                val buffer = ByteBuffer.allocate(8192)
+                var total = 0L
+                while (true) {
+                    buffer.clear()
+                    val count = ciphertext.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer.array(), 0, count)
+                    total += count
+                }
+                if (total != size) throw IOException("Unexpected streamed ciphertext size")
+                write(id, output.toByteArray())
             }
 
             override fun create(parentId: String, name: String, directory: Boolean): LocalStore.Document = synchronized(lock) {

@@ -46,6 +46,15 @@ public interface RemoteStore extends AutoCloseable {
     default void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
         throw new IOException("This storage provider does not support streamed create-only writes");
     }
+    /**
+     * Replaces an existing object from exactly {@code ciphertextSize} streamed bytes if its
+     * current strong ETag still matches. Implementations must stage and verify the complete
+     * stream before publication, and must leave the existing object intact on write failure.
+     * Providers that cannot guarantee conditional, bounded streaming must keep this unsupported.
+     */
+    default void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize, String expectedEtag) throws IOException {
+        throw new IOException("This storage provider does not support conditional streamed overwrites");
+    }
     void mkdir(String path) throws IOException;
     /** Publish a completed staged object atomically; never replace a destination. */
     void move(String sourcePath, String destinationPath) throws IOException;

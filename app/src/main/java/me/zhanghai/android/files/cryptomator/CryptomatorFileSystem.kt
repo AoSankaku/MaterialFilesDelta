@@ -166,6 +166,41 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         (stream as? ChannelOutputStream)?.abort()
     }
 
+    /** Copies with bounded memory, closes the input, and publishes only complete ciphertext. */
+    fun copyFrom(
+        file: Path,
+        input: InputStream,
+        size: Long,
+        replaceExisting: Boolean,
+        progressIntervalMillis: Long,
+        progressListener: ((Long) -> Unit)?
+    ) {
+        val path = file.requireCryptomatorPath()
+        val fileSystem = path.fileSystem
+        val source = VaultInputSource(input, size, progressIntervalMillis, progressListener)
+        try {
+            fileSystem.register(source)
+            fileSystem.ensureOpen(path)
+            val existing = fileSystem.resolveNodeOrNull(path)
+            if (existing != null && !replaceExisting) throw FileAlreadyExistsException(file.errorDescription())
+            if (existing?.directory == true || path.toAbsolutePath().normalize().nameCount == 0) {
+                throw IsDirectoryException(file.errorDescription())
+            }
+            if (existing == null) {
+                val absolute = path.toAbsolutePath().normalize()
+                val parent = absolute.parent ?: fileSystem.rootDirectory
+                fileSystem.entry!!.session.writeNew(fileSystem.getDirectoryId(parent), absolute.fileName.toString(), source)
+            } else {
+                fileSystem.entry!!.session.overwrite(existing, source)
+            }
+            fileSystem.ensureOpen(path)
+            fileSystem.notifyChanged()
+        } finally {
+            source.close()
+            fileSystem.unregister(source)
+        }
+    }
+
     @Throws(IOException::class)
     override fun newInputStream(file: Path, vararg options: OpenOption): InputStream {
         val cryptomatorPath = file.requireCryptomatorPath()
@@ -329,29 +364,16 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
             throw FileAlreadyExistsException(target.errorDescription())
         }
         if (existingTarget?.directory == true) throw IsDirectoryException(target.errorDescription())
-        val read = sourcePath.fileSystem.entry!!.session.read(sourceNode)
+        val stream = sourcePath.fileSystem.entry!!.session.openStream(sourceNode)
+        val input = VaultInputStream(sourcePath.fileSystem, stream)
         try {
-            if (read.bytes.size > MAX_PLAINTEXT_BYTES) throw IOException("File exceeds the in-memory edit limit")
-            val output = if (existingTarget == null) {
-                newOutputStream(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-            } else {
-                newOutputStream(target, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
-            }
-            try {
-                output.write(read.bytes)
-                copyOptions.progressListener?.invoke(read.bytes.size.toLong())
-                output.close()
-            } catch (error: Throwable) {
-                abortOutputStream(output)
-                try {
-                    output.close()
-                } catch (_: Throwable) {
-                    // Keep the original transfer/commit failure.
-                }
-                throw error
+            sourcePath.fileSystem.register(input)
+            input.use {
+                copyFrom(target, it, stream.size(), copyOptions.replaceExisting,
+                    copyOptions.progressIntervalMillis, copyOptions.progressListener)
             }
         } finally {
-            read.close()
+            input.close()
         }
     }
 

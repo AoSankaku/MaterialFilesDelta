@@ -42,12 +42,17 @@ import org.robolectric.shadows.ShadowContentResolver;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.channels.ReadableByteChannel;
 import java.security.SecureRandom;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -420,6 +425,7 @@ public class CryptomatorActivitySecurityTest {
             setField(activity, "currentDirectoryId", "selected-directory");
             Fixture old = fixture();
             CryptomatorSessions sessions = (CryptomatorSessions) field(activity, "sessionOwner");
+            try {
             sessions.onActivityStarted(activity);
             LocalStore retainedStore = mock(LocalStore.class);
             AutoLockSettings settings = (AutoLockSettings) field(activity, "autoLockSettings");
@@ -443,6 +449,7 @@ public class CryptomatorActivitySecurityTest {
 
             assertEquals("selected-directory", field(activity, "pendingImportDestination"));
             assertEquals(0, old.store.putCount.get());
+            assertEquals("the old vault session must not receive a streamed import", 0, old.store.putStreamCount.get());
             assertEquals("保管庫を解除", ((ShadowAlertDialog) Shadow.extract(ShadowAlertDialog.getLatestAlertDialog())).getTitle());
 
             Fixture fresh = fixture();
@@ -454,9 +461,78 @@ public class CryptomatorActivitySecurityTest {
             ExecutorService io = (ExecutorService) field(activity, "io");
             io.submit(() -> { }).get(5, TimeUnit.SECONDS);
             ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idle();
-            assertEquals("the selected file is imported once after re-unlock", 1, fresh.store.putCount.get());
+            assertEquals("the selected file is imported once after re-unlock", 1, fresh.store.putStreamCount.get());
             assertTrue("import must use the directory selected before re-unlock",
                     fresh.store.lastPutPath.startsWith(dataDirectoryPath(fresh.vault, "selected-directory") + "/"));
+            } finally {
+                sessions.onActivityDestroyed(activity);
+            }
+        } finally {
+            source.delete();
+        }
+    }
+
+    @Test public void pickerImportStreamsFilesLargerThanSixteenMiBIntoVault() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        File source = File.createTempFile("vault-import-large-", ".bin", context.getCacheDir());
+        long sourceSize = 16L * 1024 * 1024 + 123;
+        byte[] block = new byte[8192];
+        for (int i = 0; i < block.length; i++) block[i] = (byte) (i * 17);
+        try (FileOutputStream output = new FileOutputStream(source)) {
+            long remaining = sourceSize;
+            while (remaining > 0) {
+                int count = (int) Math.min(block.length, remaining);
+                output.write(block, 0, count);
+                remaining -= count;
+            }
+        }
+        ImportProvider provider = new ImportProvider(source);
+        ProviderInfo info = new ProviderInfo();
+        info.authority = "me.zhanghai.android.files.test.largeimport";
+        provider.attachInfo(context, info);
+        ShadowContentResolver.registerProviderInternal(info.authority, provider);
+        Uri importUri = Uri.parse("content://" + info.authority + "/input");
+
+        try (ActivityController<CryptomatorActivity> controller = newActivity()) {
+            CryptomatorActivity activity = controller.get();
+            Uri grantedTree = DocumentsContract.buildTreeDocumentUri(
+                    "com.android.externalstorage.documents", "primary:Documents/secret-vault");
+            setField(activity, "selectedTreeUri", grantedTree);
+            setField(activity, "selectedRootId", DocumentsContract.getTreeDocumentId(grantedTree));
+            Fixture fixture = fixture();
+            CryptomatorSessions sessions = (CryptomatorSessions) field(activity, "sessionOwner");
+            try {
+            sessions.onActivityStarted(activity);
+            LocalStore retainedStore = mock(LocalStore.class);
+            AutoLockSettings settings = (AutoLockSettings) field(activity, "autoLockSettings");
+            settings.setSeconds(0);
+            CryptomatorSessions.Entry entry = sessions.create(
+                    Paths.get(ROOT), fixture.vault, retainedStore, settings.seconds(), activity);
+            setField(activity, "sessionEntry", entry);
+            setField(activity, "session", fixture.vault);
+            setField(activity, "store", retainedStore);
+
+            invoke(activity, "chooseImport", new Class<?>[0]);
+            activity.onActivityResult(100, Activity.RESULT_OK, new Intent().setData(importUri));
+            ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idle();
+            ExecutorService io = (ExecutorService) field(activity, "io");
+            io.submit(() -> { }).get(10, TimeUnit.SECONDS);
+            ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idle();
+
+            assertEquals("the selected regular descriptor is opened once", 1, provider.openCount.get());
+            assertEquals("the import is published through streaming storage", 1, fixture.store.putStreamCount.get());
+            assertTrue("captured ciphertext includes the Cryptomator header and exceeds plaintext size",
+                    fixture.store.lastPutStreamSize > sourceSize);
+            assertNotNull("streamed ciphertext was consumed", fixture.store.lastPutStreamDigest);
+            byte[] plaintextPrefix = new byte[16];
+            for (int i = 0; i < plaintextPrefix.length; i++) plaintextPrefix[i] = block[i];
+            assertFalse("stored bytes are ciphertext, not the selected file's plaintext prefix",
+                    Arrays.equals(plaintextPrefix, fixture.store.lastPutStreamPrefix));
+            assertTrue("streamed ciphertext targets the selected vault directory",
+                    fixture.store.lastPutPath.startsWith(dataDirectoryPath(fixture.vault, "") + "/"));
+            } finally {
+                sessions.onActivityDestroyed(activity);
+            }
         } finally {
             source.delete();
         }
@@ -548,6 +624,10 @@ public class CryptomatorActivitySecurityTest {
         final AtomicInteger putCount = new AtomicInteger();
         final AtomicInteger getCount = new AtomicInteger();
         final AtomicInteger openReaderCount = new AtomicInteger();
+        final AtomicInteger putStreamCount = new AtomicInteger();
+        volatile long lastPutStreamSize;
+        volatile String lastPutStreamDigest;
+        volatile byte[] lastPutStreamPrefix = new byte[0];
         volatile String lastPutPath;
         volatile boolean closed;
         @Override public Blob get(String path, int maxBytes) throws IOException {
@@ -564,13 +644,59 @@ public class CryptomatorActivitySecurityTest {
             lastPutPath = path;
             putCount.incrementAndGet();
         }
+        @Override public void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
+            if (closed) throw new IOException("Closed");
+            ByteBuffer buffer = ByteBuffer.allocate(8192);
+            MessageDigest digest;
+            try {
+                digest = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException impossible) {
+                throw new AssertionError(impossible);
+            }
+            byte[] prefix = new byte[16];
+            int prefixSize = 0;
+            long consumed = 0;
+            int zeroReads = 0;
+            while (consumed < ciphertextSize) {
+                buffer.clear();
+                buffer.limit((int) Math.min(buffer.capacity(), ciphertextSize - consumed));
+                int count = ciphertext.read(buffer);
+                if (count < 0) throw new IOException("Ciphertext ended early");
+                if (count == 0) {
+                    if (++zeroReads > 64) throw new IOException("Ciphertext made no progress");
+                    continue;
+                }
+                zeroReads = 0;
+                buffer.flip();
+                digest.update(buffer.duplicate());
+                while (buffer.hasRemaining() && prefixSize < prefix.length) {
+                    prefix[prefixSize++] = buffer.get();
+                }
+                consumed += count;
+            }
+            buffer.clear();
+            buffer.limit(1);
+            if (ciphertext.read(buffer) != -1) throw new IOException("Ciphertext exceeded its declared size");
+            lastPutPath = path;
+            lastPutStreamSize = consumed;
+            lastPutStreamDigest = hex(digest.digest());
+            lastPutStreamPrefix = Arrays.copyOf(prefix, prefixSize);
+            putStreamCount.incrementAndGet();
+        }
         @Override public void mkdir(String path) { }
         @Override public void move(String source, String destination) { }
         @Override public void close() { closed = true; }
+
+        private static String hex(byte[] bytes) {
+            StringBuilder result = new StringBuilder(bytes.length * 2);
+            for (byte value : bytes) result.append(String.format("%02x", value & 0xff));
+            return result.toString();
+        }
     }
 
     public static final class ImportProvider extends ContentProvider {
         private final File source;
+        final AtomicInteger openCount = new AtomicInteger();
         ImportProvider(File source) { this.source = source; }
         @Override public boolean onCreate() { return true; }
         @Override public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
@@ -579,6 +705,7 @@ public class CryptomatorActivitySecurityTest {
             return cursor;
         }
         @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            openCount.incrementAndGet();
             return ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY);
         }
         @Override public String getType(Uri uri) { return "text/plain"; }

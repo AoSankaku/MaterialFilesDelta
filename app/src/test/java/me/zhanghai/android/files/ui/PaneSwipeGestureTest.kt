@@ -91,10 +91,23 @@ class PaneSwipeGestureTest {
     }
 
     @Test
-    fun boundaryPreviewResistsAndAdjacentPanePreviewTracksWithinWidth() {
-        assertEquals(40f, paneSwipePreviewTranslation(200f, 400, false, 40f), 0f)
+    fun rightwardSwipeAtFirstPaneKeepsContentStationary() {
+        for (distance in listOf(0f, 20f, 200f, 500f)) {
+            assertEquals(0f, paneSwipePreviewTranslation(distance, 400, false, 40f), 0f)
+        }
+    }
+
+    @Test
+    fun newPaneBoundaryPreviewStillResists() {
+        assertEquals(-4f, paneSwipePreviewTranslation(-20f, 400, false, 40f), 0f)
         assertEquals(-40f, paneSwipePreviewTranslation(-200f, 400, false, 40f), 0f)
+    }
+
+    @Test
+    fun adjacentPanePreviewTracksWithinWidthInBothDirections() {
         assertEquals(200f, paneSwipePreviewTranslation(200f, 400, true, 40f), 0f)
+        assertEquals(-200f, paneSwipePreviewTranslation(-200f, 400, true, 40f), 0f)
+        assertEquals(400f, paneSwipePreviewTranslation(500f, 400, true, 40f), 0f)
         assertEquals(-400f, paneSwipePreviewTranslation(-500f, 400, true, 40f), 0f)
     }
 

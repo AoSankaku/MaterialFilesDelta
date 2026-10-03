@@ -31,39 +31,57 @@
                 android:checkableBehavior="single">
                 <item
                     android:id="@+id/action_view_list"
-                    android:title="@string/file_list_action_view_list" />
+                    android:icon="@drawable/view_list_icon_white_24dp"
+                    android:title="@string/file_list_action_view_list"
+                    app:iconTint="?attr/colorControlNormal" />
                 <item
                     android:id="@+id/action_view_grid"
-                    android:title="@string/file_list_action_view_grid" />
+                    android:icon="@drawable/view_grid_icon_white_24dp"
+                    android:title="@string/file_list_action_view_grid"
+                    app:iconTint="?attr/colorControlNormal" />
             </group>
             <group
                 android:id="@+id/group_sort"
                 android:checkableBehavior="single">
                 <item
                     android:id="@+id/action_sort_by_name"
-                    android:title="@string/file_list_action_sort_by_name" />
+                    android:icon="@drawable/alphabetical_icon_white_24dp"
+                    android:title="@string/file_list_action_sort_by_name"
+                    app:iconTint="?attr/colorControlNormal" />
                 <item
                     android:id="@+id/action_sort_by_type"
-                    android:title="@string/file_list_action_sort_by_type" />
+                    android:icon="@drawable/category_icon_white_24dp"
+                    android:title="@string/file_list_action_sort_by_type"
+                    app:iconTint="?attr/colorControlNormal" />
                 <item
                     android:id="@+id/action_sort_by_size"
-                    android:title="@string/file_list_action_sort_by_size" />
+                    android:icon="@drawable/size_icon_white_24dp"
+                    android:title="@string/file_list_action_sort_by_size"
+                    app:iconTint="?attr/colorControlNormal" />
                 <item
                     android:id="@+id/action_sort_by_last_modified"
-                    android:title="@string/file_list_action_sort_by_last_modified" />
+                    android:icon="@drawable/file_calendar_icon"
+                    android:title="@string/file_list_action_sort_by_last_modified"
+                    app:iconTint="?attr/colorControlNormal" />
                 <item
                     android:id="@+id/action_sort_order_ascending"
                     android:checkable="true"
-                    android:title="@string/file_list_action_sort_order_ascending" />
+                    android:icon="@drawable/ascending_icon_white_24dp"
+                    android:title="@string/file_list_action_sort_order_ascending"
+                    app:iconTint="?attr/colorControlNormal" />
                 <item
                     android:id="@+id/action_sort_directories_first"
                     android:checkable="true"
-                    android:title="@string/file_list_action_sort_directories_first" />
+                    android:icon="@drawable/directory_icon_white_24dp"
+                    android:title="@string/file_list_action_sort_directories_first"
+                    app:iconTint="?attr/colorControlNormal" />
             </group>
             <item
                 android:id="@+id/action_view_sort_path_specific"
                 android:checkable="true"
-                android:title="@string/file_list_action_view_sort_path_specific" />
+                android:icon="@drawable/settings_icon_white_24dp"
+                android:title="@string/file_list_action_view_sort_path_specific"
+                app:iconTint="?attr/colorControlNormal" />
         </menu>
     </item>
 

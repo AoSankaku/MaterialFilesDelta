@@ -6,7 +6,6 @@ import android.os.Parcel
 import android.os.Parcelable
 import java.io.IOException
 import java.io.InputStream
-import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.URI
 import java.util.UUID
@@ -64,7 +63,6 @@ import me.zhanghai.android.files.provider.common.FileTimeParceler
 import me.zhanghai.android.files.provider.common.decodedPathByteString
 import me.zhanghai.android.files.util.readParcelable
 import me.zhanghai.android.files.util.readParcelableListCompat
-import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultSession
 import org.deltavault.core.VaultStream
 import java.nio.ByteBuffer
@@ -179,7 +177,7 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
     ) {
         val path = file.requireCryptomatorPath()
         val fileSystem = path.fileSystem
-        val source = VaultCopySource(input, size, progressIntervalMillis, progressListener)
+        val source = VaultInputSource(input, size, progressIntervalMillis, progressListener)
         try {
             fileSystem.register(source)
             fileSystem.ensureOpen(path)
@@ -751,83 +749,6 @@ private class WipingReadResource(read: VaultSession.ReadFile) : VaultMemoryResou
     override fun revoke() {
         read.get()?.close()
         read.clear()
-    }
-}
-
-/** Sequential adapter for the core's fixed-length source; it never retains plaintext itself. */
-private class VaultCopySource(
-    private val input: InputStream,
-    private val length: Long,
-    private val progressIntervalMillis: Long,
-    private val progressListener: ((Long) -> Unit)?
-) : RemoteStore.Reader, VaultMemoryResource {
-    @Volatile private var closed = false
-    private var position = 0L
-    private var pendingProgress = 0L
-    private var lastProgressMillis = System.currentTimeMillis()
-    private var complete = false
-
-    override fun size(): Long {
-        ensureOpen()
-        if (length < 0) throw IOException("Copy source size is unavailable")
-        if (position == length) finish()
-        return length
-    }
-
-    override fun readFully(position: Long, destination: ByteArray, offset: Int, length: Int) {
-        ensureOpen()
-        RemoteStore.checkRange(this.length, position, destination, offset, length)
-        if (position != this.position) throw IOException("Copy source must be read sequentially")
-        var used = 0
-        var zeroReads = 0
-        while (used < length) {
-            ensureOpen()
-            val count = input.read(destination, offset + used, length - used)
-            if (count < 0) throw IOException("Copy source ended before its declared size")
-            if (count == 0) {
-                if (++zeroReads > 64) throw IOException("Copy source made no progress")
-                continue
-            }
-            zeroReads = 0
-            used += count
-            this.position += count
-            pendingProgress += count
-            ensureOpen()
-            val now = System.currentTimeMillis()
-            if (progressListener != null && now - lastProgressMillis >= progressIntervalMillis) {
-                progressListener.invoke(pendingProgress)
-                pendingProgress = 0
-                lastProgressMillis = now
-            }
-        }
-        if (this.position == this.length) finish()
-    }
-
-    private fun finish() {
-        if (complete) return
-        ensureOpen()
-        if (input.read() != -1) throw IOException("Copy source exceeds its declared size")
-        ensureOpen()
-        if (pendingProgress > 0 || length == 0L) progressListener?.invoke(pendingProgress)
-        pendingProgress = 0
-        complete = true
-    }
-
-    override fun close() {
-        if (closed) return
-        closed = true
-        try {
-            input.close()
-        } catch (_: IOException) {
-            // Revocation and cleanup must continue even if a source provider fails to close.
-        }
-    }
-
-    override fun revoke() = close()
-
-    private fun ensureOpen() {
-        if (closed) throw IOException("Copy source is closed")
-        if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
     }
 }
 

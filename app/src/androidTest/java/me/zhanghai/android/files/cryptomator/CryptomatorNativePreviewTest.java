@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
 import android.os.ProxyFileDescriptorCallback;
 import android.os.SystemClock;
@@ -19,6 +21,7 @@ import org.cryptomator.cryptolib.api.Cryptor;
 import org.cryptomator.cryptolib.api.CryptorProvider;
 import org.cryptomator.cryptolib.api.Masterkey;
 import org.cryptomator.cryptolib.common.EncryptingReadableByteChannel;
+import com.google.common.io.BaseEncoding;
 import org.deltavault.core.RemoteStore;
 import org.deltavault.core.VaultSession;
 import org.deltavault.core.VaultStream;
@@ -309,6 +312,217 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
         }
     }
 
+    public void testOrdinaryVideoCanSeekAndRestartAfterEndReached() throws Exception {
+        start();
+        File ordinary = new File(activity.getFilesDir(), "native-eof-test.mp4");
+        VideoHarness harness = null;
+        try {
+            copyAsset("outside-preview.mp4", ordinary);
+            harness = openVideo(java8.nio.file.Paths.get(ordinary.getAbsolutePath()));
+            assertEofSeekAndReplay(harness.video);
+        } finally {
+            releaseVideo(harness);
+            ordinary.delete();
+            finish();
+        }
+    }
+
+    public void testCryptomatorVideoCanSeekAndRestartAfterEndReached() throws Exception {
+        start();
+        VideoHarness harness = null;
+        try {
+            harness = openVideo(fixture.mountVideo());
+            assertEofSeekAndReplay(harness.video);
+        } finally {
+            releaseVideo(harness);
+            finish();
+        }
+    }
+
+    private void assertEofSeekAndReplay(VideoPlaybackView video) throws Exception {
+        await("video did not prepare and start", () -> {
+            PlaybackSnapshot state = playbackSnapshot(video);
+            return state.prepared && state.durationMs > 0 && state.playing;
+        });
+        long durationMs = playbackSnapshot(video).durationMs;
+        assertTrue("finite video fixture should be short enough for an EOF regression test", durationMs < 60_000);
+        setPlaybackRate(video, 1.25f);
+        await("native player did not apply the selected playback rate", () ->
+                nearRate(playbackSnapshot(video).playerRate, 1.25f));
+
+        awaitVideoEof(video, "video did not reach its natural end");
+        SeekTarget seekTarget = seekBarToMiddle(video);
+        await("seek from EOF did not resume near the selected middle position", () -> {
+            PlaybackSnapshot state = playbackSnapshot(video);
+            return state.prepared && state.playing
+                    && near(state.playerTimeMs, seekTarget.positionMs, seekTarget.toleranceMs)
+                    && nearRate(state.playerRate, 1.25f);
+        });
+        PlaybackSnapshot afterSeek = playbackSnapshot(video);
+        assertTrue("EOF seek restarted at the wrong position: " + afterSeek.playerTimeMs,
+                near(afterSeek.playerTimeMs, seekTarget.positionMs, seekTarget.toleranceMs));
+        assertTrue("native player lost its selected rate after EOF seek: " + afterSeek.playerRate,
+                nearRate(afterSeek.playerRate, 1.25f));
+        await("video time did not advance after seeking from EOF", () -> {
+            PlaybackSnapshot state = playbackSnapshot(video);
+            return state.playing && state.playerTimeMs >= afterSeek.playerTimeMs + 150;
+        });
+
+        awaitVideoEof(video, "video did not reach EOF again after the seek");
+        getInstrumentation().runOnMainSync(() -> {
+            try {
+                android.widget.ImageButton playPause =
+                        (android.widget.ImageButton) field(video, "playPauseButton");
+                assertTrue("play/pause button was not clickable", playPause.performClick());
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        await("play button at EOF did not restart from zero", () -> {
+            PlaybackSnapshot state = playbackSnapshot(video);
+            return state.prepared && state.playing && state.playerTimeMs >= 0
+                    && state.playerTimeMs <= seekTarget.toleranceMs && nearRate(state.playerRate, 1.25f);
+        });
+        PlaybackSnapshot afterRestart = playbackSnapshot(video);
+        assertTrue("EOF play did not restart near zero: " + afterRestart.playerTimeMs,
+                afterRestart.playerTimeMs <= seekTarget.toleranceMs);
+        assertTrue("native player lost its selected rate after EOF play: " + afterRestart.playerRate,
+                nearRate(afterRestart.playerRate, 1.25f));
+        await("video time did not advance after pressing play at EOF", () -> {
+            PlaybackSnapshot state = playbackSnapshot(video);
+            return state.playing && state.playerTimeMs >= afterRestart.playerTimeMs + 150;
+        });
+    }
+
+    private void awaitVideoEof(VideoPlaybackView video, String message) {
+        await(message, () -> {
+            PlaybackSnapshot state = playbackSnapshot(video);
+            return state.prepared && state.durationMs > 0 && !state.playing
+                    && state.seekProgress == state.seekMax;
+        });
+    }
+
+    private SeekTarget seekBarToMiddle(VideoPlaybackView video) throws Exception {
+        AtomicReference<SeekTarget> result = new AtomicReference<>();
+        getInstrumentation().runOnMainSync(() -> {
+            try {
+                android.widget.SeekBar seekBar = (android.widget.SeekBar) field(video, "seekBar");
+                assertTrue("video seek bar has no touch area", seekBar.getWidth() > 0 && seekBar.getHeight() > 0);
+                assertEquals("seek bar must be at EOF before the regression seek", seekBar.getMax(), seekBar.getProgress());
+                int targetProgress = seekBar.getMax() / 2;
+                long duration = video.getPlaybackInfo().getDurationMs();
+                assertTrue("video duration was not retained at EOF", duration > 0);
+                long targetPosition = duration * targetProgress / seekBar.getMax();
+                long tolerance = positionTolerance(duration);
+                assertTrue("middle seek tolerance would include restarting from zero",
+                        targetPosition - tolerance > 0);
+                android.graphics.Rect thumb = seekBar.getThumb().getBounds();
+                float startX = thumb.exactCenterX();
+                float targetX = seekBar.getPaddingLeft()
+                        + (seekBar.getWidth() - seekBar.getPaddingLeft() - seekBar.getPaddingRight())
+                        * (targetProgress / (float) seekBar.getMax());
+                float y = thumb.exactCenterY();
+                long downTime = SystemClock.uptimeMillis();
+                dispatchSeekTouch(seekBar, downTime, downTime,
+                        android.view.MotionEvent.ACTION_DOWN, startX, y);
+                dispatchSeekTouch(seekBar, downTime, downTime + 30,
+                        android.view.MotionEvent.ACTION_MOVE, targetX, y);
+                dispatchSeekTouch(seekBar, downTime, downTime + 60,
+                        android.view.MotionEvent.ACTION_UP, targetX, y);
+                result.set(new SeekTarget(targetPosition, tolerance));
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return result.get();
+    }
+
+    private static void dispatchSeekTouch(android.widget.SeekBar seekBar, long downTime, long eventTime,
+                                          int action, float x, float y) {
+        android.view.MotionEvent event = android.view.MotionEvent.obtain(
+                downTime, eventTime, action, x, y, 0);
+        try {
+            assertTrue("seek bar did not handle a user touch", seekBar.dispatchTouchEvent(event));
+        } finally {
+            event.recycle();
+        }
+    }
+
+    private PlaybackSnapshot playbackSnapshot(VideoPlaybackView video) {
+        AtomicReference<PlaybackSnapshot> result = new AtomicReference<>();
+        getInstrumentation().runOnMainSync(() -> {
+            try {
+                android.widget.SeekBar seekBar = (android.widget.SeekBar) field(video, "seekBar");
+                Object playerValue = field(video, "mediaPlayer");
+                org.videolan.libvlc.MediaPlayer player =
+                        (org.videolan.libvlc.MediaPlayer) playerValue;
+                result.set(new PlaybackSnapshot(video.isPlaying(), (boolean) field(video, "hasPrepared"),
+                        video.getPlaybackInfo().getDurationMs(), player == null ? -1 : player.getTime(),
+                        player == null ? -1 : player.getRate(), seekBar.getProgress(), seekBar.getMax()));
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        return result.get();
+    }
+
+    private static boolean near(long actual, long expected, long tolerance) {
+        return actual >= expected - tolerance && actual <= expected + tolerance;
+    }
+
+    private static boolean nearRate(float actual, float expected) {
+        return Math.abs(actual - expected) <= 0.03f;
+    }
+
+    private static long positionTolerance(long durationMs) {
+        return Math.max(100, Math.min(350, durationMs / 8));
+    }
+
+    private void setPlaybackRate(VideoPlaybackView video, float rate) {
+        getInstrumentation().runOnMainSync(() -> {
+            try {
+                Method method = video.getClass().getDeclaredMethod("setPlaybackRate", float.class);
+                method.setAccessible(true);
+                method.invoke(video, rate);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
+    private VideoHarness openVideo(java8.nio.file.Path path) {
+        AtomicReference<VideoPlaybackView> video = new AtomicReference<>();
+        AtomicReference<AlertDialog> dialog = new AtomicReference<>();
+        getInstrumentation().runOnMainSync(() -> {
+            VideoPlaybackView view = new VideoPlaybackView(activity);
+            video.set(view);
+            AlertDialog window = new AlertDialog.Builder(activity).setView(view).create();
+            dialog.set(window);
+            window.show();
+            window.getWindow().setLayout(-1, -1);
+            view.open(path);
+            view.setActive(true);
+        });
+        return new VideoHarness(video.get(), dialog.get());
+    }
+
+    private void releaseVideo(VideoHarness harness) {
+        if (harness == null) return;
+        getInstrumentation().runOnMainSync(() -> {
+            harness.video.releasePlayback();
+            harness.dialog.dismiss();
+        });
+    }
+
+    private void copyAsset(String assetName, File destination) throws IOException {
+        try (InputStream input = getInstrumentation().getContext().getAssets().open(assetName);
+             java.io.OutputStream output = new java.io.FileOutputStream(destination)) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) >= 0) output.write(buffer, 0, count);
+        }
+    }
+
     private static android.view.TextureView findTexture(android.view.View view) {
         if (view instanceof android.view.TextureView texture) return texture;
         if (view instanceof android.view.ViewGroup group) {
@@ -433,6 +647,7 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
     }
 
     private void finish() {
+        if (fixture != null) fixture.unmount();
         if (activity != null) {
             lock();
             getInstrumentation().runOnMainSync(activity::finish);
@@ -502,12 +717,21 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
     private record Handle(DocumentPreview preview, AlertDialog dialog, VaultStream stream,
                           ProxyFileDescriptorCallback callback, byte[] encoded) { }
 
+    private record VideoHarness(VideoPlaybackView video, AlertDialog dialog) { }
+
+    private record PlaybackSnapshot(boolean playing, boolean prepared, long durationMs, long playerTimeMs,
+                                    float playerRate,
+                                    int seekProgress, int seekMax) { }
+
+    private record SeekTarget(long positionMs, long toleranceMs) { }
+
     private static final class Fixture {
         final Masterkey key = Masterkey.generate(new SecureRandom());
         final Cryptor cryptor = CryptorProvider.forScheme(CryptorProvider.Scheme.SIV_CTRMAC).provide(key, new SecureRandom());
         final FixtureStore store = new FixtureStore();
         final VaultSession session;
         final Map<String, VaultSession.Node> nodes = new LinkedHashMap<>();
+        CryptomatorSessions.Entry mountedEntry;
 
         Fixture(Context context) throws Exception {
             for (String name : new String[] {"image.png", "image.jpg", "image.webp", "image.avif", "pages.pdf", "broken.avif", "broken.pdf", "outside-preview.mp4"}) {
@@ -517,6 +741,13 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
                 try { store.files.put(name, encrypt(clear)); }
                 finally { Arrays.fill(clear, (byte) 0); }
             }
+            String rootHash = cryptor.fileNameCryptor().hashDirectoryId("");
+            String encryptedVideoName = cryptor.fileNameCryptor().encryptFilename(
+                    BaseEncoding.base64Url(), "outside-preview.mp4", new byte[0]) + ".c9r";
+            String encryptedVideoPath = "d/" + rootHash.substring(0, 2) + "/" + rootHash.substring(2)
+                    + "/" + encryptedVideoName;
+            store.files.put(encryptedVideoPath,
+                    Arrays.copyOf(store.files.get("outside-preview.mp4"), store.files.get("outside-preview.mp4").length));
             Constructor<VaultSession> constructor = VaultSession.class.getDeclaredConstructor(RemoteStore.class, Masterkey.class, Cryptor.class, int.class);
             constructor.setAccessible(true);
             session = constructor.newInstance(store, key, cryptor, 220);
@@ -524,6 +755,23 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
                     String.class, boolean.class, String.class, String.class, String.class, String.class);
             node.setAccessible(true);
             for (String name : store.files.keySet()) nodes.put(name, node.newInstance(session, name, name, false, null, name, "", name));
+        }
+
+        java8.nio.file.Path mountVideo() {
+            java8.nio.file.Path vaultRoot = java8.nio.file.Paths.get(
+                    "/storage/emulated/0/Documents/cryptomator-native-preview-vault-test");
+            mountedEntry = new CryptomatorSessions.Entry(vaultRoot.toAbsolutePath().normalize().toUri().toString(),
+                    session, null, 220, new Handler(Looper.getMainLooper()), SystemClock::elapsedRealtime,
+                    ignored -> { });
+            return CryptomatorFileSystemProvider.INSTANCE.mount(vaultRoot, mountedEntry)
+                    .resolve("outside-preview.mp4");
+        }
+
+        void unmount() {
+            if (mountedEntry != null) {
+                CryptomatorFileSystemProvider.INSTANCE.unmount(mountedEntry);
+                mountedEntry = null;
+            }
         }
 
         private static byte[] readSmallAsset(InputStream input) throws IOException {
@@ -581,7 +829,17 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
                 @Override public void close() { released = true; }
             };
         }
-        @Override public List<Entry> list(String path) throws IOException { throw new IOException("Unused"); }
+        @Override public List<Entry> list(String path) throws IOException {
+            if (closed) throw new IOException("Fixture unavailable");
+            String prefix = path.isEmpty() ? "" : path + "/";
+            List<Entry> entries = new java.util.ArrayList<>();
+            for (String candidate : files.keySet()) {
+                if (!candidate.startsWith(prefix)) continue;
+                String name = candidate.substring(prefix.length());
+                if (!name.isEmpty() && name.indexOf('/') < 0) entries.add(new Entry(candidate, false));
+            }
+            return entries;
+        }
         @Override public void put(String path, byte[] bytes, String etag, boolean createOnly) throws IOException { throw new IOException("Unused"); }
         @Override public void mkdir(String path) throws IOException { throw new IOException("Unused"); }
         @Override public void move(String source, String target) throws IOException { throw new IOException("Unused"); }

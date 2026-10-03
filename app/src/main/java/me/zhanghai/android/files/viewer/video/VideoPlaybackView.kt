@@ -6,7 +6,9 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Color
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
@@ -17,17 +19,26 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
+import android.widget.Space
 import android.widget.TextView
-import android.view.ViewConfiguration
 import androidx.annotation.MainThread
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.TooltipCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.Slider
+import dev.chrisbanes.insetter.applySystemWindowInsetsToPadding
 import java8.nio.file.Path
 import java.io.IOException
+import kotlin.math.abs
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +59,14 @@ import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.util.VLCVideoLayout
 
+/** Cached playback metadata used by the viewer's video-details action. */
+data class VideoPlaybackInfo(
+    val durationMs: Long,
+    val width: Int?,
+    val height: Int?,
+    val sizeBytes: Long? = null
+)
+
 /** A lifecycle-owned libVLC surface and controls for one video page. */
 class VideoPlaybackView @JvmOverloads constructor(
     context: Context,
@@ -63,13 +82,17 @@ class VideoPlaybackView @JvmOverloads constructor(
     private val playPauseButton = controlButton(R.drawable.video_control_play, R.string.video_preview_play, isPrimary = true)
     private val seekForwardButton = controlButton(R.drawable.video_control_forward_10, R.string.video_controls_seek_forward)
     private val nextButton = controlButton(R.drawable.video_control_next, R.string.video_controls_next_video)
-    private val stopButton = controlButton(R.drawable.video_control_stop, R.string.video_controls_stop)
+    private val speedButton = speedButton()
+    private val resetSpeedButton = controlButton(
+        R.drawable.video_control_reset_speed, R.string.video_controls_reset_speed
+    )
     private val elapsedTimeLabel = TextView(context)
     private val durationLabel = TextView(context)
     private val gestureFeedback = TextView(context)
-    private val seekBar = SeekBar(context)
+    private val seekBar = SeekBar(context, null, 0, R.style.Widget_MaterialFiles_VideoSeekBar)
     private val controls = LinearLayout(context)
     private val buttonRow = LinearLayout(context)
+    private val speedRow = LinearLayout(context)
     private val zoomDetector: ScaleGestureDetector
     private val gestureDetector: GestureDetector
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -86,6 +109,14 @@ class VideoPlaybackView @JvmOverloads constructor(
     private var hasPrepared = false
     private var userWantsPlayback = true
     private var savedPositionMs = 0L
+    private val playbackState = VideoPlaybackState()
+    private var playbackRate = VideoPlaybackRate.DEFAULT
+    private var cachedVideoWidth: Int? = null
+    private var cachedVideoHeight: Int? = null
+    private var cachedVideoSizeBytes: Long? = null
+    private var speedDialog: AlertDialog? = null
+    private var secureActivity: Activity? = null
+    private var originalWindowSecureFlag: Boolean? = null
     private var seeking = false
     private var zoomScale = 1f
     private var translationX = 0f
@@ -123,17 +154,43 @@ class VideoPlaybackView @JvmOverloads constructor(
     /** Receives a user-friendly playback failure while keeping this page open. */
     var onPlaybackError: (() -> Unit)? = null
 
+    /** Reports control visibility only while this page is the foreground page. */
+    var onControlsVisibilityChanged: ((Boolean) -> Unit)? = null
+        set(value) {
+            field = value
+            if (active) value?.invoke(areControlsVisible)
+        }
+
+    val areControlsVisible: Boolean
+        get() = controls.visibility == View.VISIBLE
+
+    /** Return the duration and the dimensions of the currently cached video track. */
+    fun getPlaybackInfo(): VideoPlaybackInfo {
+        val player = mediaPlayer
+        if (player != null) {
+            cachePlaybackInfo(player)
+        }
+        cacheVideoSize()
+        return VideoPlaybackInfo(
+            playbackState.durationMs, cachedVideoWidth, cachedVideoHeight, cachedVideoSizeBytes
+        )
+    }
+
     private val updateProgress = object : Runnable {
         override fun run() {
             val player = mediaPlayer ?: return
+            if (playbackState.isCompleted) {
+                renderProgress(playbackState.durationMs, playbackState.durationMs)
+                return
+            }
             if (hasPrepared && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK) updateProgress(player)
             if (active && player.isPlaying) main.postDelayed(this, PROGRESS_INTERVAL_MS)
         }
     }
 
     private val hideControls = Runnable {
-        if (active && isPlaybackRunning && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK) {
-            controls.visibility = View.GONE
+        if (active && isPlaybackRunning && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK && speedDialog?.isShowing != true) {
+            setControlsVisible(false)
         }
     }
     private val hideGestureFeedback = Runnable { gestureFeedback.visibility = View.GONE }
@@ -154,14 +211,18 @@ class VideoPlaybackView @JvmOverloads constructor(
         nextButton.setOnClickListener { onNextVideo?.invoke() }
         seekBackButton.setOnClickListener { skipBy(-DOUBLE_TAP_SEEK_MS) }
         seekForwardButton.setOnClickListener { skipBy(DOUBLE_TAP_SEEK_MS) }
-        stopButton.setOnClickListener { stopPlayback() }
-        listOf(previousButton, seekBackButton, playPauseButton, seekForwardButton, nextButton, stopButton, seekBar)
+        speedButton.setOnClickListener { showPlaybackSpeedDialog() }
+        resetSpeedButton.setOnClickListener { setPlaybackRate(VideoPlaybackRate.DEFAULT) }
+        listOf(previousButton, seekBackButton, playPauseButton, seekForwardButton, nextButton, speedButton, resetSpeedButton, seekBar)
             .forEach(::protectControlTouch)
         previousButton.visibility = View.GONE
         nextButton.visibility = View.GONE
         elapsedTimeLabel.apply {
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(Color.WHITE)
+            textSize = 12f
+            fontFeatureSettings = "tnum"
+            includeFontPadding = false
             isSaveEnabled = false
             setPadding(dp(8), 0, dp(4), 0)
             contentDescription = context.getString(R.string.video_controls_elapsed_time)
@@ -169,6 +230,9 @@ class VideoPlaybackView @JvmOverloads constructor(
         durationLabel.apply {
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(Color.WHITE)
+            textSize = 12f
+            fontFeatureSettings = "tnum"
+            includeFontPadding = false
             isSaveEnabled = false
             setPadding(dp(4), 0, dp(8), 0)
             contentDescription = context.getString(R.string.video_controls_duration)
@@ -191,6 +255,12 @@ class VideoPlaybackView @JvmOverloads constructor(
         }
         seekBar.apply {
             max = SEEK_MAX
+            progressDrawable = seekTrackDrawable()
+            thumb = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setSize(dp(8), dp(8))
+            }
             isSaveEnabled = false
             contentDescription = context.getString(R.string.video_controls_seek_position)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -201,19 +271,14 @@ class VideoPlaybackView @JvmOverloads constructor(
                 override fun onStartTrackingTouch(bar: SeekBar) {
                     seeking = true
                     main.removeCallbacks(hideControls)
-                    controls.visibility = View.VISIBLE
+                    setControlsVisible(true)
                 }
 
                 override fun onStopTrackingTouch(bar: SeekBar) {
                     seeking = false
-                    val player = mediaPlayer ?: return
-                    val length = player.length
-                    if (hasPrepared && length > 0) {
-                        val target = length * bar.progress / SEEK_MAX
-                        player.time = target
-                        savedPositionMs = target
-                    }
-                    updateProgress(player)
+                    val length = playbackState.duration(mediaPlayer?.length ?: 0)
+                    if (hasPrepared && length > 0) seekTo(length * bar.progress / SEEK_MAX)
+                    mediaPlayer?.let(::updateProgress)
                     scheduleControlsHide()
                 }
             })
@@ -227,23 +292,27 @@ class VideoPlaybackView @JvmOverloads constructor(
             addView(playPauseButton, buttonLayoutParams(isPrimary = true))
             addView(seekForwardButton, buttonLayoutParams())
             addView(nextButton, buttonLayoutParams())
-            addView(stopButton, buttonLayoutParams())
+        }
+        speedRow.apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isSaveEnabled = false
+            addView(elapsedTimeLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+            addView(durationLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
+            addView(Space(context), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(speedButton, buttonLayoutParams())
+            addView(resetSpeedButton, buttonLayoutParams())
         }
         controls.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(14), dp(8), dp(10))
+            setPadding(dp(12), dp(10), dp(12), dp(8))
             background = resources.getDrawable(R.drawable.video_controls_gradient, context.theme)
             isSaveEnabled = false
+            applySystemWindowInsetsToPadding(left = true, right = true, bottom = true)
             addView(buttonRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
-            val seekRow = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(elapsedTimeLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
-                addView(seekBar, LinearLayout.LayoutParams(0, dp(48), 1f))
-                addView(durationLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
-            }
-            addView(seekRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            addView(speedRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+            addView(seekBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
         }
         addView(videoLayout, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         videoLayout.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
@@ -255,6 +324,8 @@ class VideoPlaybackView @JvmOverloads constructor(
         addView(gestureSurface, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(message, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(controls, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        setControlsVisible(false)
+        updateSpeedControls()
         addView(gestureFeedback, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         zoomDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
@@ -289,6 +360,11 @@ class VideoPlaybackView @JvmOverloads constructor(
         resetZoom()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateWindowSecureFlag()
+    }
+
     /** Bind a source without opening it until this page becomes active. */
     @MainThread
     fun open(path: Path) = open(path, MimeType.guessFromPath(path.toString()))
@@ -296,15 +372,23 @@ class VideoPlaybackView @JvmOverloads constructor(
     /** Bind a source without opening it until this page becomes active. */
     @MainThread
     fun open(path: Path, mimeType: MimeType) {
+        dismissSpeedDialog()
         releasePlayback()
         restoreWindowBrightness()
         boundPath = path
         this.mimeType = mimeType
         userWantsPlayback = true
         savedPositionMs = 0
+        playbackState.resetForNewSource()
+        playbackRate = VideoPlaybackRate.DEFAULT
+        cachedVideoWidth = null
+        cachedVideoHeight = null
+        cachedVideoSizeBytes = null
+        updateSpeedControls()
+        updateWindowSecureFlag()
         message.visibility = View.GONE
         gestureSurface.isEnabled = true
-        controls.visibility = View.VISIBLE
+        setControlsVisible(true)
         resetZoom()
         if (active) startPlayback()
     }
@@ -316,9 +400,13 @@ class VideoPlaybackView @JvmOverloads constructor(
         this.active = active
         if (active) {
             gestureSurface.isEnabled = true
+            val controlsWereVisible = areControlsVisible
             showControls()
+            if (controlsWereVisible) onControlsVisibilityChanged?.invoke(true)
             if (boundPath != null && mediaPlayer == null) startPlayback()
         } else {
+            dismissSpeedDialog()
+            setControlsVisible(false)
             restoreWindowBrightness()
             main.removeCallbacks(hideControls)
             main.removeCallbacks(hideGestureFeedback)
@@ -333,13 +421,22 @@ class VideoPlaybackView @JvmOverloads constructor(
     @MainThread
     fun clearSource() {
         active = false
+        dismissSpeedDialog()
         releasePlayback(preservePosition = false)
         boundPath = null
         mimeType = null
+        playbackState.resetForNewSource()
+        playbackRate = VideoPlaybackRate.DEFAULT
+        cachedVideoWidth = null
+        cachedVideoHeight = null
+        cachedVideoSizeBytes = null
+        updateSpeedControls()
+        setControlsVisible(false)
         onPlaybackError = null
         onPreviousVideo = null
         onNextVideo = null
         restoreWindowBrightness()
+        restoreWindowSecureFlag()
         openingScope.cancel()
     }
 
@@ -404,15 +501,14 @@ class VideoPlaybackView @JvmOverloads constructor(
                     when (event.type) {
                         MediaPlayer.Event.Playing -> {
                             hasPrepared = true
-                            if (savedPositionMs > 0) {
-                                player.time = savedPositionMs
-                                savedPositionMs = 0
-                            }
+                            cachePlaybackInfo(player)
+                            applyPlaybackRate(player)
+                            applyPendingSeek(player)
                             if (!userWantsPlayback) player.pause()
                             updatePlayPauseLabel()
                             updateProgress(player)
                             main.removeCallbacks(updateProgress)
-                            main.post(updateProgress)
+                            if (player.isPlaying && !playbackState.isCompleted) main.post(updateProgress)
                             scheduleControlsHide()
                         }
                         MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> {
@@ -420,11 +516,15 @@ class VideoPlaybackView @JvmOverloads constructor(
                             showControls()
                         }
                         MediaPlayer.Event.EndReached -> {
+                            playbackState.markCompleted(player.length)
+                            savedPositionMs = playbackState.durationMs
                             userWantsPlayback = false
                             updatePlayPauseLabel()
-                            updateProgress(player)
+                            main.removeCallbacks(updateProgress)
+                            renderProgress(playbackState.durationMs, playbackState.durationMs)
                             showControls()
                         }
+                        MediaPlayer.Event.SeekableChanged -> applyPendingSeek(player)
                         MediaPlayer.Event.EncounteredError -> {
                             showPlaybackError()
                             releasePlayback(preservePosition = true)
@@ -435,10 +535,12 @@ class VideoPlaybackView @JvmOverloads constructor(
             player.setEventListener(listener)
             player.attachViews(videoLayout, null, false, true)
             sourceDescriptor = source.descriptor
+            cacheVideoSize()
             vaultSource = source.vaultSource
             val media = Media(vlc, source.descriptor.fileDescriptor)
             player.media = media
             media.release()
+            applyPlaybackRate(player)
             player.play()
             updatePlayPauseLabel()
         } catch (e: Exception) {
@@ -455,10 +557,23 @@ class VideoPlaybackView @JvmOverloads constructor(
     }
 
     private fun togglePlayback() {
+        if (playbackState.isCompleted && playbackState.pendingSeekPositionMs == null) {
+            restartPlaybackAt(0)
+            return
+        }
         val player = mediaPlayer
+        if (playbackState.pendingSeekPositionMs != null && player != null) {
+            userWantsPlayback = !userWantsPlayback
+            if (userWantsPlayback) player.play() else if (player.isPlaying) player.pause()
+            updatePlayPauseLabel()
+            showControls()
+            return
+        }
         if (player == null) {
-            userWantsPlayback = true
+            userWantsPlayback = !userWantsPlayback
             if (active && boundPath != null) startPlayback()
+            updatePlayPauseLabel()
+            showControls()
             return
         }
         if (player.isPlaying) {
@@ -474,15 +589,32 @@ class VideoPlaybackView @JvmOverloads constructor(
         updatePlayPauseLabel()
     }
 
-    private fun stopPlayback() {
-        val player = mediaPlayer ?: return
-        userWantsPlayback = false
-        savedPositionMs = 0
-        if (player.isPlaying) player.pause()
-        player.time = 0
-        updateProgress(player)
-        updatePlayPauseLabel()
+    private fun seekTo(requestedPositionMs: Long): Boolean {
+        val length = playbackState.duration(mediaPlayer?.length ?: 0)
+        if (!hasPrepared || length <= 0) return false
+        val target = playbackState.clampPosition(requestedPositionMs)
+        if (playbackState.isCompleted) {
+            restartPlaybackAt(target)
+            return true
+        }
+        val player = mediaPlayer ?: return false
+        player.time = target
+        savedPositionMs = target
+        renderProgress(target, length)
+        return true
+    }
+
+    private fun restartPlaybackAt(positionMs: Long) {
+        val target = playbackState.clampPosition(positionMs)
+        releasePlayback(preservePosition = false)
+        // Set this after release: releasing an old EOF player must not replace the selected target.
+        playbackState.prepareSeek(target)
+        savedPositionMs = target
+        userWantsPlayback = true
+        renderProgress(target, playbackState.durationMs)
         showControls()
+        if (active && boundPath != null) startPlayback()
+        updatePlayPauseLabel()
     }
 
     private fun releasePlayback(preservePosition: Boolean) {
@@ -501,8 +633,12 @@ class VideoPlaybackView @JvmOverloads constructor(
         val oldPlayer = mediaPlayer
         if (preservePosition && oldPlayer != null) {
             try {
-                savedPositionMs = oldPlayer.time.coerceAtLeast(0)
-                userWantsPlayback = oldPlayer.isPlaying || userWantsPlayback
+                val hasPendingSeek = playbackState.pendingSeekPositionMs != null
+                savedPositionMs = playbackState.positionForRelease(
+                    oldPlayer.time.coerceAtLeast(0), oldPlayer.length
+                )
+                playbackState.prepareSeek(savedPositionMs)
+                if (!hasPendingSeek) userWantsPlayback = oldPlayer.isPlaying || userWantsPlayback
             } catch (_: RuntimeException) { }
         }
         mediaPlayer = null
@@ -517,14 +653,18 @@ class VideoPlaybackView @JvmOverloads constructor(
         vaultSource = null
         try { libVlc?.release() } catch (_: RuntimeException) { }
         libVlc = null
-        seekBar.progress = 0
+        if (playbackState.durationMs > 0) {
+            renderProgress(savedPositionMs, playbackState.durationMs)
+        } else {
+            seekBar.progress = 0
+        }
         updatePlayPauseLabel()
     }
 
     private fun showPlaybackError() {
         message.visibility = View.VISIBLE
         gestureSurface.isEnabled = false
-        controls.visibility = View.GONE
+        setControlsVisible(false)
         main.removeCallbacks(hideControls)
         restoreWindowBrightness()
         onPlaybackError?.invoke()
@@ -548,10 +688,118 @@ class VideoPlaybackView @JvmOverloads constructor(
         playPauseButton.contentDescription = label
     }
 
+    private fun showPlaybackSpeedDialog() {
+        if (speedDialog?.isShowing == true) return
+        main.removeCallbacks(hideControls)
+        setControlsVisible(true)
+
+        val speedValue = TextView(context).apply {
+            gravity = Gravity.CENTER
+            textSize = 20f
+            setTextAppearance(androidx.appcompat.R.style.TextAppearance_AppCompat_Title)
+            text = formatPlaybackRate(playbackRate)
+            isSaveEnabled = false
+            isSaveFromParentEnabled = false
+            contentDescription = context.getString(
+                R.string.video_controls_playback_speed_current, formatPlaybackRate(playbackRate)
+            )
+        }
+        val slider = Slider(context).apply {
+            valueFrom = VideoPlaybackRate.MIN
+            valueTo = VideoPlaybackRate.MAX
+            stepSize = VideoPlaybackRate.STEP
+            value = playbackRate
+            setLabelFormatter { formatPlaybackRate(it) }
+            contentDescription = context.getString(R.string.video_controls_playback_speed)
+            isSaveEnabled = false
+            isSaveFromParentEnabled = false
+        }
+        slider.addOnChangeListener { _, value, _ ->
+            setPlaybackRate(VideoPlaybackRate.normalize(value))
+            speedValue.text = formatPlaybackRate(playbackRate)
+            speedValue.contentDescription = context.getString(
+                R.string.video_controls_playback_speed_current, formatPlaybackRate(playbackRate)
+            )
+        }
+        val resetButton = MaterialButton(context).apply {
+            text = context.getString(R.string.video_controls_reset_speed_dialog)
+            isAllCaps = false
+            isSaveEnabled = false
+            isSaveFromParentEnabled = false
+            setOnClickListener { slider.value = VideoPlaybackRate.DEFAULT }
+        }
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(12), dp(24), 0)
+            isSaveEnabled = false
+            isSaveFromParentEnabled = false
+            addView(speedValue, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
+            addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+            addView(resetButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            })
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.video_controls_playback_speed)
+            .setView(content)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        speedDialog = dialog
+        dialog.setOnDismissListener {
+            if (speedDialog === dialog) speedDialog = null
+            scheduleControlsHide()
+        }
+        val activityFlags = activity?.window?.attributes?.flags ?: 0
+        val activityIsSecure = activityFlags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        if (boundPath?.isCryptomatorPath == true || activityIsSecure) {
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        dialog.show()
+    }
+
+    private fun dismissSpeedDialog() {
+        speedDialog?.dismiss()
+        speedDialog = null
+    }
+
+    private fun setPlaybackRate(rate: Float) {
+        playbackRate = VideoPlaybackRate.normalize(rate)
+        mediaPlayer?.let(::applyPlaybackRate)
+        updateSpeedControls()
+    }
+
+    private fun applyPlaybackRate(player: MediaPlayer) {
+        try {
+            player.rate = playbackRate
+        } catch (_: RuntimeException) { }
+    }
+
+    private fun updateSpeedControls() {
+        speedButton.text = formatPlaybackRate(playbackRate)
+        speedButton.contentDescription = context.getString(
+            R.string.video_controls_playback_speed_current, formatPlaybackRate(playbackRate)
+        )
+        resetSpeedButton.visibility = if (abs(playbackRate - VideoPlaybackRate.DEFAULT) >= RATE_EPSILON) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+        TooltipCompat.setTooltipText(resetSpeedButton, context.getString(R.string.video_controls_reset_speed))
+    }
+
+    private fun formatPlaybackRate(rate: Float): String =
+        context.getString(R.string.video_controls_speed_value, rate)
+
     private fun updateProgress(player: MediaPlayer) {
         if (!hasPrepared) return
-        val length = player.length.coerceAtLeast(0)
-        val position = player.time.coerceAtLeast(0)
+        val length = playbackState.duration(player.length)
+        val position = if (playbackState.isCompleted) length else player.time.coerceAtLeast(0)
+        renderProgress(position, length)
+    }
+
+    private fun renderProgress(positionMs: Long, lengthMs: Long) {
+        val length = lengthMs.coerceAtLeast(0)
+        val position = positionMs.coerceIn(0, length)
         if (!seeking && length > 0) {
             seekBar.progress = (position.toDouble() * SEEK_MAX / length).toInt().coerceIn(0, SEEK_MAX)
         }
@@ -560,10 +808,47 @@ class VideoPlaybackView @JvmOverloads constructor(
     }
 
     private fun showTimeForProgress(progress: Int) {
-        val length = mediaPlayer?.length ?: return
+        val length = playbackState.duration(mediaPlayer?.length ?: 0)
         if (length > 0) {
             elapsedTimeLabel.text = formatTime(length * progress / SEEK_MAX)
             durationLabel.text = formatTime(length)
+        }
+    }
+
+    private fun cachePlaybackInfo(player: MediaPlayer) {
+        playbackState.duration(player.length)
+        try {
+            player.currentVideoTrack?.let { track ->
+                if (track.width > 0) cachedVideoWidth = track.width
+                if (track.height > 0) cachedVideoHeight = track.height
+            }
+        } catch (_: RuntimeException) { }
+    }
+
+    private fun cacheVideoSize() {
+        if (cachedVideoSizeBytes != null) return
+        cachedVideoSizeBytes = try {
+            sourceDescriptor?.statSize?.takeIf { it >= 0 }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun applyPendingSeek(player: MediaPlayer) {
+        if (!player.isSeekable) return
+        val target = playbackState.pendingSeekPositionMs ?: return
+        try {
+            player.time = target
+            playbackState.markPendingSeekApplied()
+            savedPositionMs = target
+            renderProgress(target, playbackState.duration(player.length))
+            if (active && player.isPlaying) {
+                main.removeCallbacks(updateProgress)
+                main.post(updateProgress)
+            }
+        } catch (_: RuntimeException) {
+            // Keep playback alive if the native player temporarily rejects a seek.
+            playbackState.prepareSeek(target)
         }
     }
 
@@ -591,7 +876,11 @@ class VideoPlaybackView @JvmOverloads constructor(
                 gestureStartY = event.y
                 lastTouchX = event.x
                 lastTouchY = event.y
-                gestureStartPositionMs = mediaPlayer?.time?.coerceAtLeast(0) ?: savedPositionMs
+                gestureStartPositionMs = if (playbackState.isCompleted) {
+                    playbackState.durationMs
+                } else {
+                    mediaPlayer?.time?.coerceAtLeast(0) ?: savedPositionMs
+                }
                 gestureSeekPositionMs = gestureStartPositionMs
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                 gestureStartVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -707,7 +996,7 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     private fun updateGestureSeek(currentX: Float) {
         val player = mediaPlayer ?: return
-        val length = player.length
+        val length = playbackState.duration(player.length)
         if (!hasPrepared || length <= 0) return
         gestureSeekPositionMs = VideoGestureMath.seekTarget(
             gestureStartPositionMs, currentX - gestureStartX, width.toFloat(), length
@@ -721,12 +1010,11 @@ class VideoPlaybackView @JvmOverloads constructor(
     }
 
     private fun finishGestureSeek() {
-        val player = mediaPlayer ?: return
         if (!hasPrepared || gestureSeekPositionMs == gestureStartPositionMs) return
-        player.time = gestureSeekPositionMs
-        savedPositionMs = gestureSeekPositionMs
-        updateProgress(player)
-        scheduleControlsHide()
+        if (seekTo(gestureSeekPositionMs)) {
+            mediaPlayer?.let(::updateProgress)
+            scheduleControlsHide()
+        }
     }
 
     private fun updateGestureBrightness(currentY: Float) {
@@ -778,13 +1066,11 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     private fun skipBy(deltaMs: Long) {
         val player = mediaPlayer ?: return
-        val length = player.length
+        val length = playbackState.duration(player.length)
         if (!hasPrepared || length <= 0) return
-        val position = player.time.coerceAtLeast(0)
+        val position = if (playbackState.isCompleted) length else player.time.coerceAtLeast(0)
         val target = VideoGestureMath.doubleTapTarget(position, deltaMs >= 0, length)
-        player.time = target
-        savedPositionMs = target
-        updateProgress(player)
+        if (!seekTo(target)) return
         val delta = target - position
         val signedDelta = (if (delta >= 0) "+" else "−") + formatTime(kotlin.math.abs(delta))
         showGestureFeedback(context.getString(
@@ -794,24 +1080,31 @@ class VideoPlaybackView @JvmOverloads constructor(
     }
 
     private fun toggleControls() {
-        if (controls.visibility == View.VISIBLE) {
+        if (areControlsVisible) {
             main.removeCallbacks(hideControls)
-            controls.visibility = View.GONE
+            setControlsVisible(false)
         } else {
             showControls()
         }
     }
 
     private fun showControls() {
-        controls.visibility = View.VISIBLE
+        setControlsVisible(true)
         scheduleControlsHide()
     }
 
     private fun scheduleControlsHide() {
         main.removeCallbacks(hideControls)
-        if (active && isPlaybackRunning && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK) {
+        if (active && isPlaybackRunning && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK && speedDialog?.isShowing != true) {
             main.postDelayed(hideControls, CONTROLS_HIDE_DELAY_MS)
         }
+    }
+
+    private fun setControlsVisible(visible: Boolean) {
+        val visibility = if (visible) View.VISIBLE else View.GONE
+        val changed = controls.visibility != visibility
+        controls.visibility = visibility
+        if (changed && active) onControlsVisibilityChanged?.invoke(visible)
     }
 
     private fun showGestureFeedback(text: String) {
@@ -838,6 +1131,33 @@ class VideoPlaybackView @JvmOverloads constructor(
         val window = activity?.window
         if (window != null) window.attributes = window.attributes.apply { screenBrightness = original }
         originalScreenBrightness = null
+    }
+
+    private fun updateWindowSecureFlag() {
+        val targetActivity = activity
+        if (secureActivity != null && secureActivity !== targetActivity) restoreWindowSecureFlag()
+        if (boundPath?.isCryptomatorPath == true && targetActivity != null) {
+            val window = targetActivity.window
+            if (secureActivity !== targetActivity) {
+                originalWindowSecureFlag = window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+                secureActivity = targetActivity
+            }
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            restoreWindowSecureFlag()
+        }
+    }
+
+    private fun restoreWindowSecureFlag() {
+        val targetActivity = secureActivity ?: return
+        val wasSecure = originalWindowSecureFlag == true
+        if (wasSecure) {
+            targetActivity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            targetActivity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        secureActivity = null
+        originalWindowSecureFlag = null
     }
 
     private val activity: Activity?
@@ -886,16 +1206,88 @@ class VideoPlaybackView @JvmOverloads constructor(
             setImageResource(drawable)
             contentDescription = context.getString(description)
             scaleType = ImageView.ScaleType.CENTER
-            background = pillBackground(if (isPrimary) 0x55FFFFFF else 0x33FFFFFF)
+            background = if (isPrimary) primaryButtonBackground() else rippleBackground()
             minimumWidth = dp(48)
             minimumHeight = dp(48)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
+            if (isPrimary) {
+                minimumWidth = dp(56)
+                minimumHeight = dp(56)
+            }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
             isSaveEnabled = false
             isFocusable = true
         }
 
+    private fun speedButton(): TextView = TextView(context).apply {
+        gravity = Gravity.CENTER
+        textSize = 12f
+        setTextColor(Color.WHITE)
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+        includeFontPadding = false
+        background = rippleBackground()
+        minWidth = dp(48)
+        minHeight = dp(48)
+        isClickable = true
+        isFocusable = true
+        isSaveEnabled = false
+        setPadding(dp(2), 0, dp(2), 0)
+        TooltipCompat.setTooltipText(this, context.getString(R.string.video_controls_playback_speed))
+    }
+
+    private fun pillBackground(color: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(color)
+    }
+
     private fun buttonLayoutParams(isPrimary: Boolean = false): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, if (isPrimary) 1.15f else 1f)
+        LinearLayout.LayoutParams(dp(if (isPrimary) 56 else 48), dp(if (isPrimary) 56 else 48))
+
+    private fun rippleBackground(): android.graphics.drawable.Drawable {
+        val attributes = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackgroundBorderless))
+        return try {
+            attributes.getDrawable(0) ?: GradientDrawable()
+        } finally {
+            attributes.recycle()
+        }
+    }
+
+    private fun primaryButtonBackground(): android.graphics.drawable.Drawable {
+        val circle = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0x55FFFFFF)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.WHITE)
+        }
+        return android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x66FFFFFF), circle, mask
+        )
+    }
+
+    private fun seekTrackDrawable(): LayerDrawable {
+        val background = GradientDrawable().apply {
+            setColor(0x66FFFFFF)
+            cornerRadius = dp(1).toFloat()
+            setSize(dp(1), dp(2))
+        }
+        val progress = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = dp(1).toFloat()
+            setSize(dp(1), dp(2))
+        }
+        return LayerDrawable(arrayOf(
+            background,
+            ClipDrawable(progress, Gravity.LEFT, ClipDrawable.HORIZONTAL)
+        )).apply {
+            setLayerHeight(0, dp(2))
+            setLayerGravity(0, Gravity.CENTER_VERTICAL or Gravity.FILL_HORIZONTAL)
+            setLayerHeight(1, dp(2))
+            setLayerGravity(1, Gravity.CENTER_VERTICAL or Gravity.FILL_HORIZONTAL)
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+        }
+    }
 
     private fun protectControlTouch(view: View) {
         view.setOnTouchListener { touchedView, event ->
@@ -906,11 +1298,6 @@ class VideoPlaybackView @JvmOverloads constructor(
             }
             false
         }
-    }
-
-    private fun pillBackground(color: Int): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(color)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
@@ -935,5 +1322,6 @@ class VideoPlaybackView @JvmOverloads constructor(
         const val CONTROLS_HIDE_DELAY_MS = 3_500L
         const val GESTURE_FEEDBACK_DURATION_MS = 1_000L
         const val PAGER_EDGE_WIDTH_DP = 24
+        const val RATE_EPSILON = 0.0001f
     }
 }

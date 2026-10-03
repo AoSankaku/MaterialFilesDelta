@@ -53,6 +53,7 @@ import me.zhanghai.android.files.util.fadeOutUnsafe
 import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.shortAnimTime
 import me.zhanghai.android.files.viewer.video.VideoPlaybackView
+import me.zhanghai.android.files.viewer.video.VideoPlaybackInfo
 import kotlin.math.max
 import kotlin.math.min
 
@@ -62,6 +63,7 @@ internal class ImageViewerAdapter(
     private val mimeTypesByPath: Map<Path, MimeType>,
     private val listener: (View) -> Unit,
     private val onNavigateToPosition: (Int) -> Unit,
+    private val onVideoControlsVisibilityChanged: (Boolean) -> Unit,
     initialPosition: Int
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
     private val boundHolders = linkedSetOf<ViewHolder>()
@@ -123,6 +125,17 @@ internal class ImageViewerAdapter(
         updateActivePages()
     }
 
+    val currentVideoControlsVisible: Boolean?
+        get() = currentVideoPlayer?.areControlsVisible
+
+    val currentVideoPlaybackInfo: VideoPlaybackInfo?
+        get() = currentVideoPlayer?.getPlaybackInfo()
+
+    private val currentVideoPlayer: VideoPlaybackView?
+        get() = boundHolders.firstOrNull {
+            it.bindingAdapterPosition == currentPosition
+        }?.videoPlayer
+
     fun close() {
         foreground = false
         boundHolders.toList().forEach { holder ->
@@ -165,6 +178,12 @@ internal class ImageViewerAdapter(
         }
         player.onPreviousVideo = previousVideoPosition?.let { target -> { onNavigateToPosition(target) } }
         player.onNextVideo = nextVideoPosition?.let { target -> { onNavigateToPosition(target) } }
+        player.onControlsVisibilityChanged = { visible ->
+            if (holder.isBoundTo(generation) && foreground
+                && holder.bindingAdapterPosition == currentPosition) {
+                onVideoControlsVisibilityChanged(visible)
+            }
+        }
         player.onPlaybackError = {
             if (holder.isBoundTo(generation)) {
                 binding.errorText.text = binding.root.context.getString(R.string.video_preview_failed)

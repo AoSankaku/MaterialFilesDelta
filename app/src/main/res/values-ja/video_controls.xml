@@ -4,11 +4,15 @@
     <string name="video_controls_next_video">次の動画</string>
     <string name="video_controls_seek_back">10 秒戻る</string>
     <string name="video_controls_seek_forward">10 秒進む</string>
-    <string name="video_controls_stop">停止</string>
     <string name="video_controls_seek_position">再生位置</string>
     <string name="video_controls_elapsed_time">経過時間</string>
     <string name="video_controls_duration">再生時間</string>
     <string name="video_controls_brightness">明るさ %1$d%%</string>
     <string name="video_controls_volume">音量 %1$d%%</string>
     <string name="video_controls_seek_feedback">%1$s  %2$s</string>
+    <string name="video_controls_playback_speed">再生速度</string>
+    <string name="video_controls_speed_value">x%1$.2f</string>
+    <string name="video_controls_playback_speed_current">再生速度 %1$s</string>
+    <string name="video_controls_reset_speed">再生速度を x1.00 に戻す</string>
+    <string name="video_controls_reset_speed_dialog">x1.00 に戻す</string>
 </resources>

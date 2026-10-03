@@ -20,6 +20,7 @@ import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
 import androidx.viewpager2.widget.ViewPager2
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.chrisbanes.insetter.applySystemWindowInsetsToPadding
 import java8.nio.file.Path
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,7 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
+import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.databinding.ImageViewerFragmentBinding
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.archive.isArchivePath
@@ -184,6 +186,21 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     }
 
     override fun delete(path: Path) {
+        if (path !in paths) return
+        if (path.isRawVaultCiphertextPath) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.raw_vault_warning_title)
+                .setMessage(R.string.raw_vault_warning_message)
+                .setPositiveButton(R.string.raw_vault_continue) { _, _ -> deleteConfirmed(path) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        deleteConfirmed(path)
+    }
+
+    private fun deleteConfirmed(path: Path) {
+        if (path !in paths) return
         try {
             path.delete()
         } catch (e: IOException) {

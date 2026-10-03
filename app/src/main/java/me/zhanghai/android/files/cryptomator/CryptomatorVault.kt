@@ -66,7 +66,7 @@ object CryptomatorVault {
     }
 
     // LinuxPath.toRealPath() is not implemented. Use the existing byte-preserving syscall.
-    private fun resolveRealPath(path: Path): Path {
+    internal fun resolveRealPath(path: Path): Path {
         if (path !is LinuxPath) return path.toRealPath()
         try {
             val absolute = path.toAbsolutePath() as LinuxPath

@@ -15,6 +15,7 @@ import java8.nio.file.Path
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.file.fileProviderUri
@@ -41,7 +42,11 @@ class OpenFileAsDialogFragment : AppCompatDialogFragment() {
 
     private fun openAs(mimeType: MimeType) {
         val intent = args.path.fileProviderUri.createViewIntent(mimeType)
-            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            .apply {
+                if (!args.path.isRawVaultCiphertextPath) {
+                    addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                }
+            }
             .apply { extraPath = args.path }
             .withChooser()
         startActivitySafe(intent)

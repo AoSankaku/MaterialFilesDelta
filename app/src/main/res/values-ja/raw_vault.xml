@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="raw_vault_open_action">通常のフォルダーとして開く</string>
+    <string name="raw_vault_warning_title">暗号化されたVaultのデータ</string>
+    <string name="raw_vault_warning_message">このフォルダーには暗号化されたVaultのデータが含まれており、暗号化されたまま表示されます。通常のファイルとして編集、移動、削除すると、Vaultが破損する可能性があります。</string>
+    <string name="raw_vault_continue">続行</string>
+</resources>

@@ -12,6 +12,9 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.map
 import java8.nio.file.Path
+import me.zhanghai.android.files.cryptomator.CryptomatorVault
+import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
+import me.zhanghai.android.files.cryptomator.RawVaultBrowseScopeStack
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.filelist.FileSortOptions.By
@@ -29,19 +32,39 @@ class FileListViewModel : ViewModel() {
     val hasTrail: Boolean
         get() = trailLiveData.value != null
 
-    fun saveState(layoutState: Parcelable?): FileListSavedState = FileListSavedState(
-        trailData = checkNotNull(trailLiveData.saveState(layoutState)),
-        isSearching = searchState.isSearching,
-        searchQuery = searchState.query,
-        isSearchViewExpanded = isSearchViewExpanded,
-        searchViewQuery = searchViewQuery,
-        selectedFiles = fileItemSetOf().apply { addAll(selectedFiles) },
-        isStorageAccessRequested = isStorageAccessRequested,
-        isNotificationPermissionRequested = isNotificationPermissionRequested
-    )
+    fun saveState(layoutState: Parcelable?): FileListSavedState {
+        val scope = rawVaultScope
+        val isRawBrowsing = scope != null
+        val trailData = if (isRawBrowsing) {
+            val root = checkNotNull(rawVaultScopeStack.outermost).root
+            TrailData.of(root.parent ?: root)
+        } else {
+            checkNotNull(trailLiveData.saveState(layoutState))
+        }
+        return FileListSavedState(
+            trailData = trailData,
+            isSearching = !isRawBrowsing && searchState.isSearching,
+            searchQuery = if (isRawBrowsing) "" else searchState.query,
+            isSearchViewExpanded = !isRawBrowsing && isSearchViewExpanded,
+            searchViewQuery = if (isRawBrowsing) "" else searchViewQuery,
+            selectedFiles = fileItemSetOf().apply {
+                if (!isRawBrowsing) addAll(selectedFiles)
+            },
+            isStorageAccessRequested = isStorageAccessRequested,
+            isNotificationPermissionRequested = isNotificationPermissionRequested
+        )
+    }
 
     fun restoreState(state: FileListSavedState) {
-        trailLiveData.restoreState(state.trailData)
+        // Raw browsing is an explicit, transient grant and must never survive restoration.
+        clearRawVaultScopes()
+        val restoredPath = state.trailData.currentPath
+        val containingVault = CryptomatorVault.findContainingVault(restoredPath)
+        if (containingVault != null) {
+            trailLiveData.resetTo(containingVault.parent ?: containingVault)
+        } else {
+            trailLiveData.restoreState(state.trailData)
+        }
         _searchStateLiveData.value = SearchState(state.isSearching, state.searchQuery)
         isSearchViewExpanded = state.isSearchViewExpanded
         searchViewQuery = state.searchViewQuery
@@ -55,11 +78,50 @@ class FileListViewModel : ViewModel() {
     val pendingState: Parcelable?
         get() = trailLiveData.valueCompat.pendingState
 
-    fun navigateTo(lastState: Parcelable, path: Path) = trailLiveData.navigateTo(lastState, path)
+    fun navigateTo(lastState: Parcelable, path: Path) {
+        trailLiveData.navigateTo(lastState, path)
+        updateRawVaultScope(path)
+    }
 
-    fun resetTo(path: Path) = trailLiveData.resetTo(path)
+    fun resetTo(path: Path) {
+        trailLiveData.resetTo(path)
+        updateRawVaultScope(path)
+    }
 
-    fun navigateUp(): Boolean = trailLiveData.navigateUp()
+    fun navigateUp(): Boolean {
+        val navigated = trailLiveData.navigateUp()
+        if (navigated) updateRawVaultScope(currentPath)
+        return navigated
+    }
+
+    private val _rawVaultScopeLiveData = MutableLiveData<RawVaultBrowseScope?>(null)
+    private val rawVaultScopeStack = RawVaultBrowseScopeStack()
+    internal val rawVaultScope: RawVaultBrowseScope?
+        get() = _rawVaultScopeLiveData.value
+
+    fun navigateIntoRawVault(lastState: Parcelable, vaultRoot: Path) {
+        if (!CryptomatorVault.isVaultRoot(vaultRoot)) return
+        val scope = RawVaultBrowseScope.create(vaultRoot) ?: return
+        if (!rawVaultScopeStack.push(scope)) return
+        _rawVaultScopeLiveData.value = rawVaultScopeStack.active
+        trailLiveData.navigateTo(lastState, vaultRoot)
+    }
+
+    internal fun clearRawVaultBrowseScope() {
+        val root = rawVaultScopeStack.outermost?.root ?: return
+        trailLiveData.resetTo(root.parent ?: root)
+        clearRawVaultScopes()
+    }
+
+    private fun clearRawVaultScopes() {
+        rawVaultScopeStack.clear()
+        _rawVaultScopeLiveData.value = null
+    }
+
+    private fun updateRawVaultScope(path: Path) {
+        rawVaultScopeStack.retainScopesContaining(path)
+        _rawVaultScopeLiveData.value = rawVaultScopeStack.active
+    }
 
     val currentPathLiveData = trailLiveData.map { it.currentPath }
     val currentPath: Path
@@ -87,7 +149,7 @@ class FileListViewModel : ViewModel() {
     }
 
     private val _fileListLiveData =
-        FileListSwitchMapLiveData(currentPathLiveData, _searchStateLiveData)
+        FileListSwitchMapLiveData(currentPathLiveData, _searchStateLiveData, _rawVaultScopeLiveData)
     val fileListLiveData: LiveData<Stateful<List<FileItem>>>
         get() = _fileListLiveData
     val fileListStateful: Stateful<List<FileItem>>
@@ -259,6 +321,7 @@ class FileListViewModel : ViewModel() {
         }
 
     override fun onCleared() {
+        clearRawVaultScopes()
         _fileListLiveData.close()
     }
 
@@ -275,13 +338,15 @@ class FileListViewModel : ViewModel() {
 
     private class FileListSwitchMapLiveData(
         private val pathLiveData: LiveData<Path>,
-        private val searchStateLiveData: LiveData<SearchState>
+        private val searchStateLiveData: LiveData<SearchState>,
+        private val rawVaultScopeLiveData: LiveData<RawVaultBrowseScope?>
     ) : MediatorLiveData<Stateful<List<FileItem>>>(), Closeable {
         private var liveData: CloseableLiveData<Stateful<List<FileItem>>>? = null
 
         init {
             addSource(pathLiveData) { updateSource() }
             addSource(searchStateLiveData) { updateSource() }
+            addSource(rawVaultScopeLiveData) { updateSource() }
         }
 
         private fun updateSource() {
@@ -291,10 +356,11 @@ class FileListViewModel : ViewModel() {
             }
             val path = pathLiveData.valueCompat
             val searchState = searchStateLiveData.valueCompat
+            val rawVaultScope = rawVaultScopeLiveData.value
             val liveData = if (searchState.isSearching) {
-                SearchFileListLiveData(path, searchState.query)
+                SearchFileListLiveData(path, searchState.query, rawVaultScope)
             } else {
-                FileListLiveData(path)
+                FileListLiveData(path, rawVaultScope)
             }
             this.liveData = liveData
             addSource(liveData) { value = it }

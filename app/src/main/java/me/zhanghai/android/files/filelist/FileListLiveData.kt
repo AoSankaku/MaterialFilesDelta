@@ -9,6 +9,8 @@ import android.os.AsyncTask
 import java8.nio.file.DirectoryIteratorException
 import java8.nio.file.Path
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
+import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
+import me.zhanghai.android.files.cryptomator.isAllowedRawVaultPath
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.loadFileItem
 import me.zhanghai.android.files.provider.common.newDirectoryStream
@@ -22,7 +24,10 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 
-class FileListLiveData(private val path: Path) : CloseableLiveData<Stateful<List<FileItem>>>() {
+internal class FileListLiveData(
+    private val path: Path,
+    private val rawVaultScope: RawVaultBrowseScope?
+) : CloseableLiveData<Stateful<List<FileItem>>>() {
     private var future: Future<Unit>? = null
 
     private val observer: PathObserver
@@ -40,24 +45,32 @@ class FileListLiveData(private val path: Path) : CloseableLiveData<Stateful<List
         value = Loading(value?.value)
         future = (AsyncTask.THREAD_POOL_EXECUTOR as ExecutorService).submit<Unit> {
             val value = try {
-                val vaultRoot = CryptomatorVault.findContainingVault(path)
-                if (vaultRoot != null) {
-                    // A dedicated launcher replaces the raw ciphertext directory contents.
-                    Success(listOf(vaultRoot.loadFileItem().copy(isVaultLauncher = true)))
-                } else path.newDirectoryStream().use { directoryStream ->
-                    val fileList = mutableListOf<FileItem>()
-                    for (path in directoryStream) {
-                        try {
-                            fileList.add(path.loadFileItem())
-                        } catch (e: DirectoryIteratorException) {
-                            // TODO: Ignoring such a file can be misleading and we need to support
-                            //  files without information.
-                            e.printStackTrace()
-                        } catch (e: IOException) {
-                            e.printStackTrace()
-                        }
+                if (rawVaultScope != null && !isAllowedRawVaultPath(path, rawVaultScope)) {
+                    Success(emptyList())
+                } else {
+                    val vaultRoot = if (isAllowedRawVaultPath(path, rawVaultScope)) {
+                        null
+                    } else {
+                        CryptomatorVault.findContainingVault(path)
                     }
-                    Success(fileList as List<FileItem>)
+                    if (vaultRoot != null) {
+                        // A dedicated launcher replaces the raw ciphertext directory contents.
+                        Success(listOf(vaultRoot.loadFileItem().copy(isVaultLauncher = true)))
+                    } else path.newDirectoryStream().use { directoryStream ->
+                        val fileList = mutableListOf<FileItem>()
+                        for (path in directoryStream) {
+                            try {
+                                fileList.add(path.loadFileItem())
+                            } catch (e: DirectoryIteratorException) {
+                                // TODO: Ignoring such a file can be misleading and we need to support
+                                //  files without information.
+                                e.printStackTrace()
+                            } catch (e: IOException) {
+                                e.printStackTrace()
+                            }
+                        }
+                        Success(fileList as List<FileItem>)
+                    }
                 }
             } catch (e: Exception) {
                 Failure(valueCompat.value, e)

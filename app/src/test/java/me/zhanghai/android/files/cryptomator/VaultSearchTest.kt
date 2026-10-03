@@ -106,6 +106,24 @@ class VaultSearchTest {
         assertTrue(opened.contains(folder))
     }
 
+    @Test fun rawVaultSearchDoesNotFollowSymlinkOutsideConfirmedRoot() {
+        val vault = path("vault", true)
+        val alias = path("match-alias", true)
+        val outside = path("outside", true)
+        val outsideFile = path("match-outside.txt", false)
+        `when`(alias.toRealPath()).thenReturn(outside)
+        `when`(outside.startsWith(vault)).thenReturn(false)
+        children[vault] = listOf(alias)
+        children[alias] = listOf(outsideFile)
+        val scope = checkNotNull(RawVaultBrowseScope.create(vault))
+        val found = mutableListOf<Path>()
+
+        WalkFileTreeSearchable.search(vault, "match", 0, scope) { found.addAll(it) }
+
+        assertTrue(found.isEmpty())
+        assertEquals(listOf(vault), opened)
+    }
+
     private fun path(name: String, directory: Boolean): Path {
         val path = mock(Path::class.java)
         val filename = mock(Path::class.java)

@@ -6,10 +6,13 @@
 package me.zhanghai.android.files.filelist
 
 import android.os.Bundle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java8.nio.file.Path
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.app.AppActivity
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.util.ParcelableArgs
@@ -25,6 +28,20 @@ class EditFileActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (args.path.isRawVaultCiphertextPath) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.raw_vault_warning_title)
+                .setMessage(R.string.raw_vault_warning_message)
+                .setPositiveButton(R.string.raw_vault_continue) { _, _ -> openForEditing() }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+                .setOnCancelListener { finish() }
+                .show()
+        } else {
+            openForEditing()
+        }
+    }
+
+    private fun openForEditing() {
         startActivitySafe(args.path.fileProviderUri.createEditIntent(args.mimeType))
         finish()
     }

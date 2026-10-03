@@ -35,6 +35,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -65,6 +66,7 @@ import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.app.clipboardManager
@@ -286,6 +288,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (this::layoutManager.isInitialized && viewModel.hasTrail) {
             viewModel.saveScrollState(layoutManager.onSaveInstanceState())
         }
+        viewModel.clearRawVaultBrowseScope()
         if (this::adapter.isInitialized) {
             adapter.clear()
         }
@@ -999,8 +1002,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             showToast(R.string.cryptomator_vault_not_pickable)
             return
         }
+        val pickOptions = viewModel.pickOptions!!
+        if (!pickOptions.readOnly && paths.any { it.isRawVaultCiphertextPath }) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.raw_vault_warning_title)
+                .setMessage(R.string.raw_vault_warning_message)
+                .setPositiveButton(R.string.raw_vault_continue) { _, _ ->
+                    completePickPaths(paths, pickOptions)
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
+        }
+        completePickPaths(paths, pickOptions)
+    }
+
+    private fun completePickPaths(paths: LinkedHashSet<Path>, pickOptions: PickOptions) {
         val intent = Intent().apply {
-            val pickOptions = viewModel.pickOptions!!
             if (paths.size == 1) {
                 val path = paths.single()
                 data = path.fileProviderUri
@@ -1445,6 +1463,19 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         openFileWithIntent(file, false)
     }
 
+    override fun openAsOrdinaryFolder(file: FileItem) {
+        if (!file.isCryptomatorVault || !CryptomatorVault.isVaultRoot(file.path)) return
+        val lastState = layoutManager.onSaveInstanceState() ?: return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.raw_vault_warning_title)
+            .setMessage(R.string.raw_vault_warning_message)
+            .setPositiveButton(R.string.raw_vault_open_action) { _, _ ->
+                viewModel.navigateIntoRawVault(lastState, file.path)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun openApk(file: FileItem) {
         if (!file.isListable) {
             installApk(file)
@@ -1523,7 +1554,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             )
         } else {
             val intent = path.fileProviderUri.createViewIntent(mimeType)
-                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                .apply {
+                    if (!path.isRawVaultCiphertextPath) {
+                        addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    }
+                }
                 .apply {
                     extraPath = path
                     maybeAddImageViewerActivityExtras(this, path, mimeType)

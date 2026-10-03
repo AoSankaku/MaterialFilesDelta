@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="raw_vault_open_action">Open as ordinary folder</string>
+    <string name="raw_vault_warning_title">Encrypted vault data</string>
+    <string name="raw_vault_warning_message">This folder contains encrypted vault data and will remain encrypted. Editing, moving, or deleting these files as ordinary files may corrupt the vault.</string>
+    <string name="raw_vault_continue">Continue</string>
+</resources>

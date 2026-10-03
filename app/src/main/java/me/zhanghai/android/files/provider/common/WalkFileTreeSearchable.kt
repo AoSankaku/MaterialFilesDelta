@@ -14,20 +14,31 @@ import java8.nio.file.LinkOption
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
+import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
+import me.zhanghai.android.files.cryptomator.isAllowedRawVaultPath
 import java.io.IOException
 import java.io.InterruptedIOException
 
 object WalkFileTreeSearchable {
     @Throws(IOException::class)
-    fun search(
+    internal fun search(
         directory: Path,
         query: String,
         intervalMillis: Long,
         listener: (List<Path>) -> Unit
+    ) = search(directory, query, intervalMillis, null, listener)
+
+    @Throws(IOException::class)
+    internal fun search(
+        directory: Path,
+        query: String,
+        intervalMillis: Long,
+        rawVaultScope: RawVaultBrowseScope?,
+        listener: (List<Path>) -> Unit
     ) {
         val paths = mutableListOf<Path>()
         // We cannot use Files.find() or Files.walk() because it cannot ignore exceptions.
-        walkFileTreeForSearch(directory, object : FileVisitor<Path> {
+        walkFileTreeForSearch(directory, rawVaultScope, object : FileVisitor<Path> {
             private var lastProgressMillis = System.currentTimeMillis()
 
             @Throws(InterruptedIOException::class)
@@ -36,7 +47,11 @@ object WalkFileTreeSearchable {
                 attributes: BasicFileAttributes
             ): FileVisitResult {
                 throwIfInterrupted()
-                if (CryptomatorVault.findContainingVault(directory) != null) {
+                if (rawVaultScope != null && !isAllowedRawVaultPath(directory, rawVaultScope)) {
+                    return FileVisitResult.SKIP_SUBTREE
+                }
+                if (CryptomatorVault.findContainingVault(directory) != null &&
+                    !isAllowedRawVaultPath(directory, rawVaultScope)) {
                     if (CryptomatorVault.isVaultRoot(directory)) visit(directory)
                     return FileVisitResult.SKIP_SUBTREE
                 }
@@ -46,7 +61,11 @@ object WalkFileTreeSearchable {
 
             @Throws(InterruptedIOException::class)
             override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (rawVaultScope != null && !isAllowedRawVaultPath(file, rawVaultScope)) {
+                    return FileVisitResult.CONTINUE
+                }
                 if (CryptomatorVault.findContainingVault(file) != null &&
+                    !isAllowedRawVaultPath(file, rawVaultScope) &&
                     !CryptomatorVault.isVaultRoot(file)) {
                     return FileVisitResult.SKIP_SUBTREE
                 }
@@ -61,6 +80,16 @@ object WalkFileTreeSearchable {
                     throw exception
                 }
                 exception.printStackTrace()
+                if (rawVaultScope != null && !isAllowedRawVaultPath(file, rawVaultScope)) {
+                    throwIfInterrupted()
+                    return FileVisitResult.CONTINUE
+                }
+                if (CryptomatorVault.findContainingVault(file) != null &&
+                    !isAllowedRawVaultPath(file, rawVaultScope)) {
+                    if (CryptomatorVault.isVaultRoot(file)) visit(file)
+                    throwIfInterrupted()
+                    return FileVisitResult.CONTINUE
+                }
                 visit(file)
                 throwIfInterrupted()
                 return FileVisitResult.CONTINUE
@@ -106,7 +135,11 @@ object WalkFileTreeSearchable {
     // This method traverses the first level first, before diving into child directories.
     // The first-level visitFile callbacks preserve the breadth-first result order.
     @Throws(IOException::class)
-    private fun walkFileTreeForSearch(start: Path, visitor: FileVisitor<in Path>): Path {
+    private fun walkFileTreeForSearch(
+        start: Path,
+        rawVaultScope: RawVaultBrowseScope?,
+        visitor: FileVisitor<in Path>
+    ): Path {
         val attributes = try {
             start.readAttributes(BasicFileAttributes::class.java)
         } catch (ignored: IOException) {
@@ -147,7 +180,12 @@ object WalkFileTreeSearchable {
                         }
                     }
                     visitor.visitFile(path, attributes)
-                    if (attributes.isDirectory && CryptomatorVault.findContainingVault(path) == null) {
+                    val maySearchDirectory = if (rawVaultScope != null) {
+                        isAllowedRawVaultPath(path, rawVaultScope)
+                    } else {
+                        CryptomatorVault.findContainingVault(path) == null
+                    }
+                    if (attributes.isDirectory && maySearchDirectory) {
                         directories.add(path)
                     }
                 }

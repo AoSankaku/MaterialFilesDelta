@@ -364,6 +364,8 @@ class FileListAdapter(
         menu.findItem(R.id.action_extract).isVisible = file.isArchiveFile
         menu.findItem(R.id.action_archive).isVisible = !isArchivePath
         menu.findItem(R.id.action_open_with).isVisible = !file.isCryptomatorVault
+        menu.findItem(R.id.action_open_raw_vault).isVisible =
+            file.isCryptomatorVault && !hasPickOptions
         menu.findItem(R.id.action_add_bookmark).isVisible = isDirectory
         listOf(R.id.action_share, R.id.action_copy_path, R.id.action_create_shortcut,
             R.id.action_properties).forEach { menu.findItem(it)?.isVisible = !path.isCryptomatorPath }
@@ -376,6 +378,10 @@ class FileListAdapter(
         }
         holder.popupMenu.setOnMenuItemClickListener {
             when (it.itemId) {
+                R.id.action_open_raw_vault -> {
+                    listener.openAsOrdinaryFolder(file)
+                    true
+                }
                 R.id.action_open_with -> {
                     listener.openFileWith(file)
                     true
@@ -553,6 +559,7 @@ class FileListAdapter(
         fun selectFile(file: FileItem, selected: Boolean)
         fun selectFiles(files: FileItemSet, selected: Boolean)
         fun openFile(file: FileItem)
+        fun openAsOrdinaryFolder(file: FileItem)
         fun openFileWith(file: FileItem)
         fun cutFile(file: FileItem)
         fun copyFile(file: FileItem)

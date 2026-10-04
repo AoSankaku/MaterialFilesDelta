@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+  ~ Copyright (c) 2026 Material Files contributors
+  ~ All Rights Reserved.
+  -->
+
+<resources>
+    <string name="sync_title">フォルダー同期</string>
+    <string name="sync_background_title">バックグラウンド同期を許可</string>
+    <string name="sync_background_help">任意の設定です。Androidの電池やネットワーク設定によって、バックグラウンド処理が遅れたり停止したりすることがあります。同期中は通知が表示されます。</string>
+    <string name="sync_notification_settings">通知の設定</string>
+    <string name="sync_battery_settings">電池とバックグラウンドの設定</string>
+    <string name="sync_intro">端末、リムーバブルストレージ、対応するリモートストレージのフォルダーを同期できます。タスクは定期実行または手動で実行できます。</string>
+    <string name="sync_add_task">同期タスクを追加</string>
+    <string name="sync_empty">同期タスクはありません。</string>
+    <string name="sync_task_name">名前（任意）</string>
+    <string name="sync_choose_left">左側のフォルダーを選択</string>
+    <string name="sync_choose_right">右側のフォルダーを選択</string>
+    <string name="sync_folder_not_selected">フォルダーが選択されていません</string>
+    <string name="sync_mode_one_way">片方向：左から右へ</string>
+    <string name="sync_mode_two_way">双方向</string>
+    <string name="sync_mode_one_way_help">左側の変更を右側へコピーします。同期開始前から右側だけにあるファイルは保持します。一度同期したファイルを左側で削除すると、右側にも削除を反映します。</string>
+    <string name="sync_mode_two_way_help">両方の変更を同期します。同じファイルが両側で変更された場合は、上書きせずに一時停止します。</string>
+    <string name="sync_interval_title">確認間隔</string>
+    <string-array name="sync_interval_entries">
+        <item>15分ごと</item>
+        <item>30分ごと</item>
+        <item>1時間ごと</item>
+        <item>2時間ごと</item>
+        <item>6時間ごと</item>
+        <item>12時間ごと</item>
+        <item>24時間ごと</item>
+    </string-array>
+    <string name="sync_logging_title">同期ログを保存</string>
+    <string name="sync_logging_help">ファイルの変更と同期結果を端末に保存します。いつでも消去できます。</string>
+    <string name="sync_save_task">タスクを保存</string>
+    <string name="sync_task_enabled">このタスクを定期実行</string>
+    <string name="sync_now">今すぐ同期</string>
+    <string name="sync_pause">一時停止</string>
+    <string name="sync_resume">再開</string>
+    <string name="sync_show_logs">ログ</string>
+    <string name="sync_remove_task">削除</string>
+    <string name="sync_logging_enabled">ログ：オン</string>
+    <string name="sync_logging_disabled">ログ：オフ</string>
+    <string name="sync_status_idle">待機中</string>
+    <string name="sync_status_scanning">フォルダーを確認中…</string>
+    <string name="sync_status_syncing">同期中…</string>
+    <string name="sync_status_complete">同期完了</string>
+    <string name="sync_status_paused">一時停止中</string>
+    <string name="sync_status_conflict">両側で変更されたファイルがあります</string>
+    <string name="sync_status_deletion_review">削除内容の確認が必要です</string>
+    <string name="sync_status_error">同期できませんでした</string>
+    <string name="sync_status_schedule_off">定期実行はオフです</string>
+    <string name="sync_progress_counts">%2$d 件中 %1$d 件</string>
+    <string name="sync_progress_bytes">%2$s 中 %1$s</string>
+    <string name="sync_last_run_never">まだ実行されていません</string>
+    <string name="sync_last_run">前回の実行：%1$s</string>
+    <string name="sync_error_help">両方のフォルダーにアクセスでき、書き込み可能か、リモートストレージに接続されているか確認してください。転送の中断後に .materialfiles-sync- で始まる一時ファイルが残る場合があります。</string>
+    <string name="sync_task_added">同期タスクを保存しました</string>
+    <string name="sync_select_both_folders">両方のフォルダーを選択してください。</string>
+    <string name="sync_same_folder">異なるフォルダーを2つ選択してください。</string>
+    <string name="sync_unsupported_vault">ロック解除中のCryptomator内のフォルダーは同期に保存できません。通常のフォルダーを選択してください。</string>
+    <string name="sync_task_save_failed">同期タスクを保存できませんでした。フォルダーへのアクセス権を確認してください。</string>
+    <string name="sync_notification_required_title">同期の実行には通知の許可が必要です</string>
+    <string name="sync_notification_required_message">実行中のタスクと削除の警告を表示するため、同期には通知が必要です。Material Filesの通知を有効にしてから再試行してください。バックグラウンド同期は別途ここでオンにできます。</string>
+    <string name="sync_open_settings">設定を開く</string>
+    <string name="sync_deletion_title">削除されるファイルを確認</string>
+    <string name="sync_deletion_message">フォルダーの内容を一致させるため、次のファイルが削除されます。同期を一時停止しています。承認する前にすべてのパスを確認してください。</string>
+    <string name="sync_approve_deletions">今回の削除を承認</string>
+    <string name="sync_no_pending_deletions">削除対象のファイルはありません。</string>
+    <string name="sync_stale_plan">フォルダーの内容が変わりました。更新された削除一覧を確認してください。</string>
+    <string name="sync_conflict_title">変更されたファイルを解決</string>
+    <string name="sync_conflict_message">両側で次のファイルが変更されています。フォルダー内で残す内容を選んでから、同期を再試行してください。ここに表示されたファイルが自動で上書きされることはありません。</string>
+    <string name="sync_retry_after_conflicts">同期を再試行</string>
+    <string name="sync_task_remove_title">同期タスクを削除しますか？</string>
+    <string name="sync_task_remove_message">このタスクと同期履歴だけを削除します。両方のフォルダー内のファイルはそのまま残ります。</string>
+    <string name="sync_logs_title">同期ログ</string>
+    <string name="sync_logs_empty">ログはありません。</string>
+    <string name="sync_clear_logs">ログを消去</string>
+    <string name="sync_clear_logs_title">この同期ログを消去しますか？</string>
+    <string name="sync_log_entry">%1$s · %2$s</string>
+    <string name="sync_log_copy">コピーしました</string>
+    <string name="sync_log_create_directory">フォルダーを作成しました</string>
+    <string name="sync_log_delete">削除しました</string>
+    <string name="sync_log_run_started">同期を開始しました</string>
+    <string name="sync_log_run_complete">同期が完了しました</string>
+    <string name="sync_log_run_paused">同期を一時停止しました</string>
+    <string name="sync_log_run_conflict">競合のため同期を一時停止しました</string>
+    <string name="sync_log_run_error">同期に失敗しました</string>
+    <string name="sync_log_unknown">同期イベント</string>
+    <string name="sync_background_disabled">バックグラウンド同期はオフです</string>
+    <string name="sync_background_enabled">バックグラウンド同期はオンです</string>
+    <string name="sync_default_task_name">%1$s → %2$s</string>
+    <string name="sync_task_paths">左：%1$s\n右：%2$s</string>
+    <string name="sync_task_mode_interval_one_way">片方向（左から右）・%1$s</string>
+    <string name="sync_task_mode_interval_two_way">双方向・%1$s</string>
+    <string name="sync_task_status_content_description">現在の状態：%1$s</string>
+    <string name="sync_progress_with_bytes">%1$s・%2$s / %3$s</string>
+    <string name="sync_progress_scanning">ファイルを確認しています…</string>
+    <string name="sync_review_deletions">削除内容を確認</string>
+    <string name="sync_review_conflicts">競合を確認</string>
+    <string name="sync_stale_conflicts">競合一覧が変わりました。最新の一覧を確認してから再試行してください。</string>
+    <string name="sync_folder_unavailable">フォルダーを利用できません</string>
+    <string name="sync_interval_15_minutes">15分</string>
+    <string name="sync_interval_30_minutes">30分</string>
+    <string name="sync_interval_1_hour">1時間</string>
+    <string name="sync_interval_2_hours">2時間</string>
+    <string name="sync_interval_6_hours">6時間</string>
+    <string name="sync_interval_12_hours">12時間</string>
+    <string name="sync_interval_24_hours">24時間</string>
+    <string name="sync_interrupted_help">同期は完了前に停止しました。再試行する前に、両方のフォルダーと途中まで完了した転送を確認してください。</string>
+    <string name="sync_recovery_help">転送中のファイルを保護するため、同期を一時停止しました。該当フォルダーで元のファイルと、同じ場所にある .materialfiles-sync-*.stage または .backup ファイルを確認・比較し、残す版を復元してください。stage や backup を内容確認なしに削除しないでください。残った .materialfiles-sync-* は、内容を確認し、必要なデータを安全に復元した後にのみ削除してから再試行してください。</string>
+    <string name="sync_plan_changed_help">同期中にフォルダーの内容が変わったため、一時停止しました。両方のフォルダーと途中まで反映された変更を確認し、手動で解決してから再試行してください。削除が必要な場合は、新しい削除一覧を確認して承認してください。</string>
+    <string name="sync_log_deletion_review">削除確認のため同期を一時停止しました</string>
+    <string name="sync_log_recovery_required">同期の復旧が必要です</string>
+    <string name="sync_notification_block_background">このアプリの通知がブロックされているため、バックグラウンド同期を実行できません。通知設定で許可し、一時停止中のタスクがあれば再開してください。</string>
+    <string name="sync_start_failed">同期を開始できませんでした。通知とフォルダーへのアクセスを確認して、再試行してください。</string>
+    <string name="sync_side_left">左側</string>
+    <string name="sync_side_right">右側</string>
+    <string name="sync_deletion_path">%1$s：%2$s</string>
+</resources>

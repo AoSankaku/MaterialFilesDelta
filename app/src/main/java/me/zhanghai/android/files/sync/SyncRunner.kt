@@ -1,0 +1,607 @@
+/* Copyright (c) 2026 Material Files contributors. */
+
+package me.zhanghai.android.files.sync
+
+import java.io.IOException
+import java.net.URI
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.CancellationException
+import java8.nio.file.DirectoryStream
+import java8.nio.file.Files
+import java8.nio.file.LinkOption
+import java8.nio.file.NoSuchFileException
+import java8.nio.file.OpenOption
+import java8.nio.file.Path
+import java8.nio.file.StandardOpenOption
+import java8.nio.file.attribute.BasicFileAttributes
+import me.zhanghai.android.files.provider.common.delete
+import me.zhanghai.android.files.provider.common.moveTo
+import me.zhanghai.android.files.provider.common.newDirectoryStream
+import me.zhanghai.android.files.provider.common.newInputStream
+import me.zhanghai.android.files.provider.document.DocumentPath
+import me.zhanghai.android.files.provider.linux.LinuxPath
+import me.zhanghai.android.files.provider.linux.syscall.Syscall
+import me.zhanghai.android.files.provider.linux.syscall.SyscallException
+import me.zhanghai.android.files.provider.sftp.isSftpPath
+import me.zhanghai.android.files.provider.webdav.isWebDavPath
+
+/** Indicates reserved sync staging data needs manual recovery before another run. */
+class SyncRecoveryException : IOException("Sync recovery required")
+
+private class StaleSyncPlanException : IOException("Sync plan changed")
+private class SyncCallbackFailure(cause: Exception) : IOException("Sync callback failed", cause)
+
+private object RecoveryCallbacks : SyncCallbacks {
+    override fun checkCancelled() = Unit
+    override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) = Unit
+    override fun onOperation(operation: SyncOperation) = Unit
+    override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
+}
+
+private class GuardedSyncCallbacks(private val delegate: SyncCallbacks) : SyncCallbacks {
+    override fun checkCancelled() = delegate.checkCancelled()
+
+    override fun onProgress(
+        status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long
+    ) = invoke { delegate.onProgress(status, completed, total, bytes, totalBytes) }
+
+    override fun onOperation(operation: SyncOperation) = invoke { delegate.onOperation(operation) }
+
+    override fun onCheckpoint(baseline: Map<String, SyncEntry>) =
+        invoke { delegate.onCheckpoint(baseline) }
+
+    private inline fun invoke(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SyncCallbackFailure(e)
+        }
+    }
+}
+
+/** Executes reviewed plans with no-follow revalidation and sibling staging/backup files. */
+object SyncRunner {
+    fun validateRoots(left: Path, right: Path) {
+        val validatedLeft = SyncScanner.validateRoot(left)
+        val validatedRight = SyncScanner.validateRoot(right)
+        if (overlap(validatedLeft, validatedRight)) throw IOException("Sync roots overlap")
+    }
+
+    internal fun rootsOverlap(left: Path, right: Path): Boolean = overlap(left, right)
+
+    fun run(
+        left: Path,
+        right: Path,
+        mode: SyncMode,
+        baseline: Map<String, SyncEntry>,
+        approvedFingerprint: String?,
+        callbacks: SyncCallbacks
+    ): SyncRunResult {
+        var workingBaseline = baseline.toMutableMap()
+        var plan = EMPTY_PLAN
+        try {
+            val safeCallbacks = GuardedSyncCallbacks(callbacks)
+            safeCallbacks.checkCancelled()
+            val leftRoot = SyncScanner.validateRoot(left)
+            val rightRoot = SyncScanner.validateRoot(right)
+            if (overlap(leftRoot, rightRoot)) throw IOException("Sync roots overlap")
+
+            val leftSnapshot = SyncScanner.scan(leftRoot, safeCallbacks)
+            val rightSnapshot = SyncScanner.scan(rightRoot, safeCallbacks)
+            safeCallbacks.checkCancelled()
+            plan = SyncPlanner.plan(
+                mode, leftSnapshot, rightSnapshot, baseline,
+                identity = "${leftRoot.toUri()}\u0000${rightRoot.toUri()}"
+            )
+            if (plan.conflicts.isNotEmpty()) {
+                return SyncRunResult(SyncStatus.CONFLICT, workingBaseline, plan, "conflict")
+            }
+            if (approvedFingerprint != null && approvedFingerprint != plan.fingerprint) {
+                return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "plan_changed")
+            }
+            if (plan.requiresDeletionApproval && approvedFingerprint != plan.fingerprint) {
+                return SyncRunResult(
+                    SyncStatus.DELETION_REVIEW, workingBaseline, plan, "deletion_review"
+                )
+            }
+
+            val totalBytes = plan.operations.asSequence()
+                .filter { it.kind == SyncOperationKind.COPY }
+                .sumOf { it.expectedSource?.size ?: 0L }
+            var copiedBytes = 0L
+            safeCallbacks.onProgress(SyncStatus.SYNCING, 0, plan.operations.size, 0, totalBytes)
+            val roots = mapOf(SyncSide.LEFT to leftRoot, SyncSide.RIGHT to rightRoot)
+            val expectedLeft = leftSnapshot.toMutableMap()
+            val expectedRight = rightSnapshot.toMutableMap()
+
+            for ((index, operation) in plan.operations.withIndex()) {
+                safeCallbacks.checkCancelled()
+                val targetRoot = roots.getValue(operation.side)
+                val sourceRoot = operation.sourceSide?.let(roots::getValue)
+                executeOperation(
+                    operation, targetRoot, sourceRoot, safeCallbacks, totalBytes,
+                    completedOperations = index,
+                    totalOperations = plan.operations.size,
+                    bytesCopied = { copiedBytes += it; copiedBytes }
+                )
+                when (operation.kind) {
+                    SyncOperationKind.COPY, SyncOperationKind.CREATE_DIRECTORY -> {
+                        operation.expectedSource?.let { entry ->
+                            workingBaseline[operation.relativePath] = entry
+                            snapshotFor(operation.side, expectedLeft, expectedRight)[operation.relativePath] = entry
+                        }
+                    }
+                    SyncOperationKind.DELETE -> {
+                        workingBaseline.remove(operation.relativePath)
+                        snapshotFor(operation.side, expectedLeft, expectedRight).remove(operation.relativePath)
+                    }
+                }
+                safeCallbacks.onOperation(operation)
+                safeCallbacks.onCheckpoint(workingBaseline.toMap())
+                safeCallbacks.onProgress(
+                    SyncStatus.SYNCING, index + 1, plan.operations.size, copiedBytes, totalBytes
+                )
+            }
+
+            safeCallbacks.checkCancelled()
+            val finalLeft = SyncScanner.scan(leftRoot, safeCallbacks)
+            val finalRight = SyncScanner.scan(rightRoot, safeCallbacks)
+            if (finalLeft != expectedLeft || finalRight != expectedRight) {
+                return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "plan_changed")
+            }
+            val finalBaseline = finalLeft.keys.intersect(finalRight.keys).asSequence()
+                .filter { finalLeft[it] == finalRight[it] }
+                .associateWith { finalLeft.getValue(it) }
+                .toSortedMap()
+            safeCallbacks.onCheckpoint(finalBaseline)
+            safeCallbacks.onProgress(
+                SyncStatus.COMPLETE, plan.operations.size, plan.operations.size, copiedBytes, totalBytes
+            )
+            return SyncRunResult(SyncStatus.COMPLETE, finalBaseline, plan)
+        } catch (_: CancellationException) {
+            return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "cancelled")
+        } catch (_: SyncCallbackFailure) {
+            return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "callback_error")
+        } catch (_: SyncRecoveryException) {
+            return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "recovery_required")
+        } catch (_: StaleSyncPlanException) {
+            return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "plan_changed")
+        } catch (_: Exception) {
+            return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "io_error")
+        }
+    }
+
+    private fun snapshotFor(
+        side: SyncSide,
+        left: MutableMap<String, SyncEntry>,
+        right: MutableMap<String, SyncEntry>
+    ): MutableMap<String, SyncEntry> = if (side == SyncSide.LEFT) left else right
+
+    private fun executeOperation(
+        operation: SyncOperation,
+        targetRoot: Path,
+        sourceRoot: Path?,
+        callbacks: SyncCallbacks,
+        totalBytes: Long,
+        completedOperations: Int,
+        totalOperations: Int,
+        bytesCopied: (Long) -> Long
+    ) {
+        validateStableRoot(targetRoot)
+        val target = SyncScanner.pathFor(targetRoot, operation.relativePath)
+        val expectedTarget = operation.expectedTarget
+        revalidate(targetRoot, target, expectedTarget, callbacks)
+
+        when (operation.kind) {
+            SyncOperationKind.DELETE -> deleteVerified(
+                targetRoot, target, expectedTarget!!,
+                sourceRoot ?: throw StaleSyncPlanException(), operation.relativePath, callbacks
+            )
+            SyncOperationKind.CREATE_DIRECTORY -> {
+                val source = sourceRoot ?: throw StaleSyncPlanException()
+                validateStableRoot(source)
+                val sourcePath = SyncScanner.pathFor(source, operation.relativePath)
+                revalidate(source, sourcePath, operation.expectedSource, callbacks)
+                revalidate(targetRoot, target, null, callbacks)
+                val parent = target.parent ?: throw StaleSyncPlanException()
+                SyncScanner.validateAncestors(targetRoot, parent, includeLeaf = true)
+                Files.createDirectory(target)
+                verifyEntry(target, operation.expectedSource!!, callbacks)
+            }
+            SyncOperationKind.COPY -> {
+                val source = sourceRoot ?: throw StaleSyncPlanException()
+                validateStableRoot(source)
+                val sourcePath = SyncScanner.pathFor(source, operation.relativePath)
+                val expectedSource = operation.expectedSource ?: throw StaleSyncPlanException()
+                revalidate(source, sourcePath, expectedSource, callbacks)
+                copyWithBackup(
+                    source, sourcePath, targetRoot, target, expectedSource, expectedTarget,
+                    callbacks, totalBytes, completedOperations, totalOperations, bytesCopied
+                )
+            }
+        }
+    }
+
+    private fun copyWithBackup(
+        sourceRoot: Path,
+        source: Path,
+        targetRoot: Path,
+        target: Path,
+        expectedSource: SyncEntry,
+        expectedTarget: SyncEntry?,
+        callbacks: SyncCallbacks,
+        totalBytes: Long,
+        completedOperations: Int,
+        totalOperations: Int,
+        bytesCopied: (Long) -> Long
+    ) {
+        if (expectedSource.directory) throw StaleSyncPlanException()
+        val parent = target.parent ?: throw StaleSyncPlanException()
+        SyncScanner.validateAncestors(targetRoot, parent, includeLeaf = true)
+        val token = UUID.randomUUID().toString()
+        val stage = parent.resolve("$RESERVED_PREFIX$token.stage")
+        val backup = parent.resolve("$RESERVED_PREFIX$token.backup")
+        if (readEntryIfMissing(stage, callbacks) != null || readEntryIfMissing(backup, callbacks) != null) {
+            throw SyncRecoveryException()
+        }
+
+        var stageCreated = false
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(COPY_BUFFER_SIZE)
+            var fileBytes = 0L
+            source.newInputStream(LinkOption.NOFOLLOW_LINKS as OpenOption).use { input ->
+                Files.newOutputStream(stage, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                    .use { output ->
+                        stageCreated = true
+                        while (true) {
+                            callbacks.checkCancelled()
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            output.write(buffer, 0, count)
+                            digest.update(buffer, 0, count)
+                            fileBytes += count
+                            callbacks.onProgress(
+                                SyncStatus.SYNCING,
+                                completedOperations,
+                                totalOperations,
+                                bytesCopied(count.toLong()),
+                                totalBytes
+                            )
+                        }
+                    }
+            }
+            val copiedDigest = digest.digest().joinToString("") { "%02x".format(it) }
+            if (fileBytes != expectedSource.size || copiedDigest != expectedSource.digest) {
+                throw StaleSyncPlanException()
+            }
+
+            callbacks.checkCancelled()
+            validateStableRoot(sourceRoot)
+            validateStableRoot(targetRoot)
+            revalidate(sourceRoot, source, expectedSource, callbacks)
+            revalidate(targetRoot, target, expectedTarget, callbacks)
+            verifyEntry(stage, expectedSource, callbacks)
+
+            var backupCreated = false
+            if (expectedTarget != null) {
+                revalidate(targetRoot, target, expectedTarget, callbacks)
+                moveNoReplace(target, backup)
+                backupCreated = true
+                try {
+                    verifyEntry(backup, expectedTarget, callbacks)
+                } catch (_: Exception) {
+                    throw SyncRecoveryException()
+                }
+            }
+
+            try {
+                revalidate(targetRoot, target, null, callbacks)
+                moveNoReplace(stage, target)
+            } catch (e: Exception) {
+                if (backupCreated) restoreBackupIfSafe(targetRoot, target, backup, expectedTarget!!, callbacks)
+                throw e
+            }
+
+            try {
+                verifyEntry(target, expectedSource, callbacks)
+            } catch (_: Exception) {
+                throw SyncRecoveryException()
+            }
+
+            if (backupCreated) {
+                try {
+                    verifyEntry(backup, expectedTarget!!, callbacks)
+                    backup.delete()
+                } catch (_: Exception) {
+                    throw SyncRecoveryException()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: SyncRecoveryException) {
+            throw e
+        } catch (e: Exception) {
+            // A stage file is intentionally retained after an ambiguous transfer failure. The
+            // next scan will pause instead of accidentally syncing that recovery artifact.
+            if (stageCreated) throw SyncRecoveryException()
+            throw e
+        }
+    }
+
+    private fun restoreBackupIfSafe(
+        root: Path,
+        target: Path,
+        backup: Path,
+        expectedBackup: SyncEntry,
+        callbacks: SyncCallbacks
+    ) {
+        try {
+            if (readEntryIfMissing(target, callbacks) == null) {
+                verifyEntry(backup, expectedBackup, callbacks)
+                validateStableRoot(root)
+                SyncScanner.validateAncestors(root, target.parent ?: throw StaleSyncPlanException(), true)
+                moveNoReplace(backup, target)
+                verifyEntry(target, expectedBackup, callbacks)
+            }
+        } catch (_: Exception) {
+            // Preserve the backup when a safe rollback cannot be proven.
+        }
+    }
+
+    private fun deleteVerified(
+        root: Path,
+        target: Path,
+        expected: SyncEntry,
+        sourceRoot: Path,
+        relativePath: String,
+        callbacks: SyncCallbacks
+    ) {
+        revalidate(root, target, expected, callbacks)
+        validateStableRoot(root)
+        assertSourceMissing(sourceRoot, relativePath, callbacks)
+        SyncScanner.validateAncestors(root, target.parent ?: throw StaleSyncPlanException(), true)
+
+        val token = UUID.randomUUID().toString()
+        val backup = target.parent!!.resolve("$RESERVED_PREFIX$token.backup")
+        if (readEntryIfMissing(backup, callbacks) != null) throw SyncRecoveryException()
+        var backupCreated = false
+        var captured: SyncEntry? = null
+        try {
+            try {
+                moveNoReplace(target, backup)
+            } catch (_: NoSuchFileException) {
+                throw StaleSyncPlanException()
+            }
+            backupCreated = true
+            captured = SyncScanner.readEntry(backup, callbacks) ?: throw SyncRecoveryException()
+            if (captured != expected) {
+                restoreCapturedOrPause(root, target, backup, captured)
+                backupCreated = false
+                throw StaleSyncPlanException()
+            }
+            if (expected.directory && !isDirectoryEmpty(backup)) {
+                restoreCapturedOrPause(root, target, backup, captured)
+                backupCreated = false
+                throw StaleSyncPlanException()
+            }
+
+            // Check the source again after capture to narrow the race with a newly-created file.
+            assertSourceMissing(sourceRoot, relativePath, callbacks)
+            if (readEntryIfMissing(target, callbacks) != null) {
+                // A replacement at the original name belongs to the outside writer. Keep both
+                // it and our captured backup for explicit recovery.
+                throw SyncRecoveryException()
+            }
+            verifyEntry(backup, expected, callbacks)
+            if (expected.directory && !isDirectoryEmpty(backup)) throw SyncRecoveryException()
+            if (readEntryIfMissing(target, callbacks) != null) throw SyncRecoveryException()
+            backup.delete()
+            backupCreated = false
+        } catch (e: CancellationException) {
+            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured)
+            throw e
+        } catch (e: StaleSyncPlanException) {
+            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured)
+            throw e
+        } catch (e: SyncRecoveryException) {
+            throw e
+        } catch (e: Exception) {
+            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured)
+            throw e
+        }
+    }
+
+    private fun assertSourceMissing(root: Path, relativePath: String, callbacks: SyncCallbacks) {
+        validateStableRoot(root)
+        val segments = relativePath.split('/')
+        var current = root
+        for (segment in segments.dropLast(1)) {
+            current = current.resolve(root.fileSystem.getPath(segment))
+            val attributes = try {
+                readNoFollow(current)
+            } catch (_: NoSuchFileException) {
+                return
+            }
+            if (attributes.isSymbolicLink || attributes.isOther) throw IOException("Unsafe sync path")
+            if (!attributes.isDirectory) throw StaleSyncPlanException()
+        }
+        val source = SyncScanner.pathFor(root, relativePath)
+        if (readEntryIfMissing(source, callbacks) != null) throw StaleSyncPlanException()
+    }
+
+    private fun isDirectoryEmpty(path: Path): Boolean {
+        val stream = path.newDirectoryStream()
+        try {
+            return !stream.iterator().hasNext()
+        } finally {
+            stream.close()
+        }
+    }
+
+    private fun restoreCapturedOrPause(
+        root: Path,
+        target: Path,
+        backup: Path,
+        captured: SyncEntry?
+    ) {
+        val entry = captured ?: throw SyncRecoveryException()
+        if (!restoreCaptured(root, target, backup, entry)) throw SyncRecoveryException()
+    }
+
+    private fun restoreCaptured(
+        root: Path,
+        target: Path,
+        backup: Path,
+        captured: SyncEntry
+    ): Boolean {
+        return try {
+            if (readEntryIfMissing(target, RecoveryCallbacks) != null) return false
+            if (SyncScanner.readEntry(backup, RecoveryCallbacks) != captured) return false
+            if (captured.directory && !isDirectoryEmpty(backup)) return false
+            validateStableRoot(root)
+            SyncScanner.validateAncestors(root, target.parent ?: return false, includeLeaf = true)
+            moveNoReplace(backup, target)
+            SyncScanner.readEntry(target, RecoveryCallbacks) == captured
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun revalidate(root: Path, path: Path, expected: SyncEntry?, callbacks: SyncCallbacks) {
+        val includeLeaf = expected != null
+        SyncScanner.validateAncestors(root, path, includeLeaf)
+        val current = readEntryIfMissing(path, callbacks)
+        if (current != expected) throw StaleSyncPlanException()
+    }
+
+    private fun verifyEntry(path: Path, expected: SyncEntry, callbacks: SyncCallbacks) {
+        val attributes = readNoFollow(path)
+        if (attributes.isSymbolicLink || attributes.isOther ||
+            (expected.directory && !attributes.isDirectory) ||
+            (!expected.directory && !attributes.isRegularFile)
+        ) throw StaleSyncPlanException()
+        val actual = SyncScanner.readEntry(path, callbacks) ?: throw StaleSyncPlanException()
+        if (actual != expected) throw StaleSyncPlanException()
+    }
+
+    private fun readEntryIfMissing(path: Path, callbacks: SyncCallbacks): SyncEntry? =
+        try {
+            SyncScanner.readEntry(path, callbacks)
+        } catch (_: NoSuchFileException) {
+            null
+        }
+
+    private fun validateStableRoot(root: Path) {
+        if (SyncScanner.validateRoot(root) != root) throw StaleSyncPlanException()
+    }
+
+    private fun readNoFollow(path: Path): BasicFileAttributes =
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+
+    private fun moveNoReplace(source: Path, target: Path) {
+        val linuxSource = source as? LinuxPath
+        val linuxTarget = target as? LinuxPath
+        if (linuxSource != null && linuxTarget != null &&
+            linuxSource.fileSystem == linuxTarget.fileSystem
+        ) {
+            try {
+                Syscall.renameNoReplace(linuxSource.toByteString(), linuxTarget.toByteString())
+            } catch (e: SyscallException) {
+                throw e.toFileSystemException(source.toString(), target.toString())
+            }
+        } else {
+            source.moveTo(target)
+        }
+    }
+
+    private fun overlap(left: Path, right: Path): Boolean {
+        val leftDocument = left as? DocumentPath
+        val rightDocument = right as? DocumentPath
+        if (leftDocument != null || rightDocument != null) {
+            if (leftDocument != null && rightDocument != null) {
+                if (leftDocument.treeUri != rightDocument.treeUri) return true
+                val normalizedLeft = left.normalize()
+                val normalizedRight = right.normalize()
+                return normalizedLeft.startsWith(normalizedRight) ||
+                    normalizedRight.startsWith(normalizedLeft)
+            }
+            val other = if (leftDocument != null) right else left
+            // SAF document IDs are opaque; don't guess that a provider path is disjoint from a
+            // Linux folder. Clearly remote protocols have independent namespaces.
+            return !(other.isSftpPath || other.isWebDavPath)
+        }
+        if (left.fileSystem == right.fileSystem && (left.startsWith(right) || right.startsWith(left))) {
+            return true
+        }
+        val leftIdentity = uriIdentity(left.toUri()) ?: return false
+        val rightIdentity = uriIdentity(right.toUri()) ?: return false
+        if (leftIdentity.scheme != rightIdentity.scheme ||
+            leftIdentity.authority != rightIdentity.authority ||
+            leftIdentity.resource != rightIdentity.resource
+        ) return false
+        return isPathPrefix(leftIdentity.path, rightIdentity.path) ||
+            isPathPrefix(rightIdentity.path, leftIdentity.path)
+    }
+
+    private fun uriIdentity(uri: URI): UriIdentity? {
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase()
+        val port = when {
+            uri.port == defaultPort(scheme) -> -1
+            else -> uri.port
+        }
+        val authority = if (host != null) {
+            // Credentials do not partition a remote filesystem namespace. Treat paths reached
+            // through different accounts on one endpoint as potentially overlapping.
+            "$host${if (port == -1) "" else ":$port"}"
+        } else {
+            uri.rawAuthority?.lowercase() ?: ""
+        }
+        return when (scheme) {
+            "document" -> {
+                // A document URI stores its tree URI in the URI path and the document-relative
+                // path in the query. URI.path/query expose decoded values; rawQuery would make
+                // escaped filename bytes compare differently from DocumentPath segments.
+                UriIdentity(
+                    scheme, "", uri.path.orEmpty().removePrefix("/"),
+                    uri.query.orEmpty().split('/').filter(String::isNotEmpty)
+                )
+            }
+            "content" -> UriIdentity(
+                scheme, authority, uri.path.orEmpty(),
+                uri.query.orEmpty().split('/').filter(String::isNotEmpty)
+            )
+            else -> UriIdentity(
+                scheme, authority, "", uri.path.orEmpty().split('/').filter(String::isNotEmpty)
+            )
+        }
+    }
+
+    private fun isPathPrefix(prefix: List<String>, path: List<String>): Boolean =
+        prefix.size <= path.size && prefix.indices.all { prefix[it] == path[it] }
+
+    private fun defaultPort(scheme: String): Int = when (scheme) {
+        "http" -> 80
+        "https" -> 443
+        "dav" -> 80
+        "davs" -> 443
+        "ftp" -> 21
+        "sftp" -> 22
+        else -> -1
+    }
+
+    private data class UriIdentity(
+        val scheme: String,
+        val authority: String,
+        val resource: String,
+        val path: List<String>
+    )
+
+    private val EMPTY_PLAN = SyncPlan(emptyList(), emptyList(), false, "")
+    private const val RESERVED_PREFIX = ".materialfiles-sync-"
+    private const val COPY_BUFFER_SIZE = 64 * 1024
+}

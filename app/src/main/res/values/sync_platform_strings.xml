@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_settings_summary">One-way or two-way folder sync with background scheduling and deletion review</string>
+    <string name="sync_progress_channel">Folder sync progress</string>
+    <string name="sync_attention_channel">Folder sync warnings</string>
+    <string name="sync_notification_scanning">Checking both folders…</string>
+    <string name="sync_notification_copying">Synchronizing files…</string>
+    <string name="sync_notification_deletions">Sync paused. Review a large deletion before continuing.</string>
+    <string name="sync_notification_conflict">Sync paused. Review files changed on both sides.</string>
+    <string name="sync_notification_error">Sync stopped. Check the connection and folder access.</string>
+</resources>

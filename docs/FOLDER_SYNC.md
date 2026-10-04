@@ -1,0 +1,99 @@
+# Folder sync
+
+Open **Settings → Folder sync** and add a task. Select two folders using the
+normal folder browser. Local folders, saved WebDAV/Nextcloud and SFTP connections
+can be combined, including two local folders. Other remote providers, archives,
+detected Cryptomator vaults, symlinks and overlapping folders are excluded.
+
+## Direction and background use
+
+- **One-way** copies left to right; swap the folder selections to reverse it.
+  Existing destination-only files are preserved. Once a path is synchronized,
+  later source deletions propagate; independently editing a tracked destination
+  produces a conflict.
+- **Two-way** merges additions and changes from either side. Different contents
+  at the same path on the initial run, conflicting edits, and deletion versus
+  modification pause the task for manual resolution. No clock-based winner is
+  selected. Renames are represented as a copy and deletion.
+
+**Sync now** starts a user-initiated run with a visible notification. Background
+sync is optional and initially disabled. Enable **Allow background sync** and
+permit both sync notification channels to schedule it. Individual tasks can also
+be paused or disabled. Disabling background use cancels scheduled work.
+
+The scheduler checks due tasks every 15 minutes; tasks can use longer intervals.
+Android may delay or interrupt work because of battery restrictions, Doze,
+connectivity and job quotas. The battery settings button opens system settings.
+This is periodic checking, not a permanent real-time watcher. Scheduled jobs
+survive reboot; Android force-stop prevents work until the app is reopened.
+See [Android periodic scheduling](https://developer.android.com/reference/android/app/job/JobInfo.Builder#setPeriodic(long))
+and [foreground service time limits](https://developer.android.com/develop/background-work/services/fgs/timeout).
+
+## Progress, logs and safety
+
+Tasks show state, completed/total operations, transferred bytes, last run time,
+and whether logging is enabled. Scanning is indeterminate until both snapshots
+are complete. Content hashing detects changes without relying on server clocks;
+reading remote file contents can consume substantial bandwidth.
+
+Optional logs keep the latest 500 events per task. Turning logging off stops new
+entries and retains existing history; logs can be viewed or cleared. Configuration
+and history stay in device-local app storage and are excluded from Android
+backup. Removing a task removes its configuration/history, without removing
+either folder's files.
+
+The complete plan is checked before modifying files. Deletion review is required
+for at least 10 entries, at least 3 files comprising 25% of managed files, or a
+previously synchronized side becoming empty when the plan includes deletions.
+Every affected side and relative path is displayed. Approval grants that exact
+plan once; any changed plan invalidates it. Conflicts and deletion reviews stay
+paused during scheduled runs.
+
+Unavailable roots, inaccessible listings and network errors stop synchronization
+instead of being treated as deletions. Copies stage and verify data before
+replacing an existing destination and retain a backup until verification succeeds.
+Local commits use an atomic no-replace rename; unsupported kernels/filesystems
+fail safely. Deletes affect verified individual files and empty directories,
+never recursively remove directories. Successful operations checkpoint their
+history so subsequent runs can resume. A process interruption pauses its active
+task for manual resumption.
+
+## Recovery and limits
+
+Inspect conflicting files, make their desired contents agree, and retry. Check
+connections and permissions before retrying errors. `.materialfiles-sync-*` names
+are reserved for sibling stages and backups. A leftover stage/backup pauses
+future work: inspect it and the original path, restore the desired version, then
+remove remaining reserved files. Do not delete backups before checking contents.
+Synchronization does not provide historical versions or an app recycle bin.
+
+SAF pairs within the same granted tree can be used. Different SAF grants, or a
+SAF folder paired with a direct local path, are conservatively rejected because
+physical overlap cannot reliably be excluded. Use direct local paths, folders
+within one SAF grant, or a SAF folder with a saved remote connection instead.
+Roots must already exist and remain accessible.
+
+Vault detection checks accessible ancestor markers and the granted/saved storage
+boundary. A grant or server account rooted directly inside a ciphertext subtree
+may hide its parent vault markers. Do not select raw vault subtrees as sync roots;
+such inaccessible parent metadata cannot be certified by the file provider.
+
+## Device verification with disposable folders
+
+1. Pair two local folders, add files/directories on both sides, and compare after
+   two-way sync. Test one-way copying and retained destination-only extras.
+2. Edit a file differently on both sides, or delete a parent while adding a child
+   on the other side. Confirm that neither version is overwritten.
+3. Trigger deletion review, inspect every path, then change the folder contents
+   before approving. Confirm that stale approval does not run a different plan.
+4. Repeat with SFTP and Nextcloud/WebDAV, including a Nextcloud subdirectory.
+   Disconnect/revoke access during a run and inspect originals and recovery data.
+5. Enable background use, close the app and wait for Android scheduling. Test
+   pause during a transfer, rotation, notification revocation, reboot and battery
+   restrictions.
+
+Automated tests cover planning, WebDAV-provider execution against an in-process
+server backed by temporary folders, persistent history, cancellation and task
+scheduling policies. Native local moves, SAF operations, real SFTP/Nextcloud
+connections, Android service lifetimes and device power behavior need a device
+and test accounts.

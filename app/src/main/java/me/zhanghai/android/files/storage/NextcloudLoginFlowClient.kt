@@ -29,13 +29,30 @@ internal class NextcloudLoginFlowClient(
     private val nowMillis: () -> Long = SystemClock::elapsedRealtime,
     private val wait: suspend (Long) -> Unit = { delay(it) },
     private val pollIntervalMillis: Long = POLL_INTERVAL_MILLIS,
-    private val timeoutMillis: Long = TOKEN_LIFETIME_MILLIS
+    private val timeoutMillis: Long = TOKEN_LIFETIME_MILLIS,
+    private val wallClockMillis: () -> Long = System::currentTimeMillis
 ) {
     internal class Credentials(val serverUrl: HttpUrl, val loginName: String, val appPassword: String) {
         override fun toString(): String = "Credentials(<redacted>)"
     }
 
+    internal class SignInSession(
+        val baseUrl: String,
+        val loginUrl: String,
+        val pollEndpoint: String,
+        val pollToken: String,
+        val expiresAtMillis: Long
+    ) {
+        override fun toString(): String = "SignInSession(<redacted>)"
+    }
+
     suspend fun signIn(serverInput: String, onLoginUrl: (String) -> Unit): Credentials {
+        val session = startSignIn(serverInput)
+        onLoginUrl(session.loginUrl)
+        return pollSignIn(session)
+    }
+
+    suspend fun startSignIn(serverInput: String): SignInSession {
         val baseUrl = parseServerUrl(serverInput)
         val startUrl = baseUrl.newBuilder().addPathSegments("index.php/login/v2").build()
         val response = execute(
@@ -43,24 +60,75 @@ internal class NextcloudLoginFlowClient(
         )
         if (response.code !in 200..299) throw IOException("Could not start Nextcloud sign-in")
         val flow = parseStartResponse(response.body, baseUrl)
-        onLoginUrl(flow.loginUrl.toString())
-        val deadline = nowMillis() + timeoutMillis
-        while (nowMillis() < deadline) {
+        return SignInSession(
+            baseUrl.toString(), flow.loginUrl.toString(), flow.pollEndpoint.toString(),
+            flow.pollToken, wallClockMillis() + timeoutMillis
+        )
+    }
+
+    suspend fun pollSignIn(
+        session: SignInSession,
+        beforeCredentialsDelivery: (Credentials) -> Boolean = { true }
+    ): Credentials {
+        val validated = validateSession(session)
+        val remainingMillis = (session.expiresAtMillis - wallClockMillis()).coerceAtLeast(0L)
+        if (remainingMillis == 0L) throw IOException("Nextcloud sign-in timed out")
+        val deadline = nowMillis() + remainingMillis
+        while (nowMillis() < deadline && wallClockMillis() < session.expiresAtMillis) {
+            var deliveredCredentials: Credentials? = null
             val pollResponse = execute(
                 Request.Builder()
-                    .url(flow.pollEndpoint)
+                    .url(validated.pollEndpoint)
                     .header("User-Agent", userAgent)
-                    .post(FormBody.Builder().add("token", flow.pollToken).build())
+                    .post(FormBody.Builder().add("token", session.pollToken).build())
                     .build()
-            )
+            ) { response ->
+                if (response.code != 200) {
+                    true
+                } else {
+                    val received = parseCredentials(response.body, validated.baseUrl)
+                    if (!beforeCredentialsDelivery(received)) {
+                        false
+                    } else {
+                        deliveredCredentials = received
+                        true
+                    }
+                }
+            }
             when (pollResponse.code) {
-                200 -> return parseCredentials(pollResponse.body, baseUrl)
-                404 -> wait(minOf(pollIntervalMillis, (deadline - nowMillis()).coerceAtLeast(1L)))
+                200 -> return checkNotNull(deliveredCredentials)
+                404 -> wait(minOf(
+                    pollIntervalMillis,
+                    (deadline - nowMillis()).coerceAtLeast(1L),
+                    (session.expiresAtMillis - wallClockMillis()).coerceAtLeast(1L)
+                ))
                 else -> throw IOException("Nextcloud sign-in failed")
             }
         }
         throw IOException("Nextcloud sign-in timed out")
     }
+
+    private fun validateSession(session: SignInSession): ValidatedSession {
+        try {
+            val baseUrl = parseServerUrl(session.baseUrl)
+            val loginUrl = parseSameOriginUrl(session.loginUrl, baseUrl)
+            val pollEndpoint = parseSameOriginUrl(session.pollEndpoint, baseUrl)
+            if (session.pollToken.isEmpty() || session.pollToken.length > MAX_POLL_TOKEN_LENGTH ||
+                session.pollToken.any(Char::isISOControl) || session.expiresAtMillis <= wallClockMillis()
+            ) {
+                throw IOException("Invalid Nextcloud sign-in session")
+            }
+            return ValidatedSession(baseUrl, loginUrl, pollEndpoint)
+        } catch (_: IllegalArgumentException) {
+            throw IOException("Invalid Nextcloud sign-in session")
+        }
+    }
+
+    private class ValidatedSession(
+        val baseUrl: HttpUrl,
+        @Suppress("unused") val loginUrl: HttpUrl,
+        val pollEndpoint: HttpUrl
+    )
 
     suspend fun fetchUserId(credentials: Credentials): String {
         if (!credentials.loginName.isNotEmpty() || credentials.loginName.contains(':') ||
@@ -98,7 +166,10 @@ internal class NextcloudLoginFlowClient(
         }
     }
 
-    private suspend fun execute(request: Request): HttpResponseData =
+    private suspend fun execute(
+        request: Request,
+        beforeResume: ((HttpResponseData) -> Boolean)? = null
+    ): HttpResponseData =
         suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
@@ -118,9 +189,14 @@ internal class NextcloudLoginFlowClient(
                                 throw IOException("Nextcloud response was too large")
                             }
                             val body = source?.let { it.readByteArray(it.buffer.size) } ?: ByteArray(0)
+                            val responseData = HttpResponseData(it.code, body.toString(Charsets.UTF_8))
+                            if (beforeResume?.invoke(responseData) == false) {
+                                if (continuation.isActive) continuation.cancel()
+                                return@use
+                            }
                             if (continuation.isActive) {
                                 continuation.resume(
-                                    HttpResponseData(it.code, body.toString(Charsets.UTF_8))
+                                    responseData
                                 )
                             }
                         }
@@ -147,7 +223,9 @@ internal class NextcloudLoginFlowClient(
         val poll = json.getJSONObject("poll")
         val pollEndpoint = parseSameOriginUrl(poll.getString("endpoint"), baseUrl)
         val token = poll.getString("token")
-        if (token.isEmpty() || token.any(Char::isISOControl)) throw IOException("Invalid Nextcloud response")
+        if (token.isEmpty() || token.length > MAX_POLL_TOKEN_LENGTH || token.any(Char::isISOControl)) {
+            throw IOException("Invalid Nextcloud response")
+        }
         LoginFlow(loginUrl, pollEndpoint, token)
     } catch (_: JSONException) {
         throw IOException("Invalid Nextcloud response")
@@ -183,7 +261,8 @@ internal class NextcloudLoginFlowClient(
     companion object {
         private const val MAX_RESPONSE_BYTES = 1024 * 1024
         private const val POLL_INTERVAL_MILLIS = 1000L
-        private const val TOKEN_LIFETIME_MILLIS = 20 * 60 * 1000L
+        internal const val TOKEN_LIFETIME_MILLIS = 20 * 60 * 1000L
+        private const val MAX_POLL_TOKEN_LENGTH = 4096
         private val EMPTY_BODY = FormBody.Builder().build()
 
         fun parseServerUrl(input: String): HttpUrl {

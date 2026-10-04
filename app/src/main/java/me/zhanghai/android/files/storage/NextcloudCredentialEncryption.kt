@@ -31,10 +31,14 @@ internal object NextcloudCredentialEncryption {
     }
 
     fun encrypt(context: Context, appPassword: String): EncryptedCredential {
+        return encryptText(context, appPassword)
+    }
+
+    fun encryptText(context: Context, text: String): EncryptedCredential {
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-            val encrypted = cipher.doFinal(appPassword.toByteArray(Charsets.UTF_8))
+            val encrypted = cipher.doFinal(text.toByteArray(Charsets.UTF_8))
             return EncryptedCredential(
                 Base64.encodeToString(encrypted, Base64.NO_WRAP),
                 Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
@@ -45,6 +49,11 @@ internal object NextcloudCredentialEncryption {
     }
 
     fun decryptAuthentication(context: Context, ciphertext: String, iv: String): PasswordAuthentication {
+        val appPassword = decryptText(context, ciphertext, iv)
+        return PasswordAuthentication(appPassword)
+    }
+
+    fun decryptText(context: Context, ciphertext: String, iv: String): String {
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(
@@ -56,7 +65,7 @@ internal object NextcloudCredentialEncryption {
             if (appPassword.isEmpty()) {
                 throw IOException(SAFE_ERROR)
             }
-            return PasswordAuthentication(appPassword)
+            return appPassword
         } catch (_: Exception) {
             throw IOException(SAFE_ERROR)
         }

@@ -30,6 +30,7 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.Credentials
 
 @RunWith(RobolectricTestRunner::class)
@@ -136,6 +137,59 @@ class NextcloudLoginFlowClientTest {
         assertEquals("uid", client.fetchUserId(credentials))
         assertEquals(4, requests.size)
         assertEquals(1, requests.count { it.url.encodedPath.endsWith("/login/v2/poll") })
+    }
+
+    @Test
+    fun resumedSessionValidatesOriginAndExpiryBeforeSendingPollToken() = runBlocking {
+        val requests = mutableListOf<Request>()
+        val interceptor = QueuedInterceptor(requests, listOf(200 to credentialsResponse()))
+        val now = System.currentTimeMillis()
+        val client = NextcloudLoginFlowClient(
+            newHttpClient(interceptor), wait = {}, wallClockMillis = { now }
+        )
+
+        for (session in listOf(
+            NextcloudLoginFlowClient.SignInSession(
+                "https://cloud.example", "https://cloud.example/flow",
+                "https://evil.example/poll", "poll-token", now + 60_000
+            ),
+            NextcloudLoginFlowClient.SignInSession(
+                "https://cloud.example", "https://cloud.example/flow",
+                "https://cloud.example/poll", "poll-token", now - 1
+            )
+        )) {
+            assertThrows(IOException::class.java) { runBlocking { client.pollSignIn(session) } }
+        }
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun poll200CredentialsSinkRunsEvenWhenCallerIsCancelledBeforeContinuationDispatch() = runBlocking {
+        val responseSeen = CountDownLatch(1)
+        val releaseSink = CountDownLatch(1)
+        val persisted = AtomicReference<NextcloudLoginFlowClient.Credentials?>()
+        val interceptor = QueuedInterceptor(mutableListOf(), listOf(200 to credentialsResponse()))
+        val client = newLoginClient(interceptor, wait = {})
+        val now = System.currentTimeMillis()
+        val session = NextcloudLoginFlowClient.SignInSession(
+            "https://cloud.example", "https://cloud.example/flow",
+            "https://cloud.example/poll", "poll-token", now + 60_000
+        )
+
+        val operation = async(Dispatchers.IO) {
+            client.pollSignIn(session) { credentials ->
+                responseSeen.countDown()
+                releaseSink.await(3, TimeUnit.SECONDS)
+                persisted.set(credentials)
+                true
+            }
+        }
+        assertTrue(withContext(Dispatchers.IO) { responseSeen.await(3, TimeUnit.SECONDS) })
+        operation.cancel()
+        releaseSink.countDown()
+        operation.cancelAndJoin()
+
+        assertEquals("app-secret", persisted.get()?.appPassword)
     }
 
     @Test

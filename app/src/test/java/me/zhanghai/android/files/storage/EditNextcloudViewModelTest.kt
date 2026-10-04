@@ -27,6 +27,7 @@ import org.robolectric.Shadows.shadowOf
 import android.os.Looper
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -37,7 +38,7 @@ class EditNextcloudViewModelTest {
     fun browserRequestIsRetainedUntilConsumedAndCanBeReopenedOnce() {
         val interceptor = FlowInterceptor(pollResponses = listOf(404 to "pending"))
         val loginClient = loginClient(interceptor, wait = { awaitCancellation() })
-        val viewModel = EditNextcloudViewModel(loginClient) { credentials, name, id ->
+        val viewModel = EditNextcloudViewModel(loginClient, MemoryAttemptStore()) { credentials, name, id ->
             fakeServer(credentials, name, id)
         }
         viewModel.signIn("cloud.example", null, null)
@@ -56,7 +57,7 @@ class EditNextcloudViewModelTest {
     fun duplicateSignInTapStartsOnlyOneFlowAndCancelStopsItsPoll() {
         val interceptor = FlowInterceptor(pollResponses = listOf(404 to "pending"))
         val loginClient = loginClient(interceptor, wait = { awaitCancellation() })
-        val viewModel = EditNextcloudViewModel(loginClient) { credentials, name, id ->
+        val viewModel = EditNextcloudViewModel(loginClient, MemoryAttemptStore()) { credentials, name, id ->
             fakeServer(credentials, name, id)
         }
 
@@ -91,7 +92,7 @@ class EditNextcloudViewModelTest {
             }
             fakeServer(credentials, name, id)
         }
-        val viewModel = EditNextcloudViewModel(loginClient, serverFactory)
+        val viewModel = EditNextcloudViewModel(loginClient, MemoryAttemptStore(), serverFactory = serverFactory)
         viewModel.signIn("cloud.example", "stale name", 10L)
         awaitCondition { finalizerCalls.get() == 1 }
 
@@ -111,6 +112,7 @@ class EditNextcloudViewModelTest {
             pollResponses = listOf(200 to credentialsResponse()),
             ocsResponses = listOf(
                 503 to "temporarily unavailable",
+                503 to "temporarily unavailable",
                 200 to """{"ocs":{"meta":{"status":"ok","statuscode":100},"data":{"id":"uid"}}}"""
             )
         )
@@ -124,20 +126,95 @@ class EditNextcloudViewModelTest {
                 credentials.loginName, uid, "encrypted", "iv"
             )
         }
-        val viewModel = EditNextcloudViewModel(loginClient, serverFactory)
-        viewModel.signIn("cloud.example", "My cloud", null)
+        val store = MemoryAttemptStore()
+        val firstViewModel = EditNextcloudViewModel(loginClient, store, serverFactory = serverFactory)
+        val attemptId = firstViewModel.signIn("cloud.example", "My cloud", null)
 
-        awaitState(viewModel) { it is NextcloudSignInState.RetryAccount }
+        awaitState(firstViewModel) { it is NextcloudSignInState.RetryAccount }
         assertEquals(1, interceptor.requests.count { it.url.encodedPath.endsWith("/login/v2/poll") })
-        viewModel.retryAccountLookup()
-        awaitState(viewModel) { it is NextcloudSignInState.Success }
-        val success = viewModel.state.value as NextcloudSignInState.Success
+        val restoredViewModel = EditNextcloudViewModel(
+            loginClient, store, initialAttemptId = attemptId, serverFactory = serverFactory
+        )
+        restoredViewModel.resumeSavedAttempt()
+        awaitState(restoredViewModel) { it is NextcloudSignInState.RetryAccount }
+        restoredViewModel.retryAccountLookup()
+        awaitState(restoredViewModel) { it is NextcloudSignInState.Success }
+        val success = restoredViewModel.state.value as NextcloudSignInState.Success
 
         assertEquals("uid", success.server.userId)
         assertEquals(1, interceptor.requests.count { it.url.encodedPath.endsWith("/login/v2/poll") })
-        assertEquals(success.server, viewModel.takeSuccessfulServer())
-        assertNull(viewModel.takeSuccessfulServer())
+        assertEquals(success.server, restoredViewModel.takeSuccessfulServer())
+        assertNull(restoredViewModel.takeSuccessfulServer())
         assertFalse(success.server.toString().contains("app-secret"))
+    }
+
+    @Test
+    fun recreatedPendingAttemptResumesOriginalPollSessionWithoutStartingAnotherLogin() {
+        val interceptor = FlowInterceptor(pollResponses = listOf(404 to "pending", 200 to credentialsResponse()))
+        val loginClient = loginClient(interceptor, wait = { awaitCancellation() })
+        val store = MemoryAttemptStore()
+        val firstViewModel = EditNextcloudViewModel(loginClient, store) { credentials, name, id ->
+            fakeServer(credentials, name, id)
+        }
+        val attemptId = firstViewModel.signIn("cloud.example", "Saved name", 71L)
+        awaitState(firstViewModel) { it is NextcloudSignInState.WaitingForBrowser }
+        awaitCondition {
+            interceptor.requests.any { request -> request.url.encodedPath.endsWith("/login/v2/poll") }
+        }
+
+        val restoredViewModel = EditNextcloudViewModel(
+            loginClient, store, initialAttemptId = attemptId
+        ) { credentials, name, id -> fakeServer(credentials, name, id) }
+        restoredViewModel.resumeSavedAttempt()
+        awaitState(restoredViewModel) { it is NextcloudSignInState.Success }
+
+        assertEquals(1, interceptor.requests.count { it.url.encodedPath.endsWith("/index.php/login/v2") })
+        assertEquals(2, interceptor.requests.count { it.url.encodedPath.endsWith("/login/v2/poll") })
+        val server = restoredViewModel.takeSuccessfulServer()!!
+        assertEquals(71L, server.id)
+        assertEquals("Saved name", server.customName)
+        assertNull(restoredViewModel.takeSuccessfulServer())
+        assertTrue(restoredViewModel.acknowledgeSuccessfulServer(server))
+        assertNull(store.values[attemptId])
+    }
+
+    @Test
+    fun recreatedCompletedAttemptKeepsServerIdAndCanBeConsumedUntilAcknowledged() {
+        val store = MemoryAttemptStore()
+        val attemptId = NextcloudSignInSessionStore.newAttemptId()
+        val server = NextcloudServer(
+            -71L, "Saved name", "https://cloud.example", "login", "uid", "ciphertext", "iv"
+        )
+        store.values[attemptId] = NextcloudSignInAttempt(
+            "https://cloud.example", "Saved name", server.id,
+            completedServer = server, expiresAtMillis = Long.MAX_VALUE
+        )
+        val interceptor = FlowInterceptor(pollResponses = listOf(404 to "pending"))
+        val viewModel = EditNextcloudViewModel(
+            loginFlowClient = loginClient(interceptor, wait = { awaitCancellation() }),
+            sessionStore = store,
+            initialAttemptId = attemptId
+        )
+
+        viewModel.resumeSavedAttempt()
+        awaitState(viewModel) { it is NextcloudSignInState.Success }
+        val restored = (viewModel.state.value as NextcloudSignInState.Success).server
+        assertEquals(server.id, restored.id)
+        assertEquals(server.customName, restored.customName)
+        assertEquals(restored, viewModel.takeSuccessfulServer())
+        assertNull(viewModel.takeSuccessfulServer())
+        viewModel.storageSaveFailed(restored)
+        viewModel.retryAccountLookup()
+        awaitState(viewModel) { it is NextcloudSignInState.Success }
+        assertEquals(restored, viewModel.takeSuccessfulServer())
+        assertTrue(viewModel.acknowledgeSuccessfulServer(restored))
+        assertNull(store.values[attemptId])
+        viewModel.signIn("cloud.example", "New attempt", null)
+        awaitState(viewModel) { it is NextcloudSignInState.WaitingForBrowser }
+        viewModel.storageSaveFailed(restored)
+        viewModel.storageSaveRejectedAsDuplicate(restored)
+        assertTrue(viewModel.state.value is NextcloudSignInState.WaitingForBrowser)
+        viewModel.cancelSignIn()
     }
 
     private fun awaitState(
@@ -169,6 +246,25 @@ class EditNextcloudViewModelTest {
     ) = NextcloudLoginFlowClient(
         OkHttpClient.Builder().addInterceptor(interceptor).build(), wait = wait, pollIntervalMillis = 0
     )
+
+    private class MemoryAttemptStore : NextcloudSignInAttemptStore {
+        val values = ConcurrentHashMap<String, NextcloudSignInAttempt>()
+        private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
+
+        override suspend fun read(attemptId: String): NextcloudSignInAttempt? =
+            if (attemptId in cancelledIds) null else values[attemptId]
+
+        override suspend fun write(attemptId: String, attempt: NextcloudSignInAttempt): Boolean {
+            if (attemptId in cancelledIds) return false
+            values[attemptId] = attempt
+            return true
+        }
+
+        override fun clear(attemptId: String) {
+            cancelledIds += attemptId
+            values.remove(attemptId)
+        }
+    }
 
     private fun fakeServer(
         credentials: NextcloudLoginFlowClient.Credentials,

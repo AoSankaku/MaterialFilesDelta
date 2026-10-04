@@ -20,8 +20,12 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
+import me.zhanghai.android.files.app.defaultSharedPreferences
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.EditNextcloudFragmentBinding
 import me.zhanghai.android.files.util.ParcelableArgs
@@ -35,17 +39,41 @@ import me.zhanghai.android.files.util.viewModels
 
 class EditNextcloudFragment : Fragment() {
     private val args by args<Args>()
-    private val viewModel by viewModels { { EditNextcloudViewModel() } }
+    private var signInAttemptId: String? = null
+    private val viewModel by viewModels {
+        {
+            EditNextcloudViewModel(
+                sessionStore = NextcloudSignInSessionStore(requireContext()),
+                initialAttemptId = signInAttemptId
+            )
+        }
+    }
     private lateinit var binding: EditNextcloudFragmentBinding
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        signInAttemptId = savedInstanceState?.getString(SAVED_ATTEMPT_ID)
 
         lifecycleScope.launchWhenStarted {
             viewModel.browserRequest.collect {
                 viewModel.takeBrowserRequest()?.let(::openBrowser)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        viewModel.resumeSavedAttempt()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        signInAttemptId?.let { outState.putString(SAVED_ATTEMPT_ID, it) }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        if (activity?.isFinishing == true) viewModel.cancelSignIn()
+        super.onDestroy()
     }
 
     override fun onCreateView(
@@ -111,7 +139,7 @@ class EditNextcloudFragment : Fragment() {
             binding.serverUrlEdit.requestFocus()
             return
         }
-        viewModel.signIn(serverUrl, binding.nameEdit.text.toString(), args.server?.id)
+        signInAttemptId = viewModel.signIn(serverUrl, binding.nameEdit.text.toString(), args.server?.id)
     }
 
     private fun saveName() {
@@ -144,7 +172,7 @@ class EditNextcloudFragment : Fragment() {
         finish()
     }
 
-    private fun render(state: NextcloudSignInState) {
+    private suspend fun render(state: NextcloudSignInState) {
         val isBusy = state is NextcloudSignInState.Starting || state is NextcloudSignInState.Finishing
         val isSigningIn = isBusy || state is NextcloudSignInState.WaitingForBrowser ||
             state is NextcloudSignInState.RetryAccount
@@ -172,10 +200,27 @@ class EditNextcloudFragment : Fragment() {
                     try {
                         Storages.addOrReplace(server)
                     } catch (_: DuplicateWebDavStorageException) {
+                        viewModel.storageSaveRejectedAsDuplicate(server)
                         showToast(R.string.storage_duplicate_webdav_account)
-                        viewModel.cancelSignIn()
                         return
                     }
+                    try {
+                        // Storages uses SharedPreferences.apply(); commit waits for its writes so
+                        // the encrypted completion journal is cleared only after durable storage.
+                        val settingsSaved = withContext(Dispatchers.IO) {
+                            defaultSharedPreferences.edit().commit()
+                        }
+                        if (!settingsSaved || !viewModel.acknowledgeSuccessfulServer(server)) {
+                            viewModel.storageSaveFailed(server)
+                            return
+                        }
+                    } catch (e: CancellationException) {
+                        // repeatOnLifecycle cancels this render while the browser is foregrounded.
+                        // Make Success consumable again; the persisted completed server is replayed.
+                        viewModel.storageSaveFailed(server)
+                        throw e
+                    }
+                    signInAttemptId = null
                     setResult(Activity.RESULT_OK)
                     finish()
                 }
@@ -195,4 +240,8 @@ class EditNextcloudFragment : Fragment() {
 
     @Parcelize
     class Args(val server: NextcloudServer? = null) : ParcelableArgs
+
+    companion object {
+        private const val SAVED_ATTEMPT_ID = "nextcloud_sign_in_attempt_id"
+    }
 }

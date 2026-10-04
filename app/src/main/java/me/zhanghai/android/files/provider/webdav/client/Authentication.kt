@@ -37,6 +37,8 @@ data object NoneAuthentication : Authentication() {
 data class PasswordAuthentication(
     val password: String
 ) : Authentication() {
+    override fun toString(): String = "PasswordAuthentication(password=<redacted>)"
+
     override fun createAuthenticatorInterceptor(authority: Authority): AuthenticatorInterceptor =
         object : AuthenticatorInterceptor {
             private val basicDigestAuthHandler = BasicDigestAuthHandler(
@@ -55,6 +57,8 @@ data class PasswordAuthentication(
 data class AccessTokenAuthentication(
     val accessToken: String
 ) : Authentication() {
+    override fun toString(): String = "AccessTokenAuthentication(accessToken=<redacted>)"
+
     override fun createAuthenticatorInterceptor(authority: Authority): AuthenticatorInterceptor =
         object : AuthenticatorInterceptor {
             override fun authenticate(route: Route?, response: Response): Request? = null

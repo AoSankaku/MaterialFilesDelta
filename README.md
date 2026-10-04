@@ -23,6 +23,7 @@ An open source Material Design file manager, for Android 5.0+.
 - Root support: View and manage files with root access.
 - Archive support: View, extract and create common compressed files.
 - NAS support: View and manage files on FTP, SFTP, SMB and WebDAV servers.
+- Nextcloud: Connect using browser sign-in, including the authentication methods enabled on your server, without installing the Nextcloud app. [Setup and connection details](docs/NEXTCLOUD.md).
 - Cryptomator: Open detected format 8 password vaults with secure in-app text, image (including AVIF) and PDF previews. [Usage, limits and license details](docs/CRYPTOMATOR.md).
 - Themes: Customizable UI colors, plus night mode with optional true black.
 - Linux-aware: Like [Nautilus](https://apps.gnome.org/Nautilus/), knows symbolic links, file permissions and SELinux context.

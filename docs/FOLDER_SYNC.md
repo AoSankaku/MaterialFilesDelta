@@ -92,8 +92,19 @@ such inaccessible parent metadata cannot be certified by the file provider.
    pause during a transfer, rotation, notification revocation, reboot and battery
    restrictions.
 
-Automated tests cover planning, WebDAV-provider execution against an in-process
-server backed by temporary folders, persistent history, cancellation and task
-scheduling policies. Native local moves, SAF operations, real SFTP/Nextcloud
-connections, Android service lifetimes and device power behavior need a device
-and test accounts.
+Automated tests cover planning, WebDAV-provider execution, persistent history,
+cancellation, upload failure cleanup and task scheduling policies. Real Android
+provider execution has also been checked in an isolated Android 16 (API 36) x86_64
+emulator with disposable local folders and loopback SFTP/WebDAV servers in a
+WSL2 virtual machine. See [the device verification report](SYNC_DEVICE_VERIFICATION.md)
+and [the reproducible test tools](../tools/sync-device-test/README.md).
+
+Linux ancestor vault-marker checks use direct no-follow metadata calls so normal
+shared-storage sync does not request root access for ancestors above the storage
+volume. Permission and I/O errors still stop validation. WebDAV uploads close
+their responses and release blocked writers on request failure or early rejection.
+
+SAF, real Nextcloud authentication/deployments, other Android versions and
+physical-device power/reboot behavior still need their own environments and test
+accounts. Forced JobScheduler runs verify background execution, not natural
+scheduling latency or long-term battery restrictions.

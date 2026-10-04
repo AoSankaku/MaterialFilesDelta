@@ -2,6 +2,7 @@
 
 package me.zhanghai.android.files.sync
 
+import android.system.OsConstants
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
@@ -14,6 +15,7 @@ import java8.nio.file.Path
 import java8.nio.file.StandardOpenOption
 import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
+import me.zhanghai.android.files.cryptomator.RawVaultWarningRegistry
 import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
@@ -22,6 +24,8 @@ import me.zhanghai.android.files.provider.common.newDirectoryStream
 import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.document.DocumentPath
 import me.zhanghai.android.files.provider.linux.LinuxPath
+import me.zhanghai.android.files.provider.linux.syscall.Syscall
+import me.zhanghai.android.files.provider.linux.syscall.SyscallException
 import me.zhanghai.android.files.provider.sftp.isSftpPath
 import me.zhanghai.android.files.provider.webdav.WebDavPath
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
@@ -33,7 +37,12 @@ import me.zhanghai.android.files.util.valueCompat
 /** Fully validates and snapshots one provider-backed directory tree. */
 object SyncScanner {
     fun validateRoot(path: Path): Path {
-        if (path.isArchivePath || path.isCryptomatorPath || path.isRawVaultCiphertextPath ||
+        val isRawVaultPath = if (path is LinuxPath) {
+            RawVaultWarningRegistry.contains(path)
+        } else {
+            path.isRawVaultCiphertextPath
+        }
+        if (path.isArchivePath || path.isCryptomatorPath || isRawVaultPath ||
             !path.isSupportedSyncPath
         ) {
             throw IOException("Unsupported sync root")
@@ -271,6 +280,16 @@ object SyncScanner {
             }
             throw IOException("Unsupported sync root")
         }
+        if (root is LinuxPath) {
+            var current: Path? = root
+            var depth = 0
+            while (current != null) {
+                if (depth++ >= MAX_DEPTH) throw IOException("Unsupported sync root")
+                checkLinuxVaultMarkers(current as LinuxPath)
+                current = current.parent
+            }
+            return
+        }
         if (CryptomatorVault.findContainingVault(root) != null) {
             throw IOException("Unsupported sync root")
         }
@@ -279,6 +298,19 @@ object SyncScanner {
         while (current != null && depth++ < MAX_DEPTH) {
             checkVaultMarkers(current)
             current = current.parent
+        }
+    }
+
+    private fun checkLinuxVaultMarkers(directory: LinuxPath) {
+        for (marker in listOf(VAULT_MARKER, MASTER_KEY_MARKER)) {
+            val markerPath = directory.resolve(marker) as LinuxPath
+            try {
+                Syscall.lstat(markerPath.toByteString())
+            } catch (e: SyscallException) {
+                if (e.errno == OsConstants.ENOENT) continue
+                throw e.toFileSystemException(markerPath.toString())
+            }
+            throw IOException("Unsupported sync root")
         }
     }
 

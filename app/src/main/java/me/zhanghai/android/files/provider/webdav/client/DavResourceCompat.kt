@@ -11,7 +11,6 @@ import at.bitfire.dav4jvm.QuotedStringUtils
 import at.bitfire.dav4jvm.ResponseCallback
 import at.bitfire.dav4jvm.exception.DavException
 import at.bitfire.dav4jvm.exception.HttpException
-import me.zhanghai.android.files.provider.common.DelegateOutputStream
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Headers
@@ -25,10 +24,13 @@ import okio.Pipe
 import okio.buffer
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @Throws(DavException::class, IOException::class)
 fun DavResource.getCompat(accept: String, headers: Headers?): InputStream =
@@ -72,7 +74,11 @@ fun DavResource.putCompat(
         override fun contentType(): MediaType? = null
         override fun isOneShot() = true
         override fun writeTo(sink: BufferedSink) {
-            sink.writeAll(pipe.source)
+            try {
+                sink.writeAll(pipe.source)
+            } finally {
+                runCatching { pipe.source.close() }
+            }
         }
     }
     val builder = Request.Builder().put(body).url(location)
@@ -92,28 +98,116 @@ fun DavResource.putCompat(
     for ((key, value) in headers) {
         builder.header(key, value)
     }
-    var exceptionRef: IOException? = null
-    var responseRef: Response? = null
+    val call = httpClient.newCall(builder.build())
+    val exceptionRef = AtomicReference<IOException?>()
+    val responseRef = AtomicReference<Response?>()
+    val abortRequested = AtomicBoolean(false)
+    val callbackLock = Any()
     val callbackLatch = CountDownLatch(1)
-    httpClient.newCall(builder.build()).enqueue(
+    call.enqueue(
         object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                exceptionRef = e
-                callbackLatch.countDown()
+                synchronized(callbackLock) {
+                    exceptionRef.compareAndSet(null, e)
+                }
+                try {
+                    runCatching { pipe.cancel() }
+                } finally {
+                    callbackLatch.countDown()
+                }
             }
 
             override fun onResponse(call: Call, response: Response) {
-                responseRef = response
+                val shouldClose = synchronized(callbackLock) {
+                    if (abortRequested.get()) {
+                        true
+                    } else {
+                        responseRef.set(response)
+                        false
+                    }
+                }
+                if (shouldClose) {
+                    runCatching { response.close() }
+                } else {
+                    // Some servers respond without consuming the complete one-shot body. Closing
+                    // the pipe releases a producer that may be blocked on its bounded buffer.
+                    runCatching { pipe.cancel() }
+                }
                 callbackLatch.countDown()
             }
         }
     )
-    return object : DelegateOutputStream(pipe.sink.buffer().outputStream()) {
+    val sinkOutput = pipe.sink.buffer().outputStream()
+    val closed = AtomicBoolean(false)
+    fun closeResponseQuietly() {
+        responseRef.getAndSet(null)?.let { runCatching { it.close() } }
+    }
+    fun cancelUpload() {
+        synchronized(callbackLock) {
+            abortRequested.set(true)
+        }
+        call.cancel()
+        runCatching { pipe.cancel() }
+        closeResponseQuietly()
+    }
+    return object : OutputStream() {
+        override fun write(b: Int) = sinkOutput.write(b)
+        override fun write(b: ByteArray) = sinkOutput.write(b)
+        override fun write(b: ByteArray, off: Int, len: Int) = sinkOutput.write(b, off, len)
+        override fun flush() = sinkOutput.flush()
+
         override fun close() {
-            super.close()
-            callbackLatch.await()
-            exceptionRef?.let { throw it }
-            checkStatus(responseRef!!)
+            if (!closed.compareAndSet(false, true)) return
+
+            var closeFailure: IOException? = null
+            try {
+                sinkOutput.close()
+            } catch (e: IOException) {
+                closeFailure = e
+            }
+            val failureBeforeAbort = exceptionRef.get()
+            val cancelledForCloseFailure = closeFailure != null && failureBeforeAbort == null
+            if (cancelledForCloseFailure) {
+                val shouldCancel = synchronized(callbackLock) {
+                    if (responseRef.get() == null && exceptionRef.get() == null) {
+                        abortRequested.set(true)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (shouldCancel) {
+                    call.cancel()
+                    runCatching { pipe.cancel() }
+                }
+            }
+
+            try {
+                callbackLatch.await()
+            } catch (e: InterruptedException) {
+                cancelUpload()
+                Thread.currentThread().interrupt()
+                throw InterruptedIOException("Interrupted waiting for DAV upload response")
+                    .apply { initCause(e) }
+            }
+
+            val requestFailure = exceptionRef.get()
+            if (failureBeforeAbort != null) {
+                closeResponseQuietly()
+                throw failureBeforeAbort
+            }
+            requestFailure?.let {
+                closeResponseQuietly()
+                if (cancelledForCloseFailure) throw closeFailure!!
+                throw it
+            }
+            val response = responseRef.getAndSet(null)
+            if (response == null) {
+                cancelUpload()
+                throw closeFailure ?: IOException("DAV upload completed without a response")
+            }
+            response.use { checkStatus(it) }
+            closeFailure?.let { throw it }
         }
     }
 }

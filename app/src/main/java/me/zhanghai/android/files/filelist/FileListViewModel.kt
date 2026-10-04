@@ -77,13 +77,8 @@ class FileListViewModel : ViewModel() {
     fun restoreState(state: FileListSavedState) {
         // Raw browsing is an explicit, transient grant and must never survive restoration.
         clearRawVaultScopes()
-        val restoredPath = state.trailData.currentPath
-        val containingVault = CryptomatorVault.findContainingVault(restoredPath)
-        if (containingVault != null) {
-            trailLiveData.resetTo(containingVault.parent ?: containingVault)
-        } else {
-            trailLiveData.restoreState(state.trailData)
-        }
+        // Remote metadata lookup belongs to background list loading, never state restoration.
+        trailLiveData.restoreState(state.trailData)
         _searchStateLiveData.value = SearchState(state.isSearching, state.searchQuery)
         recentLayoutState = state.recentLayoutState
         _recentFilesLiveData.value = state.isShowingRecentFiles

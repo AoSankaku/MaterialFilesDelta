@@ -6,6 +6,8 @@
 package me.zhanghai.android.files.filelist
 
 import android.os.AsyncTask
+import android.os.Handler
+import android.os.Looper
 import java8.nio.file.DirectoryIteratorException
 import java8.nio.file.Path
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
@@ -19,16 +21,19 @@ import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
 import me.zhanghai.android.files.util.Success
-import me.zhanghai.android.files.util.valueCompat
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 
 internal class FileListLiveData(
     private val path: Path,
-    private val rawVaultScope: RawVaultBrowseScope?
+    private val rawVaultScope: RawVaultBrowseScope?,
+    private val executor: ExecutorService = AsyncTask.THREAD_POOL_EXECUTOR as ExecutorService
 ) : CloseableLiveData<Stateful<List<FileItem>>>() {
     private var future: Future<Unit>? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var generation = 0
+    private var closed = false
 
     private val observer: PathObserver
 
@@ -41,10 +46,13 @@ internal class FileListLiveData(
     }
 
     fun loadValue() {
+        if (closed) return
+        val request = ++generation
+        val previous = value?.value
         future?.cancel(true)
-        value = Loading(value?.value)
-        future = (AsyncTask.THREAD_POOL_EXECUTOR as ExecutorService).submit<Unit> {
-            val value = try {
+        value = Loading(previous)
+        future = executor.submit<Unit> {
+            val result = try {
                 if (rawVaultScope != null && !isAllowedRawVaultPath(path, rawVaultScope)) {
                     Success(emptyList())
                 } else {
@@ -73,13 +81,16 @@ internal class FileListLiveData(
                     }
                 }
             } catch (e: Exception) {
-                Failure(valueCompat.value, e)
+                Failure(previous, e)
             }
-            postValue(value)
+            main.post {
+                if (!closed && request == generation) value = result
+            }
         }
     }
 
     private fun onChangeObserved() {
+        if (closed) return
         if (hasActiveObservers()) {
             loadValue()
         } else {
@@ -88,13 +99,16 @@ internal class FileListLiveData(
     }
 
     override fun onActive() {
-        if (isChangedWhileInactive) {
+        if (!closed && isChangedWhileInactive) {
             loadValue()
             isChangedWhileInactive = false
         }
     }
 
     override fun close() {
+        if (closed) return
+        closed = true
+        ++generation
         observer.close()
         future?.cancel(true)
     }

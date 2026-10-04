@@ -353,6 +353,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             )
         }
         binding.swipeRefreshLayout.setOnRefreshListener { this.refresh() }
+        binding.swipeRefreshLayout.setOnChildScrollUpCallback { _, _ ->
+            viewModel.fileListLiveData.value is Loading ||
+                binding.recyclerView.canScrollVertically(-1)
+        }
         layoutManager = GridLayoutManager(activity, 1)
         binding.recyclerView.layoutManager = layoutManager
         adapter = FileListAdapter(this, viewLifecycleOwner.lifecycleScope)

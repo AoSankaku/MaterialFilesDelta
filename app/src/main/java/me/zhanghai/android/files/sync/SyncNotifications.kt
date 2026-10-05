@@ -38,10 +38,15 @@ internal object SyncNotifications {
         NotificationCompat.Builder(context, PROGRESS_CHANNEL)
             .setSmallIcon(R.drawable.notification_icon)
             .setContentTitle(record?.task?.name ?: context.getString(R.string.sync_title))
-            .setContentText(context.getString(if (record?.status == SyncStatus.SYNCING)
-                R.string.sync_notification_copying else R.string.sync_notification_scanning))
+            .setContentText(when {
+                record?.status != SyncStatus.SYNCING -> context.getString(R.string.sync_notification_scanning)
+                record.total > 0 -> context.getString(R.string.sync_notification_copying_progress,
+                    record.completed, record.total)
+                else -> context.getString(R.string.sync_notification_copying)
+            })
             .setContentIntent(open(context))
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setProgress(record?.total ?: 0, record?.completed ?: 0, record == null || record.total == 0)
@@ -49,6 +54,10 @@ internal object SyncNotifications {
 
     fun backgroundProgress(context: Context, record: SyncRecord?) {
         record ?: return
+        if (record.status !in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)) {
+            clearProgress(context, record.task.id)
+            return
+        }
         if (!SyncManager.notificationsAllowed(context)) return
         try {
             NotificationManagerCompat.from(context).notify("sync-progress:${record.task.id}", JOB_PROGRESS_ID, progress(context, record))

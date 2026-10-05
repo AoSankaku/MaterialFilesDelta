@@ -222,6 +222,8 @@ object SyncManager {
                 mutateLocked(run.id) { it.copy(lastRunMillis = System.currentTimeMillis()) }
                 logLocked(run.id, "STARTED")
             }
+            // Root validation can wait on a remote server before the scanner reports progress.
+            if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
             val result = SyncRunner.run(Paths.get(URI(record.task.leftUri)), Paths.get(URI(record.task.rightUri)),
                 record.task.mode, baseline, approval, callbacks)
             recoveryRequired = result.detail == "recovery_required"

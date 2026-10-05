@@ -5,6 +5,7 @@
     <string name="sync_attention_channel">Folder sync warnings</string>
     <string name="sync_notification_scanning">Checking both folders…</string>
     <string name="sync_notification_copying">Synchronizing files…</string>
+    <string name="sync_notification_copying_progress">Synchronizing… %1$d of %2$d operations complete</string>
     <string name="sync_notification_deletions">Sync paused. Review a large deletion before continuing.</string>
     <string name="sync_notification_conflict">Sync paused. Review files changed on both sides.</string>
     <string name="sync_notification_error">Sync stopped. Check the connection and folder access.</string>

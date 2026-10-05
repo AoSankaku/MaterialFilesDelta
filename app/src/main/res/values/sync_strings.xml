@@ -9,6 +9,16 @@
     <string name="sync_title">Folder sync</string>
     <string name="sync_background_title">Allow background sync</string>
     <string name="sync_background_help">Optional. Android may delay or stop background work depending on battery and network settings. A notification is required while sync runs.</string>
+    <string name="sync_block_mobile_two_way_title">Block two-way sync on mobile data</string>
+    <string name="sync_block_mobile_two_way_help">Remote two-way sync waits for a connection other than mobile data. This applies to manual and background runs; local-only folders are unaffected.</string>
+    <string name="sync_bandwidth_limit_title">Sync bandwidth limit</string>
+    <string name="sync_bandwidth_limit_summary">%1$d Mbps</string>
+    <string name="sync_bandwidth_limit_summary_default">80 Mbps</string>
+    <string name="sync_bandwidth_limit_help">Limit the combined upload and download speed of remote sync, including file content checks. Set to 0 Mbps for unlimited speed.</string>
+    <string name="sync_bandwidth_limit_dialog_title">Set bandwidth limit</string>
+    <string name="sync_bandwidth_limit_input_hint">Mbps (0 = unlimited)</string>
+    <string name="sync_bandwidth_limit_invalid">Enter a whole number from 0 to 10000.</string>
+    <string name="sync_global_setting_save_failed">Could not save the sync setting. The previous value was restored.</string>
     <string name="sync_notification_settings">Notification settings</string>
     <string name="sync_battery_settings">Battery and background settings</string>
     <string name="sync_intro">Sync folders on this device, removable storage, or supported remote storage. Each task can run on a schedule or manually.</string>
@@ -44,6 +54,7 @@
     <string name="sync_logging_enabled">Logging on</string>
     <string name="sync_logging_disabled">Logging off</string>
     <string name="sync_status_idle">Ready</string>
+    <string name="sync_status_mobile_data">Waiting for a non-mobile connection</string>
     <string name="sync_status_scanning">Scanning folders…</string>
     <string name="sync_status_syncing">Syncing…</string>
     <string name="sync_status_complete">Sync complete</string>
@@ -112,8 +123,10 @@
     <string name="sync_interrupted_help">Sync stopped before it finished. Check both folders and any partially completed transfers before retrying.</string>
     <string name="sync_recovery_help">Sync paused to protect a file after an interrupted transfer. In the affected folder, inspect the original file and any sibling .materialfiles-sync-*.stage or .backup file. Compare the contents and restore the version you want to keep. Do not delete a stage or backup file blindly. Remove a remaining .materialfiles-sync-* file only after checking its contents and safely restoring any data you want to keep, then retry.</string>
     <string name="sync_plan_changed_help">Folder contents changed while sync was running, so it paused before continuing. Review both folders and any partial changes, resolve them manually, then retry. If files would be deleted, review the new deletion list before approving.</string>
+    <string name="sync_mobile_data_help">Two-way sync is blocked while using mobile data. Connect to Wi-Fi or turn off this restriction, then retry. Manual and background runs are both blocked.</string>
     <string name="sync_log_deletion_review">Sync paused for deletion review</string>
     <string name="sync_log_recovery_required">Sync needs recovery</string>
+    <string name="sync_log_mobile_data_blocked">Two-way sync blocked on mobile data</string>
     <string name="sync_notification_block_background">Notifications are blocked for this app, so background sync cannot run. Allow notifications in system settings, then resume any paused tasks.</string>
     <string name="sync_start_failed">Could not start sync. Check notifications and folder access, then try again.</string>
     <string name="sync_side_left">Left folder</string>

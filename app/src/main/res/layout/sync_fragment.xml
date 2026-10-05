@@ -74,6 +74,41 @@
                             android:text="@string/sync_background_help"
                             android:textAppearance="?textAppearanceBodyMedium" />
 
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/blockMobileTwoWaySwitch"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="@string/sync_block_mobile_two_way_title" />
+
+                        <TextView
+                            android:id="@+id/blockMobileTwoWayHelpText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="@string/sync_block_mobile_two_way_help"
+                            android:textAppearance="?textAppearanceBodyMedium" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:text="@string/sync_bandwidth_limit_title"
+                            android:textAppearance="?textAppearanceBodyMedium" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/bandwidthLimitButton"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/sync_bandwidth_limit_summary_default" />
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/sync_bandwidth_limit_help"
+                            android:textAppearance="?textAppearanceBodySmall" />
+
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"

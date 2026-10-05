@@ -31,10 +31,12 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import me.zhanghai.android.files.provider.common.NetworkTransferContext
+import okio.Buffer
 
 @Throws(DavException::class, IOException::class)
 fun DavResource.getCompat(accept: String, headers: Headers?): InputStream =
-    get(accept, headers).also { checkStatus(it) }.body!!.byteStream()
+    NetworkTransferContext.wrapInput(get(accept, headers).also { checkStatus(it) }.body!!.byteStream())
 
 @Throws(DavException::class, IOException::class)
 fun DavResource.getRangeCompat(
@@ -69,13 +71,27 @@ fun DavResource.putCompat(
     ifNoneMatch: Boolean = false,
     headers: Map<String, String> = emptyMap(),
 ): OutputStream {
+    val transferControl = NetworkTransferContext.current
+    transferControl?.checkCancelled()
     val pipe = Pipe(DEFAULT_BUFFER_SIZE.toLong())
     val body = object : RequestBody() {
         override fun contentType(): MediaType? = null
         override fun isOneShot() = true
         override fun writeTo(sink: BufferedSink) {
             try {
-                sink.writeAll(pipe.source)
+                if (transferControl == null) {
+                    sink.writeAll(pipe.source)
+                } else {
+                    val buffer = Buffer()
+                    while (true) {
+                        transferControl.checkCancelled()
+                        val count = pipe.source.read(buffer, DEFAULT_BUFFER_SIZE.toLong())
+                        if (count == -1L) break
+                        transferControl.acquire(count.toInt())
+                        sink.write(buffer, count)
+                        sink.emit()
+                    }
+                }
             } finally {
                 runCatching { pipe.source.close() }
             }

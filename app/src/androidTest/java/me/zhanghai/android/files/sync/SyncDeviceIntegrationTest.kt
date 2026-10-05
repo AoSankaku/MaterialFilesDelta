@@ -43,11 +43,49 @@ import me.zhanghai.android.files.storage.SftpServer
 import me.zhanghai.android.files.storage.Storage
 import me.zhanghai.android.files.storage.WebDavServer
 import me.zhanghai.android.files.util.valueCompat
+import me.zhanghai.android.files.provider.common.NetworkTransferContext
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Device-side sync coverage against the real Linux, SFTP, and WebDAV providers. */
 class SyncDeviceIntegrationTest : InstrumentationTestCase() {
+    fun testDavBandwidthCap() = exerciseBandwidth(Provider.DAV)
+    fun testSftpBandwidthCap() = exerciseBandwidth(Provider.SFTP)
+    fun testDavBandwidthCancellationPreservesDestination() = exerciseCancellation(Provider.DAV, quotaCancellation = true)
+    fun testSftpBandwidthCancellationPreservesDestination() = exerciseCancellation(Provider.SFTP, quotaCancellation = true)
+
+    private fun exerciseBandwidth(provider: Provider) {
+        val fixture = createFixture(provider, "${javaClass.simpleName}-${getName()}")
+        val previousLimit = SyncManager.bandwidthLimitMbps
+        val content = ByteArray(256 * 1024) { (it % 251).toByte() }
+        var passed = false
+        try {
+            SyncManager.setBandwidthLimitMbps(8)
+            val limiter = SyncBandwidthLimiter({ SyncManager.bandwidthLimitMbps }, {})
+            NetworkTransferContext.withControl(limiter) {
+                val remoteFile = fixture.right.resolve("paced.bin")
+                var started = SystemClock.elapsedRealtime()
+                writeBytes(remoteFile, content)
+                val uploadMillis = SystemClock.elapsedRealtime() - started
+                assertTrue("$provider upload exceeded 8 Mbps: ${uploadMillis}ms", uploadMillis >= 250)
+                started = SystemClock.elapsedRealtime()
+                assertTrue("$provider download changed the file", content.contentEquals(Files.newInputStream(remoteFile).use { it.readBytes() }))
+                val downloadMillis = SystemClock.elapsedRealtime() - started
+                assertTrue("$provider download exceeded 8 Mbps: ${downloadMillis}ms", downloadMillis >= 250)
+                writeBytes(fixture.left.resolve("left.bin"), content)
+                val result = run(fixture, SyncMode.TWO_WAY, emptyMap(), null, RecordingCallbacks())
+                assertEquals("Limited two-way synchronization must complete", SyncStatus.COMPLETE, result.status)
+                assertEquals(manifest(fixture.left), manifest(fixture.right))
+            }
+            assertNull("The provider control must not leak outside synchronization", NetworkTransferContext.current)
+            passed = true
+        } finally {
+            SyncManager.setBandwidthLimitMbps(previousLimit)
+            fixture.storageId?.let(::removeStorage)
+            fixture.finish(passed)
+        }
+    }
+
     fun testLocalOneWay() = exerciseScenario(Provider.LOCAL, SyncMode.ONE_WAY)
     fun testLocalTwoWay() = exerciseScenario(Provider.LOCAL, SyncMode.TWO_WAY)
     fun testSftpOneWay() = exerciseScenario(Provider.SFTP, SyncMode.ONE_WAY)
@@ -630,21 +668,31 @@ class SyncDeviceIntegrationTest : InstrumentationTestCase() {
         }
     }
 
-    private fun exerciseCancellation(provider: Provider) {
+    private fun exerciseCancellation(provider: Provider, quotaCancellation: Boolean = false) {
         val testName = "${javaClass.simpleName}-${getName()}"
         val fixture = createFixture(provider, testName)
         var passed = false
         try {
             writePattern(fixture.left.resolve("large.bin"), LARGE_FILE_BYTES)
             writeText(fixture.right.resolve("large.bin"), "previous destination")
+            var quotaCancelled = false
             val callbacks = RecordingCallbacks().apply {
                 onProgressAction = { status, _, _, bytes, _ ->
-                    if (status == SyncStatus.SYNCING && bytes > 0) throw CancellationException()
+                    if (status == SyncStatus.SYNCING && bytes > 0) {
+                        if (quotaCancellation) quotaCancelled = true else throw CancellationException()
+                    }
                 }
             }
-            val cancelled = run(fixture, SyncMode.ONE_WAY, emptyMap(), null, callbacks)
+            val cancelled = if (quotaCancellation) {
+                val limiter = SyncBandwidthLimiter({ 8 }, {
+                    if (quotaCancelled) throw java.io.InterruptedIOException()
+                })
+                NetworkTransferContext.withControl(limiter) {
+                    run(fixture, SyncMode.ONE_WAY, emptyMap(), null, callbacks)
+                }
+            } else run(fixture, SyncMode.ONE_WAY, emptyMap(), null, callbacks)
             assertEquals(SyncStatus.PAUSED, cancelled.status)
-            assertEquals("cancelled", cancelled.detail)
+            assertEquals(if (quotaCancellation) "recovery_required" else "cancelled", cancelled.detail)
             assertEquals("previous destination", readText(fixture.right.resolve("large.bin")))
             assertTrue("Interrupted stage must be left for explicit recovery", containsRecoveryFile(fixture.right))
             val resumed = run(fixture, SyncMode.ONE_WAY, emptyMap(), null, RecordingCallbacks())

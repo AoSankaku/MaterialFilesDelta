@@ -111,16 +111,33 @@ internal class SyncRepository(context: Context) {
     @Synchronized fun close() = database.close()
 
     var backgroundEnabled: Boolean
-        @Synchronized get() = database.rawQuery("SELECT value FROM options WHERE name='background'", null).use {
-            it.moveToFirst() && it.getInt(0) != 0
-        }
+        @Synchronized get() = getOption(OPTION_BACKGROUND, 0) != 0
+        @Synchronized set(value) = setOption(OPTION_BACKGROUND, if (value) 1 else 0)
+
+    var blockMobileTwoWay: Boolean
+        @Synchronized get() = getOption(OPTION_BLOCK_MOBILE_TWO_WAY, 1) != 0
+        @Synchronized set(value) = setOption(OPTION_BLOCK_MOBILE_TWO_WAY, if (value) 1 else 0)
+
+    var bandwidthLimitMbps: Int
+        @Synchronized get() = getOption(OPTION_BANDWIDTH_LIMIT_MBPS, DEFAULT_BANDWIDTH_LIMIT_MBPS)
+            .coerceIn(MIN_BANDWIDTH_LIMIT_MBPS, MAX_BANDWIDTH_LIMIT_MBPS)
         @Synchronized set(value) {
-            val inserted = database.insertWithOnConflict("options", null, ContentValues().apply {
-                put("name", "background")
-                put("value", if (value) 1 else 0)
-            }, SQLiteDatabase.CONFLICT_REPLACE)
-            if (inserted == -1L) throw SQLiteException("Cannot save synchronization settings")
+            require(value in MIN_BANDWIDTH_LIMIT_MBPS..MAX_BANDWIDTH_LIMIT_MBPS)
+            setOption(OPTION_BANDWIDTH_LIMIT_MBPS, value)
         }
+
+    private fun getOption(name: String, defaultValue: Int): Int =
+        database.rawQuery("SELECT value FROM options WHERE name=?", arrayOf(name)).use {
+            if (it.moveToFirst()) it.getInt(0) else defaultValue
+        }
+
+    private fun setOption(name: String, value: Int) {
+        val inserted = database.insertWithOnConflict("options", null, ContentValues().apply {
+            put("name", name)
+            put("value", value)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        if (inserted == -1L) throw SQLiteException("Cannot save synchronization settings")
+    }
 
     fun recoverInterrupted() {
         for (record in list()) {
@@ -169,4 +186,13 @@ internal class SyncRepository(context: Context) {
     private fun decodeEntry(json: JSONObject) = SyncEntry(
         json.getBoolean("directory"), json.getLong("size"), json.getString("digest")
     )
+
+    private companion object {
+        const val OPTION_BACKGROUND = "background"
+        const val OPTION_BLOCK_MOBILE_TWO_WAY = "block_mobile_two_way"
+        const val OPTION_BANDWIDTH_LIMIT_MBPS = "bandwidth_limit_mbps"
+        const val DEFAULT_BANDWIDTH_LIMIT_MBPS = 80
+        const val MIN_BANDWIDTH_LIMIT_MBPS = 0
+        const val MAX_BANDWIDTH_LIMIT_MBPS = 10_000
+    }
 }

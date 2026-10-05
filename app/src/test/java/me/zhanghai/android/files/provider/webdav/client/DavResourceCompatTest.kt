@@ -17,6 +17,9 @@ import okhttp3.ResponseBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okio.Buffer
 import okio.BufferedSource
+import me.zhanghai.android.files.provider.common.NetworkTransferContext
+import me.zhanghai.android.files.provider.common.NetworkTransferControl
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -24,6 +27,69 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DavResourceCompatTest {
+    @Test
+    fun asynchronousUploadRetainsCapturedControlAfterScopeExits() {
+        val total = AtomicInteger()
+        val threadNames = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val control = object : NetworkTransferControl {
+            override fun checkCancelled() = Unit
+            override fun acquire(bytes: Int) { total.addAndGet(bytes); threadNames += Thread.currentThread().name }
+        }
+        val uploaded = AtomicReference<ByteArray?>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            uploaded.set(consumeUpload(chain))
+            response(chain.request(), 201, TrackingResponseBody())
+        }.build()
+        val output = NetworkTransferContext.withControl(control) { resource(client).putCompat() }
+        assertEquals(null, NetworkTransferContext.current)
+        val content = ByteArray(128 * 1024) { it.toByte() }
+        output.use { it.write(content) }
+        assertArrayEquals(content, uploaded.get())
+        assertEquals(content.size, total.get())
+        assertTrue(threadNames.none { it == Thread.currentThread().name })
+    }
+
+    @Test
+    fun downloadControlIsBoundedAndScopeRestoresAfterFailure() {
+        var total = 0
+        val control = object : NetworkTransferControl {
+            override fun checkCancelled() = Unit
+            override fun acquire(bytes: Int) { assertTrue(bytes <= 64 * 1024); total += bytes }
+        }
+        val content = ByteArray(200_000)
+        lateinit var input: java.io.InputStream
+        try {
+            NetworkTransferContext.withControl(control) {
+                input = NetworkTransferContext.wrapInput(content.inputStream())
+                throw IOException("Scope exit")
+            }
+        } catch (_: IOException) { }
+        assertEquals(null, NetworkTransferContext.current)
+        assertArrayEquals(content, input.use { it.readBytes() })
+        assertEquals(content.size, total)
+    }
+
+    @Test
+    fun cancelledPumpUnblocksLargeProducer() {
+        val control = object : NetworkTransferControl {
+            override fun checkCancelled() = Unit
+            override fun acquire(bytes: Int) { throw java.io.InterruptedIOException("Cancelled quota") }
+        }
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            consumeUpload(chain)
+            response(chain.request(), 201, TrackingResponseBody())
+        }.build()
+        val output = NetworkTransferContext.withControl(control) { resource(client).putCompat() }
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val failed = executor.submit<Boolean> {
+                try { output.use { it.write(ByteArray(1_000_000)) }; false }
+                catch (_: IOException) { true }
+            }.get(5, TimeUnit.SECONDS)
+            assertTrue(failed)
+        } finally { executor.shutdownNow() }
+    }
+
     @Test
     fun putClosesResponseAfterSuccessfulUploadAndIsIdempotent() {
         val expectedBytes = byteArrayOf(1, 2, 3, 4)

@@ -6,6 +6,8 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.test.InstrumentationTestCase
 import java.net.InetAddress
@@ -25,12 +27,76 @@ import me.zhanghai.android.files.util.valueCompat
 
 /** Holds the first remote lookup so the notification must precede any scanner progress. */
 class SyncNotificationDeviceTest : InstrumentationTestCase() {
+    fun testMobileDataBlocksBothEntryPointsWithoutRemoteLookupAndRetainsRecovery() {
+        val context = instrumentation.targetContext
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        await("This test requires mobile data on the disposable emulator") {
+            connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        }
+        val server = BlockingLookupServer()
+        val id = UUID.randomUUID().toString()
+        val authority = Authority(Protocol.DAV, "127.0.0.1", server.port, "mobile-$id")
+        val fileSystem = WebDavFileSystemProvider.getOrNewFileSystem(authority)
+        val storage = WebDavServer(null, "Mobile fixture", authority, NoneAuthentication, "")
+        val repository = SyncRepository(context)
+        val previousBackground = repository.backgroundEnabled
+        val previousBlock = SyncManager.blockMobileTwoWay
+        val finished = CountDownLatch(1)
+        var started = false
+        try {
+            onMain { Settings.STORAGES.putValue(Settings.STORAGES.valueCompat + storage) }
+            val task = SyncTask(id, "Mobile fixture", fileSystem.getPath("/left").toUri().toString(),
+                fileSystem.getPath("/right").toUri().toString(), SyncMode.TWO_WAY)
+            repository.insert(SyncRecord(task))
+            repository.insert(SyncRecord(task.copy(id = "$id-recovery"), status = SyncStatus.PAUSED,
+                detail = "recovery_required"))
+            repository.backgroundEnabled = true
+            SyncManager.setBlockMobileTwoWay(true)
+            onMain { SyncManager.refresh() }
+            assertFalse(SyncManager.runManual(id, null) { fail("Blocked work must not be enqueued") })
+            assertFalse(SyncManager.runManual("$id-recovery", null) { fail("Recovery retry must not be enqueued") })
+            val recovery = SyncManager.records.value.single { it.task.id == "$id-recovery" }
+            assertEquals(SyncStatus.PAUSED, recovery.status)
+            assertEquals("recovery_required", recovery.detail)
+            assertTrue(SyncManager.runScheduled { fail("Blocked scheduled work must not run") }.isEmpty())
+            assertEquals("mobile_data", SyncManager.records.value.single { it.task.id == id }.detail)
+            assertFalse("Blocked synchronization must not contact the remote server", server.entered.await(200, TimeUnit.MILLISECONDS))
+            SyncManager.setBlockMobileTwoWay(false)
+            started = SyncManager.runManual(id, null) { finished.countDown() }
+            assertTrue("Opting out must permit the same mobile-data task", started)
+            assertTrue(server.entered.await(10, TimeUnit.SECONDS))
+            server.release.countDown()
+            assertTrue(finished.await(10, TimeUnit.SECONDS))
+        } finally {
+            if (started) onMain { SyncManager.pause(id) }
+            server.close()
+            if (started) finished.await(10, TimeUnit.SECONDS)
+            onMain {
+                SyncManager.deleteTask(id)
+                SyncManager.deleteTask("$id-recovery")
+                Settings.STORAGES.putValue(Settings.STORAGES.valueCompat.filterNot { it.id == storage.id })
+            }
+            SyncManager.setBlockMobileTwoWay(previousBlock)
+            repository.backgroundEnabled = previousBackground
+            repository.close()
+            fileSystem.close()
+        }
+    }
+
     fun testScheduledNotificationDuringRootLookupAndClearedOnFailure() = exercise(manual = false)
+
+    fun testMobileTransitionStopsScheduledSync() = exercise(manual = false, transition = true)
 
     fun testManualNotificationWhileAppIsBackgroundedAndClearedOnPause() = exercise(manual = true)
 
-    private fun exercise(manual: Boolean) {
+    private fun exercise(manual: Boolean, transition: Boolean = false) {
         val context = instrumentation.targetContext
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        await("Notification tests require the emulator's Wi-Fi connection", 30_000) {
+            connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+                ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         assertTrue("Notification permission must be granted on the disposable emulator",
             SyncManager.notificationsAllowed(context))
@@ -83,6 +149,14 @@ class SyncNotificationDeviceTest : InstrumentationTestCase() {
             assertTrue(notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
             assertEquals(SyncNotifications.PROGRESS_CHANNEL, notification.channelId)
             assertNotNull(notification.contentIntent)
+            if (transition) {
+                assertTrue(SyncManager.blockMobileTwoWay)
+                instrumentation.uiAutomation.executeShellCommand("svc wifi disable").close()
+                await("The disposable emulator must switch to cellular data") {
+                    connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+                        ?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+                }
+            }
             if (manual) onMain { SyncManager.pause(id) }
             server.release.countDown()
             if (manual) {
@@ -92,9 +166,16 @@ class SyncNotificationDeviceTest : InstrumentationTestCase() {
                 assertEquals(SyncStatus.PAUSED, SyncManager.records.value.single { it.task.id == id }.status)
             } else {
                 assertTrue("Scheduled run must finish", finished.await(10, TimeUnit.SECONDS))
-                assertEquals(SyncStatus.ERROR, SyncManager.records.value.single { it.task.id == id }.status)
-                assertTrue("Connection errors must retain an attention notification",
-                    manager.activeNotifications.any { it.tag == "sync:$id" })
+                val record = SyncManager.records.value.single { it.task.id == id }
+                if (transition) {
+                    assertEquals(SyncStatus.IDLE, record.status)
+                    assertEquals("mobile_data", record.detail)
+                    assertTrue(SyncManager.logs(id).any { it.event == "MOBILE_DATA_BLOCKED" })
+                } else {
+                    assertEquals(SyncStatus.ERROR, record.status)
+                    assertTrue("Connection errors must retain an attention notification",
+                        manager.activeNotifications.any { it.tag == "sync:$id" })
+                }
             }
             await("Progress notification must disappear when work stops") {
                 manager.activeNotifications.none {
@@ -103,6 +184,13 @@ class SyncNotificationDeviceTest : InstrumentationTestCase() {
             }
             assertTrue("Validation must not mutate the remote folder", server.requestLine.startsWith("PROPFIND "))
         } finally {
+            if (transition) {
+                instrumentation.uiAutomation.executeShellCommand("svc wifi enable").close()
+                await("Restore the emulator's Wi-Fi before the next test", 30_000) {
+                    connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+                        ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                }
+            }
             if (started) onMain { SyncManager.pause(id) }
             server.close()
             if (started && !manual) finished.await(10, TimeUnit.SECONDS)
@@ -119,8 +207,8 @@ class SyncNotificationDeviceTest : InstrumentationTestCase() {
 
     private fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)
 
-    private fun await(message: String, condition: () -> Boolean) {
-        val deadline = SystemClock.elapsedRealtime() + 10_000
+    private fun await(message: String, timeout: Long = 10_000, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeout
         while (!condition() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50)
         assertTrue(message, condition())
     }

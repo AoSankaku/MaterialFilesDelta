@@ -32,6 +32,36 @@ class SyncRepositoryTest {
         assertTrue(repository.backgroundEnabled)
     }
 
+    @Test fun globalSyncOptionsUseLegacyDefaultsAndSurviveReopen() {
+        assertTrue(repository.blockMobileTwoWay)
+        assertEquals(80, repository.bandwidthLimitMbps)
+
+        repository.blockMobileTwoWay = false
+        repository.bandwidthLimitMbps = 0
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+
+        assertFalse(repository.blockMobileTwoWay)
+        assertEquals(0, repository.bandwidthLimitMbps)
+    }
+
+    @Test fun bandwidthLimitAcceptsBoundsAndRejectsOutOfRangeValues() {
+        repository.bandwidthLimitMbps = 0
+        repository.bandwidthLimitMbps = 10_000
+        assertEquals(10_000, repository.bandwidthLimitMbps)
+
+        try {
+            repository.bandwidthLimitMbps = -1
+            fail("Negative bandwidth limit should be rejected")
+        } catch (_: IllegalArgumentException) {
+        }
+        try {
+            repository.bandwidthLimitMbps = 10_001
+            fail("Bandwidth limit over 10000 Mbps should be rejected")
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
     @Test fun interruptedRunRetainsCommittedFileHistoryAndProgress() {
         repository.insert(SyncRecord(task, status = SyncStatus.SYNCING, completed = 1, total = 5))
         val entries = mapOf("photo.jpg" to SyncEntry(false, 12, "digest"))

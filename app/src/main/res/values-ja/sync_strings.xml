@@ -9,6 +9,16 @@
     <string name="sync_title">フォルダー同期</string>
     <string name="sync_background_title">バックグラウンド同期を許可</string>
     <string name="sync_background_help">任意の設定です。Androidの電池やネットワーク設定によって、バックグラウンド処理が遅れたり停止したりすることがあります。同期中は通知が表示されます。</string>
+    <string name="sync_block_mobile_two_way_title">モバイルデータ通信中は双方向同期をブロック</string>
+    <string name="sync_block_mobile_two_way_help">リモートストレージとの双方向同期を、モバイル通信以外の接続まで待機させます。手動実行とバックグラウンド実行の両方が対象です。ローカルフォルダー同士の同期には適用されません。</string>
+    <string name="sync_bandwidth_limit_title">同期の通信速度上限</string>
+    <string name="sync_bandwidth_limit_summary">%1$d Mbps</string>
+    <string name="sync_bandwidth_limit_summary_default">80 Mbps</string>
+    <string name="sync_bandwidth_limit_help">リモート同期の送受信合計を制限します。ファイル内容の確認に使う通信も含みます。0 Mbpsに設定すると速度は無制限です。</string>
+    <string name="sync_bandwidth_limit_dialog_title">通信速度上限を設定</string>
+    <string name="sync_bandwidth_limit_input_hint">Mbps（0 = 無制限）</string>
+    <string name="sync_bandwidth_limit_invalid">0から10000までの整数を入力してください。</string>
+    <string name="sync_global_setting_save_failed">同期設定を保存できませんでした。以前の値に戻しました。</string>
     <string name="sync_notification_settings">通知の設定</string>
     <string name="sync_battery_settings">電池とバックグラウンドの設定</string>
     <string name="sync_intro">端末、リムーバブルストレージ、対応するリモートストレージのフォルダーを同期できます。タスクは定期実行または手動で実行できます。</string>
@@ -44,6 +54,7 @@
     <string name="sync_logging_enabled">ログ：オン</string>
     <string name="sync_logging_disabled">ログ：オフ</string>
     <string name="sync_status_idle">待機中</string>
+    <string name="sync_status_mobile_data">モバイル通信以外の接続待ち</string>
     <string name="sync_status_scanning">フォルダーを確認中…</string>
     <string name="sync_status_syncing">同期中…</string>
     <string name="sync_status_complete">同期完了</string>
@@ -112,8 +123,10 @@
     <string name="sync_interrupted_help">同期は完了前に停止しました。再試行する前に、両方のフォルダーと途中まで完了した転送を確認してください。</string>
     <string name="sync_recovery_help">転送中のファイルを保護するため、同期を一時停止しました。該当フォルダーで元のファイルと、同じ場所にある .materialfiles-sync-*.stage または .backup ファイルを確認・比較し、残す版を復元してください。stage や backup を内容確認なしに削除しないでください。残った .materialfiles-sync-* は、内容を確認し、必要なデータを安全に復元した後にのみ削除してから再試行してください。</string>
     <string name="sync_plan_changed_help">同期中にフォルダーの内容が変わったため、一時停止しました。両方のフォルダーと途中まで反映された変更を確認し、手動で解決してから再試行してください。削除が必要な場合は、新しい削除一覧を確認して承認してください。</string>
+    <string name="sync_mobile_data_help">モバイルデータ通信中のため、双方向同期はブロックされています。Wi-Fiに接続するか、この制限をオフにしてから再試行してください。手動実行とバックグラウンド実行の両方がブロックされます。</string>
     <string name="sync_log_deletion_review">削除確認のため同期を一時停止しました</string>
     <string name="sync_log_recovery_required">同期の復旧が必要です</string>
+    <string name="sync_log_mobile_data_blocked">モバイルデータ通信中の双方向同期をブロックしました</string>
     <string name="sync_notification_block_background">このアプリの通知がブロックされているため、バックグラウンド同期を実行できません。通知設定で許可し、一時停止中のタスクがあれば再開してください。</string>
     <string name="sync_start_failed">同期を開始できませんでした。通知とフォルダーへのアクセスを確認して、再試行してください。</string>
     <string name="sync_side_left">左側</string>

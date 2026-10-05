@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.text.format.DateFormat
 import android.view.LayoutInflater
 import android.view.View
@@ -28,10 +29,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import java.net.URI
 import java.util.Date
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,6 +64,7 @@ class SyncFragment : Fragment() {
     private var awaitingNotificationSettings = false
     private var isSavingTask = false
     private var isChangingBackgroundSetting = false
+    private var isChangingMobileDataSetting = false
 
     private val openDirectoryLauncher = registerForActivityResult(
         FileListActivity.OpenDirectoryContract(), ::onFolderSelected
@@ -125,12 +130,18 @@ class SyncFragment : Fragment() {
         binding.backgroundSwitch.setOnCheckedChangeListener { _, checked ->
             if (!isChangingBackgroundSetting) onBackgroundSettingChanged(checked)
         }
+        binding.blockMobileTwoWaySwitch.setOnCheckedChangeListener { _, checked ->
+            if (!isChangingMobileDataSetting) onBlockMobileTwoWaySettingChanged(checked)
+        }
+        binding.bandwidthLimitButton.setOnClickListener { showBandwidthLimitDialog() }
         binding.backgroundHelpText.setText(
             if (SyncManager.backgroundEnabled && !SyncManager.notificationsAllowed(requireContext()))
                 R.string.sync_notification_block_background else R.string.sync_background_help
         )
         binding.notificationSettingsButton.setOnClickListener { openNotificationSettings() }
         binding.batterySettingsButton.setOnClickListener { openBatterySettings() }
+        setBlockMobileTwoWaySwitch(SyncManager.blockMobileTwoWay)
+        renderBandwidthLimit(SyncManager.bandwidthLimitMbps)
         showTaskForm(formVisible)
         renderSelectedFolders()
         renderSaveState(saveViewModel.state.value)
@@ -149,6 +160,8 @@ class SyncFragment : Fragment() {
         SyncManager.refresh()
         SyncManager.reschedule(requireContext())
         setBackgroundSwitch(SyncManager.backgroundEnabled)
+        setBlockMobileTwoWaySwitch(SyncManager.blockMobileTwoWay)
+        renderBandwidthLimit(SyncManager.bandwidthLimitMbps)
         binding.backgroundHelpText.setText(
             if (SyncManager.backgroundEnabled && !SyncManager.notificationsAllowed(requireContext()))
                 R.string.sync_notification_block_background else R.string.sync_background_help
@@ -345,6 +358,7 @@ class SyncFragment : Fragment() {
         item.statusText.setTextColor(item.statusText.currentTextColor)
         val detailHelp = when (record.status) {
             SyncStatus.CONFLICT, SyncStatus.DELETION_REVIEW -> null
+            SyncStatus.IDLE -> detailHelpMessage(record.detail)
             SyncStatus.PAUSED, SyncStatus.ERROR -> detailHelpMessage(record.detail)
             else -> null
         }
@@ -371,7 +385,10 @@ class SyncFragment : Fragment() {
     }
 
     private fun statusText(record: SyncRecord): String = getString(
-        if (!record.task.enabled && record.status == SyncStatus.PAUSED) R.string.sync_status_schedule_off
+        if (record.detail == "mobile_data" &&
+            (record.status == SyncStatus.IDLE || record.status == SyncStatus.PAUSED))
+            R.string.sync_status_mobile_data
+        else if (!record.task.enabled && record.status == SyncStatus.PAUSED) R.string.sync_status_schedule_off
         else when (record.status) {
             SyncStatus.IDLE -> R.string.sync_status_idle
             SyncStatus.SCANNING -> R.string.sync_status_scanning
@@ -385,6 +402,7 @@ class SyncFragment : Fragment() {
     )
 
     private fun detailHelpMessage(detail: String): Int? = when (detail) {
+        "mobile_data" -> R.string.sync_mobile_data_help
         "recovery_required" -> R.string.sync_recovery_help
         "plan_changed" -> R.string.sync_plan_changed_help
         "interrupted", "cancelled" -> R.string.sync_interrupted_help
@@ -603,6 +621,7 @@ class SyncFragment : Fragment() {
         "DELETION_REVIEW" -> R.string.sync_log_deletion_review
         "ERROR" -> R.string.sync_log_run_error
         "RECOVERY_REQUIRED" -> R.string.sync_log_recovery_required
+        "MOBILE_DATA_BLOCKED" -> R.string.sync_log_mobile_data_blocked
         "COPY_LEFT", "COPY_RIGHT" -> R.string.sync_log_copy
         "CREATE_DIRECTORY_LEFT", "CREATE_DIRECTORY_RIGHT" -> R.string.sync_log_create_directory
         "DELETE_LEFT", "DELETE_RIGHT" -> R.string.sync_log_delete
@@ -673,6 +692,84 @@ class SyncFragment : Fragment() {
         isChangingBackgroundSetting = false
     }
 
+    private fun onBlockMobileTwoWaySettingChanged(enabled: Boolean) {
+        binding.blockMobileTwoWaySwitch.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { SyncManager.setBlockMobileTwoWay(enabled) }
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                if (view != null) {
+                    setBlockMobileTwoWaySwitch(!enabled)
+                    showToast(R.string.sync_global_setting_save_failed)
+                }
+            } finally {
+                if (view != null) binding.blockMobileTwoWaySwitch.isEnabled = true
+            }
+        }
+    }
+
+    private fun setBlockMobileTwoWaySwitch(checked: Boolean) {
+        isChangingMobileDataSetting = true
+        binding.blockMobileTwoWaySwitch.isChecked = checked
+        isChangingMobileDataSetting = false
+    }
+
+    private fun showBandwidthLimitDialog() {
+        val inputLayout = TextInputLayout(requireContext()).apply {
+            hint = getString(R.string.sync_bandwidth_limit_input_hint)
+        }
+        val input = TextInputEditText(inputLayout.context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            setText(SyncManager.bandwidthLimitMbps.toString())
+            setSelection(text?.length ?: 0)
+        }
+        inputLayout.addView(input)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sync_bandwidth_limit_dialog_title)
+            .setView(inputLayout)
+            .setPositiveButton(android.R.string.ok, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val limit = input.text?.toString()?.toIntOrNull()
+                if (limit == null || limit !in MIN_BANDWIDTH_LIMIT_MBPS..MAX_BANDWIDTH_LIMIT_MBPS) {
+                    inputLayout.error = getString(R.string.sync_bandwidth_limit_invalid)
+                    return@setOnClickListener
+                }
+                inputLayout.error = null
+                dialog.dismiss()
+                saveBandwidthLimit(limit)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveBandwidthLimit(limit: Int) {
+        val previousLimit = SyncManager.bandwidthLimitMbps
+        binding.bandwidthLimitButton.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { SyncManager.setBandwidthLimitMbps(limit) }
+                if (view != null) renderBandwidthLimit(limit)
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                if (view != null) {
+                    renderBandwidthLimit(previousLimit)
+                    showToast(R.string.sync_global_setting_save_failed)
+                }
+            } finally {
+                if (view != null) binding.bandwidthLimitButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun renderBandwidthLimit(limit: Int) {
+        binding.bandwidthLimitButton.text = getString(R.string.sync_bandwidth_limit_summary, limit)
+    }
+
     private fun showNotificationSettingsDialog() {
         if (!isAdded) return
         MaterialAlertDialogBuilder(requireContext())
@@ -727,6 +824,8 @@ class SyncFragment : Fragment() {
         private const val STATE_AWAITING_NOTIFICATION_SETTINGS = "sync.awaitingNotificationSettings"
         private const val STATE_FORM_VISIBLE = "sync.formVisible"
         private const val PROGRESS_MAX = 1000
+        private const val MIN_BANDWIDTH_LIMIT_MBPS = 0
+        private const val MAX_BANDWIDTH_LIMIT_MBPS = 10_000
         private val INTERVAL_MINUTES = listOf(15, 30, 60, 120, 360, 720, 1440)
     }
 }

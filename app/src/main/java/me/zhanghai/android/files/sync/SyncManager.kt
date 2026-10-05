@@ -14,6 +14,7 @@ import java8.nio.file.Paths
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import me.zhanghai.android.files.app.application
+import me.zhanghai.android.files.provider.common.NetworkTransferContext
 import java.io.InterruptedIOException
 import java.io.File
 import java.net.URI
@@ -36,6 +37,24 @@ object SyncManager {
     private var initialized = false
 
     val backgroundEnabled: Boolean get() = synchronized(lock) { repository.backgroundEnabled }
+    val blockMobileTwoWay: Boolean get() = synchronized(lock) { repository.blockMobileTwoWay }
+    val bandwidthLimitMbps: Int get() = synchronized(lock) { repository.bandwidthLimitMbps }
+
+    fun setBlockMobileTwoWay(enabled: Boolean) {
+        synchronized(lock) {
+            repository.blockMobileTwoWay = enabled
+            if (enabled) runs.values.forEach { run ->
+                repository.get(run.id)?.let { record ->
+                    if (SyncNetworkPolicy.blocked(application, record.task, true)) run.blockMobileData()
+                }
+            }
+        }
+    }
+
+    fun setBandwidthLimitMbps(limit: Int) {
+        require(limit in 0..10000)
+        synchronized(lock) { repository.bandwidthLimitMbps = limit }
+    }
 
     internal fun initialize() {
         val hasConfiguration = File(application.noBackupFilesDir, "folder-sync.db").isFile
@@ -168,6 +187,12 @@ object SyncManager {
                     record.status !in setOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR))) return false
             if (record.status == SyncStatus.DELETION_REVIEW && approval == null) return false
             if (approval != null && approval != record.pendingPlanFingerprint) return false
+            if (SyncNetworkPolicy.blocked(application, record.task, repository.blockMobileTwoWay)) {
+                // Keep deletion/conflict review intact when no execution has taken place.
+                mutateLocked(id, SyncNetworkPolicy::deferredBeforeStart)
+                if (record.detail != "mobile_data") logLocked(id, "MOBILE_DATA_BLOCKED")
+                return false
+            }
             val run = Run(id, manual)
             runs[id] = run
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,
@@ -183,10 +208,15 @@ object SyncManager {
         var baseline = record.baseline
         var lastProgress = 0L
         var recoveryRequired = false
+        var networkWatch: AutoCloseable? = null
         val callbacks = object : SyncCallbacks {
             override fun checkCancelled() {
                 if (run.cancelled.get() || Thread.currentThread().isInterrupted) throw InterruptedIOException()
                 if (!notificationsAllowed(application) || (!run.manual && !backgroundEnabled)) throw InterruptedIOException()
+                if (run.mobileDataBlocked || SyncNetworkPolicy.blocked(application, record.task, blockMobileTwoWay)) {
+                    run.mobileDataBlocked = true
+                    throw InterruptedIOException()
+                }
             }
             override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) {
                 checkCancelled()
@@ -215,6 +245,16 @@ object SyncManager {
             }
         }
         try {
+            if (record.task.mode == SyncMode.TWO_WAY && SyncNetworkPolicy.usesRemoteStorage(record.task)) {
+                networkWatch = SyncNetworkPolicy.watch(application) {
+                    synchronized(lock) {
+                        if (runs[run.id] === run && run.runnerThread != null &&
+                            SyncNetworkPolicy.blocked(application, record.task, repository.blockMobileTwoWay)) {
+                            run.blockMobileData()
+                        }
+                    }
+                }
+            }
             callbacks.checkCancelled()
             synchronized(lock) {
                 callbacks.checkCancelled()
@@ -224,27 +264,38 @@ object SyncManager {
             }
             // Root validation can wait on a remote server before the scanner reports progress.
             if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
-            val result = SyncRunner.run(Paths.get(URI(record.task.leftUri)), Paths.get(URI(record.task.rightUri)),
-                record.task.mode, baseline, approval, callbacks)
+            val transferControl = SyncBandwidthLimiter({ bandwidthLimitMbps }, callbacks::checkCancelled)
+            val result = NetworkTransferContext.withControl(transferControl) {
+                SyncRunner.run(Paths.get(URI(record.task.leftUri)), Paths.get(URI(record.task.rightUri)),
+                    record.task.mode, baseline, approval, callbacks)
+            }
             recoveryRequired = result.detail == "recovery_required"
             callbacks.onCheckpoint(result.baseline)
             synchronized(lock) {
                 if (run.cancelled.get()) throw InterruptedIOException()
-                mutateLocked(run.id) { it.copy(status = result.status, detail = result.detail,
+                val networkDeferred = run.mobileDataBlocked && SyncNetworkPolicy.canDeferResult(result)
+                mutateLocked(run.id) { it.copy(status = if (networkDeferred) SyncStatus.IDLE else result.status,
+                    detail = if (networkDeferred) "mobile_data" else result.detail,
+                    lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis,
                     initialized = result.status == SyncStatus.COMPLETE || it.initialized,
                     pendingDeletes = if (result.status == SyncStatus.DELETION_REVIEW)
                         result.plan.operations.filter { op -> op.kind == SyncOperationKind.DELETE }
                             .map { op -> "${op.side.name}: ${op.relativePath}" } else emptyList(),
                     pendingPlanFingerprint = if (result.status == SyncStatus.DELETION_REVIEW) result.plan.fingerprint else null,
                     conflicts = result.plan.conflicts) }
-                logLocked(run.id, if (recoveryRequired) "RECOVERY_REQUIRED" else result.status.name)
+                logLocked(run.id, if (recoveryRequired) "RECOVERY_REQUIRED" else if (networkDeferred)
+                    "MOBILE_DATA_BLOCKED" else result.status.name)
             }
             SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
         } catch (_: InterruptedIOException) {
             synchronized(lock) {
-                mutateLocked(run.id) { it.copy(status = if (!recoveryRequired && run.retryAllowed && it.task.enabled)
-                    SyncStatus.IDLE else SyncStatus.PAUSED, detail = if (recoveryRequired) "recovery_required" else "interrupted") }
-                logLocked(run.id, if (recoveryRequired) "RECOVERY_REQUIRED" else "INTERRUPTED")
+                val networkDeferred = run.mobileDataBlocked && !run.cancelled.get() && !recoveryRequired
+                mutateLocked(run.id) { it.copy(status = if (networkDeferred || (!recoveryRequired && run.retryAllowed && it.task.enabled))
+                    SyncStatus.IDLE else SyncStatus.PAUSED, detail = if (recoveryRequired) "recovery_required"
+                    else if (networkDeferred) "mobile_data" else "interrupted",
+                    lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis) }
+                logLocked(run.id, if (recoveryRequired) "RECOVERY_REQUIRED" else if (networkDeferred)
+                    "MOBILE_DATA_BLOCKED" else "INTERRUPTED")
             }
             if (recoveryRequired) SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
         } catch (_: Exception) {
@@ -257,12 +308,15 @@ object SyncManager {
             }
             SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
         } finally {
+            networkWatch?.let { runCatching { it.close() } }
             SyncNotifications.clearProgress(application, run.id)
-            run.runnerThread = null
-            synchronized(lock) { runs.remove(run.id) }
+            synchronized(lock) {
+                run.runnerThread = null
+                runs.remove(run.id)
+                // Serialize retirement with callbacks: an old watch must not interrupt the next run.
+                Thread.interrupted()
+            }
             handler.post(onFinished)
-            // Cancellation of one task must not leak an interrupt into the next queued task.
-            Thread.interrupted()
         }
     }
 
@@ -289,5 +343,10 @@ object SyncManager {
             runnerThread?.interrupt()
         }
         @Volatile var runnerThread: Thread? = null
+        @Volatile var mobileDataBlocked = false
+        fun blockMobileData() {
+            mobileDataBlocked = true
+            runnerThread?.interrupt()
+        }
     }
 }

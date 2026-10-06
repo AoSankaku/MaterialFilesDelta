@@ -4,6 +4,7 @@ package me.zhanghai.android.files.app
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -255,6 +256,33 @@ class StartupRecoveryTest {
         performRecoveryAction(operations, resetBrowsingState = true)
 
         assertEquals(listOf("exit", "reset", "clear", "launch"), events)
+    }
+
+    @Test
+    fun recoveryRetryLaunchesPersistentLauncherBrowsingSession() {
+        val application = RuntimeEnvironment.getApplication()
+        // Exercise the actual Android restart adapter without terminating a process or changing
+        // browsing files. Its private implementation is deliberately kept out of the app API.
+        val constructor = Class.forName(
+            "me.zhanghai.android.files.app.AndroidRecoveryRestartOperations"
+        ).declaredConstructors.single { it.parameterCount == 5 }.apply { isAccessible = true }
+        val operations = constructor.newInstance(
+            application, RecoveryStore(application),
+            application.getSystemService(Context.ACTIVITY_SERVICE),
+            { 0L }, { _: Long -> }
+        ) as RecoveryRestartOperations
+
+        operations.launchStartup()
+
+        val restart = checkNotNull(shadowOf(application).nextStartedActivity)
+        assertEquals(StartupActivity::class.java.name, restart.component!!.className)
+        val fileListIntent = StartupActivity.createFileListIntent(restart, application.packageName)
+        assertTrue(
+            "Recovery retry must open the persistent launcher session",
+            FileListActivity.isLauncherIntent(fileListIntent)
+        )
+        assertTrue(restart.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        assertTrue(restart.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
     }
 
     @Test

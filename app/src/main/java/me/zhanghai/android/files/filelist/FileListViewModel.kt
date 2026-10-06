@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.filelist
 
+import android.os.Parcel
 import android.os.Parcelable
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MediatorLiveData
@@ -25,6 +26,7 @@ import me.zhanghai.android.files.provider.archive.archiveRefresh
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.util.CloseableLiveData
 import me.zhanghai.android.files.util.Stateful
+import me.zhanghai.android.files.util.use
 import me.zhanghai.android.files.util.valueCompat
 import java.io.Closeable
 
@@ -73,24 +75,32 @@ class FileListViewModel : ViewModel() {
         )
     }
 
-    fun restoreState(state: FileListSavedState) {
+    suspend fun restoreState(state: FileListSavedState) {
+        if (hasTrail) return
+        require(state.isValid()) { "Invalid saved browsing state" }
         // Raw browsing is an explicit, transient grant and must never survive restoration.
-        clearRawVaultScopes()
         val restoredPath = state.trailData.currentPath
-        val containingVault = CryptomatorVault.findContainingVault(restoredPath)
-        if (containingVault != null) {
-            trailLiveData.resetTo(containingVault.parent ?: containingVault)
-        } else {
-            trailLiveData.restoreState(state.trailData)
-        }
-        _searchStateLiveData.value = SearchState(state.isSearching, state.searchQuery)
-        recentLayoutState = state.recentLayoutState
-        _recentFilesLiveData.value = state.isShowingRecentFiles
-        isSearchViewExpanded = state.isSearchViewExpanded
-        searchViewQuery = state.searchViewQuery
-        _selectedFilesLiveData.value = fileItemSetOf().apply { addAll(state.selectedFiles) }
-        isStorageAccessRequested = state.isStorageAccessRequested
-        isNotificationPermissionRequested = state.isNotificationPermissionRequested
+        // Restoration only copies state. Metadata and vault routing belong to the list worker,
+        // so an offline remote folder cannot delay or prevent the UI from becoming usable.
+        clearRawVaultScopes()
+        val lockedPath = state.trailData.trail.firstOrNull { it.isLockedCryptomatorPath }
+        val restoredState = if (lockedPath != null) {
+            val path = if (restoredPath.isCryptomatorPath) lockedPath.cryptomatorVaultRoot
+                else restoredPath
+            FileListSavedState(
+                TrailData.of(path), false, "", false, "", fileItemSetOf(),
+                state.isStorageAccessRequested, state.isNotificationPermissionRequested
+            )
+        } else state
+        trailLiveData.restoreState(restoredState.trailData)
+        _searchStateLiveData.value = SearchState(restoredState.isSearching, restoredState.searchQuery)
+        recentLayoutState = restoredState.recentLayoutState
+        _recentFilesLiveData.value = restoredState.isShowingRecentFiles
+        isSearchViewExpanded = restoredState.isSearchViewExpanded
+        searchViewQuery = restoredState.searchViewQuery
+        _selectedFilesLiveData.value = fileItemSetOf().apply { addAll(restoredState.selectedFiles) }
+        isStorageAccessRequested = restoredState.isStorageAccessRequested
+        isNotificationPermissionRequested = restoredState.isNotificationPermissionRequested
     }
 
     fun saveScrollState(layoutState: Parcelable?) {
@@ -99,8 +109,14 @@ class FileListViewModel : ViewModel() {
     }
 
     val pendingState: Parcelable?
-        get() = if (isShowingRecentFiles) recentLayoutState.also { recentLayoutState = null }
-            else trailLiveData.valueCompat.pendingState
+        get() {
+            val state = if (isShowingRecentFiles) {
+                recentLayoutState.also { recentLayoutState = null }
+            } else trailLiveData.valueCompat.pendingState
+            // LayoutManager mutates a restored SavedState. Keep its private copy separate from
+            // the cached pane state and the snapshot being written on the background queue.
+            return state?.copyForLayoutRestore()
+        }
 
     fun navigateTo(lastState: Parcelable, path: Path) {
         if (isShowingRecentFiles) {
@@ -423,4 +439,11 @@ class FileListViewModel : ViewModel() {
             }
         }
     }
+}
+
+@Suppress("DEPRECATION")
+private fun Parcelable.copyForLayoutRestore(): Parcelable = Parcel.obtain().use { parcel ->
+    parcel.writeParcelable(this, 0)
+    parcel.setDataPosition(0)
+    checkNotNull(parcel.readParcelable<Parcelable>(javaClass.classLoader))
 }

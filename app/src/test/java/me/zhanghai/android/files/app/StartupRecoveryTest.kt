@@ -1,0 +1,296 @@
+/* Copyright (c) 2026 Material Files contributors. */
+
+package me.zhanghai.android.files.app
+
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import me.zhanghai.android.files.filelist.FileListActivity
+import me.zhanghai.android.files.filelist.OpenFileActivity
+import me.zhanghai.android.files.storageanalysis.StorageAnalysisActivity
+import me.zhanghai.android.files.viewer.text.TextEditorActivity
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [28])
+class StartupRecoveryTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun requiredInitializerFailureStopsTheRemainder() {
+        val calls = mutableListOf<String>()
+        val failures = mutableListOf<String>()
+        val initializers = listOf(
+            AppInitializer("first", AppInitializerPolicy.OPTIONAL) { calls += "first" },
+            AppInitializer("required", AppInitializerPolicy.REQUIRED) {
+                calls += "required"
+                throw IllegalStateException("secret path")
+            },
+            AppInitializer("must-not-run", AppInitializerPolicy.REQUIRED) {
+                calls += "must-not-run"
+            }
+        )
+
+        val result = runAppInitializers(
+            initializers,
+            onRequiredFailure = { name, _ -> failures += name },
+            onOptionalFailure = { _, _ -> error("No optional initializer should fail") }
+        )
+
+        assertEquals(listOf("first", "required"), calls)
+        assertEquals(listOf("required"), failures)
+        assertEquals("required", result.failedInitializer)
+    }
+
+    @Test
+    fun optionalInitializerFailureDoesNotStopLaterInitializers() {
+        val calls = mutableListOf<String>()
+        val repairs = mutableListOf<String>()
+        val result = runAppInitializers(
+            listOf(
+                AppInitializer("optional", AppInitializerPolicy.OPTIONAL) {
+                    calls += "optional"
+                    throw LinkageError("private value")
+                },
+                AppInitializer("required", AppInitializerPolicy.REQUIRED) { calls += "required" }
+            ),
+            onRequiredFailure = { _, _ -> error("No required initializer should fail") },
+            onOptionalFailure = { name, _ -> repairs += name }
+        )
+
+        assertEquals(listOf("optional", "required"), calls)
+        assertEquals(listOf("optional"), repairs)
+        assertNull(result.failedInitializer)
+    }
+
+    @Test
+    fun recoveryStorePersistsOnlySanitizedBoundedDiagnostics() {
+        val application = RuntimeEnvironment.getApplication()
+        val store = RecoveryStore(application)
+        store.clearFailure()
+        val failure = IllegalStateException("/private/user/file secret-value", IOExceptionLike())
+        failure.stackTrace = arrayOf(StackTraceElement("example.Safe", "start", "Safe.kt", 12))
+
+        store.recordFailure("filesystem/providers", failure)
+
+        val diagnostic = RecoveryStore(application).readFailure()
+        assertNotNull(diagnostic)
+        assertTrue(diagnostic!!.contains("IllegalStateException"))
+        assertTrue(diagnostic.contains("filesystemproviders"))
+        assertFalse(diagnostic.contains("/private/user/file"))
+        assertFalse(diagnostic.contains("secret-value"))
+        assertFalse(diagnostic.contains("private value"))
+        assertTrue(diagnostic.length <= 8 * 1024)
+        store.clearFailure()
+    }
+
+    @Test
+    fun repairNoticeIsConsumedOnceAcrossStoreInstances() {
+        val application = RuntimeEnvironment.getApplication()
+        val firstStore = RecoveryStore(application)
+        firstStore.recordRepair("settings")
+
+        assertTrue(RecoveryStore(application).takeRepairNotice())
+        assertFalse(firstStore.takeRepairNotice())
+    }
+
+    @Test
+    fun concurrentRepairWritersAndConsumersShareOneSerializedNotice() {
+        val application = RuntimeEnvironment.getApplication()
+        val store = RecoveryStore(application)
+        store.takeRepairNotice()
+        store.clearFailure()
+        val writerCount = 12
+        val ready = CountDownLatch(writerCount)
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(writerCount)
+        try {
+            val writers = (0 until writerCount).map { index ->
+                executor.submit {
+                    ready.countDown()
+                    start.await()
+                    val writerStore = RecoveryStore(application)
+                    if (index % 2 == 0) {
+                        writerStore.recordRepair("settings-$index")
+                    } else {
+                        writerStore.recordFailure("startup-$index", IllegalStateException())
+                    }
+                }
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS))
+            start.countDown()
+            writers.forEach { it.get(5, TimeUnit.SECONDS) }
+            assertNotNull(store.readFailure())
+
+            val consumersReady = CountDownLatch(writerCount)
+            val consumersStart = CountDownLatch(1)
+            val consumers = (0 until writerCount).map {
+                executor.submit<Boolean> {
+                    consumersReady.countDown()
+                    consumersStart.await()
+                    RecoveryStore(application).takeRepairNotice()
+                }
+            }
+            assertTrue(consumersReady.await(5, TimeUnit.SECONDS))
+            consumersStart.countDown()
+
+            assertEquals(1, consumers.count { it.get(5, TimeUnit.SECONDS) })
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun uncaughtHandlerRecordsThenDelegatesToPreviousHandler() {
+        val application = RuntimeEnvironment.getApplication()
+        val store = RecoveryStore(application)
+        store.clearFailure()
+        var delegated: Throwable? = null
+        val previous = Thread.UncaughtExceptionHandler { _, throwable -> delegated = throwable }
+        val throwable = IllegalStateException("path/to/private/file")
+
+        StartupRecovery.createUncaughtExceptionHandler(application, previous)
+            .uncaughtException(Thread.currentThread(), throwable)
+
+        assertTrue(delegated === throwable)
+        assertTrue(store.readFailure()!!.contains("IllegalStateException"))
+        assertFalse(store.readFailure()!!.contains("path/to/private/file"))
+        store.clearFailure()
+    }
+
+    @Test
+    fun forwardingLauncherIntentKeepsActionCategoriesFlagsAndExtras() {
+        val source = Intent("example.OPEN")
+            .addCategory(Intent.CATEGORY_DEFAULT)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .setData(android.net.Uri.parse("content://example/tree"))
+            .putExtra("keep", "value")
+
+        val target = StartupActivity.createFileListIntent(source, "example.package")
+
+        assertEquals(source.action, target.action)
+        assertEquals(source.categories, target.categories)
+        assertEquals(source.flags, target.flags)
+        assertEquals(source.data, target.data)
+        assertEquals("value", target.getStringExtra("keep"))
+        assertEquals(FileListActivity::class.java.name, target.component!!.className)
+        assertEquals("example.package", target.component!!.packageName)
+    }
+
+    @Test
+    fun paneResetQuarantinesOnlyTheTwoPaneStateDirectories() {
+        val noBackup = temporaryFolder.newFolder("no-backup")
+        val cache = temporaryFolder.newFolder("cache")
+        val backup = File(noBackup, "recovery-backups/session")
+        val durablePanes = File(noBackup, "file-pane-state")
+        val cachePanes = File(cache, "file-pane-state")
+        val userOwned = File(noBackup, "unrelated-state")
+        File(durablePanes, "pane").apply { parentFile!!.mkdirs(); writeText("saved") }
+        File(cachePanes, "pane").apply { parentFile!!.mkdirs(); writeText("cached") }
+        userOwned.writeText("keep")
+
+        quarantinePaneStateDirectories(noBackup, cache, backup)
+
+        assertFalse(durablePanes.exists())
+        assertFalse(cachePanes.exists())
+        assertEquals("saved", File(backup, "no-backup-pane-state/pane").readText())
+        assertEquals("cached", File(backup, "cache-pane-state/pane").readText())
+        assertEquals("keep", userOwned.readText())
+    }
+
+    @Test
+    fun recoveryRestartStopsBeforeResetAndClearsOnlyAfterResetCompletes() {
+        val events = mutableListOf<String>()
+        val operations = object : RecoveryRestartOperations {
+            override fun terminateMainProcessAndAwait() { events += "exit" }
+            override fun resetBrowsingState() { events += "reset" }
+            override fun clearFailure() { events += "clear" }
+            override fun launchStartup() { events += "launch" }
+        }
+
+        performRecoveryAction(operations, resetBrowsingState = true)
+
+        assertEquals(listOf("exit", "reset", "clear", "launch"), events)
+    }
+
+    @Test
+    fun recoveryActivityIsAFrameworkActivityAndCanRenderWithoutTheAppProvider() {
+        assertEquals(Activity::class.java, RecoveryActivity::class.java.superclass)
+        Robolectric.buildActivity(RecoveryActivity::class.java).setup().use { controller ->
+            assertNotNull(controller.get().window)
+        }
+    }
+
+    @Test
+    fun directOpenFileLaunchWithArchiveDoesNotStartFileJobDuringRecovery() {
+        withRecoveryGate {
+            val application = RuntimeEnvironment.getApplication()
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(Uri.parse("file:///private/recovery-test.zip"), "application/zip")
+
+            Robolectric.buildActivity(OpenFileActivity::class.java, intent).setup().use { controller ->
+                assertTrue(controller.get().isRecoveryRedirected)
+                assertNull(shadowOf(application).getNextStartedService())
+            }
+        }
+    }
+
+    @Test
+    fun textEditorIgnoresSavedFragmentStateWhileRedirectedAndCanBeDestroyed() {
+        withRecoveryGate {
+            Robolectric.buildActivity(TextEditorActivity::class.java, Intent()).create(Bundle()).use {
+                assertTrue(it.get().isRecoveryRedirected)
+                it.destroy()
+            }
+        }
+    }
+
+    @Test
+    fun redirectedStorageAnalysisSurvivesResumeAndDestructionWithoutInitializedModel() {
+        withRecoveryGate {
+            Robolectric.buildActivity(StorageAnalysisActivity::class.java).setup()
+                .pause().stop().apply { get().finish() }.destroy().use {
+                    assertTrue(it.get().isRecoveryRedirected)
+                }
+        }
+    }
+
+    private inline fun <T> withRecoveryGate(block: () -> T): T {
+        val application = RuntimeEnvironment.getApplication()
+        val store = RecoveryStore(application)
+        store.clearFailure()
+        StartupRecovery.initializeGate(application)
+        StartupRecovery.recordRequiredFailure(
+            application, "test", IllegalStateException("private failure details")
+        )
+        try {
+            return block()
+        } finally {
+            store.clearFailure()
+            StartupRecovery.initializeGate(application)
+        }
+    }
+
+    private class IOExceptionLike : RuntimeException("private cause")
+}

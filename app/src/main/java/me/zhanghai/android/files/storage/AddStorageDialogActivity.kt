@@ -14,6 +14,7 @@ import me.zhanghai.android.files.app.AppActivity
 class AddStorageDialogActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
 
         // Calls ensureSubDecor().
         findViewById<View>(android.R.id.content)

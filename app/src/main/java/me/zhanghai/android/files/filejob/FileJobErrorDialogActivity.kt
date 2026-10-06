@@ -19,6 +19,7 @@ class FileJobErrorDialogActivity : AppActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
 
         // Calls ensureSubDecor().
         findViewById<View>(android.R.id.content)
@@ -37,7 +38,7 @@ class FileJobErrorDialogActivity : AppActivity() {
     override fun onDestroy() {
         super.onDestroy()
 
-        if (isFinishing) {
+        if (!isRecoveryRedirected && isFinishing) {
             fragment.onFinish()
         }
     }

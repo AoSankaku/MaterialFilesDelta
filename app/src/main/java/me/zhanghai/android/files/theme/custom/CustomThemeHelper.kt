@@ -11,6 +11,9 @@ import android.content.Context
 import android.os.Bundle
 import androidx.annotation.StyleRes
 import androidx.appcompat.app.AppCompatActivity
+import me.zhanghai.android.files.app.RecoveryActivity
+import me.zhanghai.android.files.app.RecoveryRedirectedActivity
+import me.zhanghai.android.files.app.StartupActivity
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.compat.recreateCompat
 import me.zhanghai.android.files.compat.setThemeCompat
@@ -26,12 +29,16 @@ object CustomThemeHelper {
     fun initialize(application: Application) {
         application.registerActivityLifecycleCallbacks(object : SimpleActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                if (activity is StartupActivity || activity is RecoveryActivity ||
+                    (activity as? RecoveryRedirectedActivity)?.isRecoveryRedirected == true) return
                 check(activityBaseThemes.containsKey(activity)) {
                     "Activity must extend AppActivity: $activity"
                 }
             }
 
             override fun onActivityDestroyed(activity: Activity) {
+                if (activity is StartupActivity || activity is RecoveryActivity ||
+                    (activity as? RecoveryRedirectedActivity)?.isRecoveryRedirected == true) return
                 activityBaseThemes.remove(activity)
             }
         })

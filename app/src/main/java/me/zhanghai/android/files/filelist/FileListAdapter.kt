@@ -19,9 +19,13 @@ import coil.dispose
 import coil.load
 import java8.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import me.zhanghai.android.fastscroll.PopupTextProvider
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.coil.AppIconPackageName
@@ -49,12 +53,22 @@ import me.zhanghai.android.files.util.isMaterial3Theme
 import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.valueCompat
 import java.util.Locale
+import kotlin.coroutines.ContinuationInterceptor
 
 class FileListAdapter(
     private val listener: Listener,
-    scope: CoroutineScope
-) : AnimatedListAdapter<FileItem, FileListAdapter.ViewHolder>(CALLBACK), PopupTextProvider {
+    private val scope: CoroutineScope
+) : AnimatedListAdapter<FileItem, FileListAdapter.ViewHolder>(
+    CALLBACK,
+    scope.coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher
+        ?: Dispatchers.Main.immediate
+), PopupTextProvider {
     private var isSearching = false
+    private var rawFileList: List<FileItem> = emptyList()
+    private var showHiddenFiles = true
+    private var shouldInvalidateDirectoryContents = false
+    private var latestInputGeneration = 0L
+    private var onListCommitted: ((List<FileItem>) -> Unit)? = null
     var isShowingRecentFiles: Boolean = false
         set(value) {
             if (field == value) return
@@ -68,7 +82,11 @@ class FileListAdapter(
         set(value) {
             _viewType = value
             // Recreate holders for the new layout, preserving recent/search result order.
-            super.replace(list, true)
+            val positions = filePositionMap
+            replaceSynchronously(list, true) { newList ->
+                filePositionMap = if (newList.isEmpty()) emptyMap() else positions
+            }
+            submitLatestInput()
         }
 
     private lateinit var _sortOptions: FileSortOptions
@@ -77,9 +95,8 @@ class FileListAdapter(
         set(value) {
             _sortOptions = value
             if (!isSearching) {
-                val sortedList = list.sortedWith(value.createComparator())
-                super.replace(sortedList, true)
-                rebuildFilePositionMap()
+                clearDisplayedList()
+                submitLatestInput()
             }
         }
 
@@ -91,7 +108,7 @@ class FileListAdapter(
 
     private val selectedFiles = fileItemSetOf()
 
-    private val filePositionMap = mutableMapOf<Path, Int>()
+    private var filePositionMap: Map<Path, Int> = emptyMap()
 
     private val directoryContentsLoader = DirectoryContentsLoader(scope) { path ->
         filePositionMap[path]?.let { notifyItemChanged(it, PAYLOAD_DIRECTORY_CONTENTS_CHANGED) }
@@ -206,10 +223,17 @@ class FileListAdapter(
     }
 
     override fun clear() {
-        directoryContentsLoader.clear()
-        super.clear()
+        ++latestInputGeneration
+        rawFileList = emptyList()
+        shouldInvalidateDirectoryContents = false
+        onListCommitted = null
+        clearDisplayedList()
+    }
 
-        rebuildFilePositionMap()
+    private fun clearDisplayedList() {
+        directoryContentsLoader.clear()
+        filePositionMap = emptyMap()
+        super.clear()
     }
 
     @Deprecated("", ReplaceWith("replaceListAndSearching(list, searching)"))
@@ -217,36 +241,94 @@ class FileListAdapter(
         throw UnsupportedOperationException()
     }
 
-    fun replaceListAndIsSearching(list: List<FileItem>, isSearching: Boolean) {
+    fun replaceListAndIsSearching(
+        list: List<FileItem>,
+        isSearching: Boolean,
+        showHiddenFiles: Boolean = true,
+        invalidateDirectoryContents: Boolean = false,
+        onCommitted: (List<FileItem>) -> Unit = {}
+    ): Job {
         val clear = this.isSearching != isSearching
         this.isSearching = isSearching
-        if (clear) {
-            directoryContentsLoader.clear()
-        }
-        directoryContentsLoader.retain(
-            list.filter { it.attributes.isDirectory }.mapTo(mutableSetOf()) { it.path }
-        )
-        val sortedList = if (!isSearching) list.sortedWith(sortOptions.createComparator()) else list
-        super.replace(sortedList, clear)
-        rebuildFilePositionMap()
+        rawFileList = list
+        this.showHiddenFiles = showHiddenFiles
+        shouldInvalidateDirectoryContents = invalidateDirectoryContents
+        onListCommitted = onCommitted
+        if (clear) clearDisplayedList()
+        return submitLatestInput()
     }
 
     fun invalidateDirectoryContents() {
         directoryContentsLoader.clear()
-        for (index in 0..<itemCount) {
-            if (getItem(index).attributes.isDirectory) {
-                notifyItemChanged(index, PAYLOAD_DIRECTORY_CONTENTS_CHANGED)
-            }
-        }
+        notifyItemRangeChanged(0, itemCount, PAYLOAD_DIRECTORY_CONTENTS_CHANGED)
     }
 
-    private fun rebuildFilePositionMap() {
-        filePositionMap.clear()
-        for (index in 0..<itemCount) {
-            val file = getItem(index)
-            filePositionMap[file.path] = index
+    private fun submitLatestInput(): Job {
+        val rawFileList = rawFileList
+        val showHiddenFiles = showHiddenFiles
+        val isSearching = isSearching
+        val invalidateDirectoryContents = shouldInvalidateDirectoryContents
+        val requestGeneration = ++latestInputGeneration
+        val onCommitted = onListCommitted
+        val comparator = if (!isSearching && this::_sortOptions.isInitialized) {
+            sortOptions.createComparator()
+        } else {
+            null
         }
+        var preparedList: PreparedList? = null
+        return submitList(
+            scope = scope,
+            prepare = {
+                val workerContext = currentCoroutineContext()
+                val visibleFiles = if (showHiddenFiles) rawFileList else {
+                    rawFileList.filter {
+                        workerContext.ensureActive()
+                        showHiddenFiles || !it.isHidden
+                    }
+                }
+                val workerComparator = comparator?.let { delegate ->
+                    Comparator<FileItem> { first, second ->
+                        workerContext.ensureActive()
+                        delegate.compare(first, second)
+                    }
+                }
+                val sortedFiles = if (workerComparator == null) visibleFiles else {
+                    visibleFiles.sortedWith(workerComparator)
+                }
+                val directoryPaths = mutableSetOf<Path>()
+                val positions = HashMap<Path, Int>(sortedFiles.size)
+                for ((index, file) in sortedFiles.withIndex()) {
+                    workerContext.ensureActive()
+                    if (file.attributes.isDirectory) directoryPaths.add(file.path)
+                    positions[file.path] = index
+                }
+                PreparedList(sortedFiles, directoryPaths, positions).also { preparedList = it }
+                    .files
+            },
+            beforeDispatch = {
+                val prepared = checkNotNull(preparedList)
+                if (invalidateDirectoryContents) directoryContentsLoader.clear()
+                filePositionMap = prepared.positions
+                directoryContentsLoader.retain(prepared.directoryPaths)
+            },
+            onCommitted = {
+                if (requestGeneration != latestInputGeneration) return@submitList
+                if (invalidateDirectoryContents && it.isNotEmpty()) {
+                    notifyItemRangeChanged(0, it.size, PAYLOAD_DIRECTORY_CONTENTS_CHANGED)
+                }
+                if (requestGeneration == latestInputGeneration) onCommitted?.invoke(it)
+                if (requestGeneration == latestInputGeneration) {
+                    shouldInvalidateDirectoryContents = false
+                }
+            }
+        )
     }
+
+    private data class PreparedList(
+        val files: List<FileItem>,
+        val directoryPaths: Set<Path>,
+        val positions: Map<Path, Int>
+    )
 
     override fun getItemViewType(position: Int): Int = viewType.ordinal
 
@@ -410,8 +492,7 @@ class FileListAdapter(
         menu.findItem(R.id.action_delete).isVisible = !isReadOnly
         menu.findItem(R.id.action_rename).isVisible = !isShowingRecentFiles && !isReadOnly
         menu.findItem(R.id.action_encrypt_folder).isVisible = !isReadOnly && isDirectory &&
-            !file.isCryptomatorVault && CryptomatorCreateActivity.isSupported(path) &&
-            path.parent?.let { CryptomatorCreateActivity.isSupported(it) } == true
+            !file.isCryptomatorVault && file.canEncrypt
         menu.findItem(R.id.action_extract).isVisible = file.isArchiveFile
         menu.findItem(R.id.action_archive).isVisible = !isShowingRecentFiles && !isArchivePath
         menu.findItem(R.id.action_open_with).isVisible = !file.isCryptomatorVault

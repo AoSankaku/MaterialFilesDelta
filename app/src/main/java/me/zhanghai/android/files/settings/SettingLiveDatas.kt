@@ -232,8 +232,12 @@ class EnumSettingLiveData<E : Enum<*>?>(
         key: String,
         defaultValue: E
     ): E {
-        val valueOrdinal = sharedPreferences.getString(key, null)?.toInt() ?: return defaultValue
-        return if (valueOrdinal in enumValues.indices) enumValues[valueOrdinal] else defaultValue
+        val valueString = sharedPreferences.getString(key, null) ?: return defaultValue
+        val valueOrdinal = valueString.toInt()
+        if (valueOrdinal !in enumValues.indices) {
+            throw IllegalArgumentException("Invalid stored setting")
+        }
+        return enumValues[valueOrdinal]
     }
 
     override fun putValue(sharedPreferences: SharedPreferences, key: String, value: E) {
@@ -265,7 +269,10 @@ class ResourceIdSettingLiveData(
     ): Int {
         val valueString = sharedPreferences.getString(key, null) ?: return defaultValue
         val value = application.resources.getIdentifier(valueString, null, application.packageName)
-        return if (value != 0) value else defaultValue
+        if (value == 0) {
+            throw IllegalArgumentException("Invalid stored setting")
+        }
+        return value
     }
 
     override fun putValue(sharedPreferences: SharedPreferences, key: String, @AnyRes value: Int) {
@@ -277,9 +284,15 @@ class ParcelValueSettingLiveData<T>(
     nameSuffix: String?,
     @StringRes keyRes: Int,
     keySuffix: String?,
-    private val defaultValue: T
+    private val defaultValue: T,
+    private val isValidValue: (Any?) -> Boolean = { true }
 ) : SettingLiveData<T>(nameSuffix, keyRes, keySuffix, 0) {
     constructor(@StringRes keyRes: Int, defaultValue: T) : this(null, keyRes, null, defaultValue)
+    constructor(
+        @StringRes keyRes: Int,
+        defaultValue: T,
+        isValidValue: (Any?) -> Boolean
+    ) : this(null, keyRes, null, defaultValue, isValidValue)
 
     init {
         init()
@@ -291,13 +304,16 @@ class ParcelValueSettingLiveData<T>(
         sharedPreferences: SharedPreferences,
         key: String,
         defaultValue: T
-    ): T =
-        try {
-            sharedPreferences.getString(key, null)?.asBase64()?.toParcelValue()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        } ?: defaultValue
+    ): T {
+        val value = sharedPreferences.getString(key, null) ?: return defaultValue
+        return value.asBase64().toParcelValue()
+    }
+
+    override fun validateValue(value: T) {
+        if (!isValidValue(value)) {
+            throw IllegalArgumentException("Invalid stored setting")
+        }
+    }
 
     override fun putValue(sharedPreferences: SharedPreferences, key: String, value: T) {
         sharedPreferences.edit { putString(key, value?.toParcelBase64()?.value) }
@@ -305,11 +321,18 @@ class ParcelValueSettingLiveData<T>(
 
     private fun Base64.toParcelValue(): T {
         val bytes = toByteArray()
+        if (bytes.size < Int.SIZE_BYTES) {
+            throw IllegalArgumentException("Invalid stored setting")
+        }
         return Parcel.obtain().use { parcel ->
             parcel.unmarshall(bytes, 0, bytes.size)
             parcel.setDataPosition(0)
             @Suppress("UNCHECKED_CAST")
-            parcel.readValue(appClassLoader) as T
+            val value = parcel.readValue(appClassLoader) as T
+            if (parcel.dataAvail() != 0) {
+                throw IllegalArgumentException("Invalid stored setting")
+            }
+            value
         }
     }
 

@@ -16,7 +16,19 @@ lateinit var application: Application private set
 class AppProvider : ContentProvider() {
     override fun onCreate(): Boolean {
         application = context as Application
-        appInitializers.forEach { it() }
+        StartupRecovery.installUncaughtExceptionHandler(application)
+        StartupRecovery.initializeGate(application)
+        if (!StartupRecovery.shouldRecover) {
+            runAppInitializers(
+                appInitializers,
+                onRequiredFailure = { component, throwable ->
+                    StartupRecovery.recordRequiredFailure(application, component, throwable)
+                },
+                onOptionalFailure = { component, throwable ->
+                    StartupRecovery.recordRepair(application, component, throwable)
+                }
+            )
+        }
         return true
     }
 

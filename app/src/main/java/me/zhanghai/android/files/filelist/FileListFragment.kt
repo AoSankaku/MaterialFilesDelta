@@ -61,6 +61,7 @@ import java8.nio.file.Paths
 import kotlin.math.roundToInt
 import kotlinx.parcelize.Parcelize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -76,6 +77,7 @@ import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.app.application
+import me.zhanghai.android.files.app.RecoveryStore
 import me.zhanghai.android.files.app.clipboardManager
 import me.zhanghai.android.files.compat.checkSelfPermissionCompat
 import me.zhanghai.android.files.compat.setGroupDividerEnabledCompat
@@ -191,7 +193,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     )
 
     private val args by args<Args>()
-    private val argsPath by lazy { args.intent.extraPath }
+    private val argsPath by lazy {
+        try {
+            args.intent.extraPath
+        } catch (exception: RuntimeException) {
+            RecoveryStore(requireContext().applicationContext).recordRepair("initial_path", exception)
+            Paths.get("/").also { args.intent.extraPath = it }
+        }
+    }
     internal val originalIntent: Intent
         get() = args.intent
 
@@ -216,11 +225,31 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private lateinit var adapter: FileListAdapter
     private var initialPanePath: Path? = null
+    private var isFileListInitialized = false
+
+    internal val isPaneInitialized: Boolean
+        get() = isFileListInitialized
+
+    private val fallbackCurrentPath: Path by lazy {
+        val intent = args.intent
+        val path = if (intent.action == ACTION_VIEW_DOWNLOADS) {
+            Paths.get(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).path
+            )
+        } else {
+            argsPath ?: Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
+        }
+        if (path.isLockedCryptomatorPath) path.cryptomatorVaultRoot else path
+    }
 
     private var currentVaultRoot: Path? = null
     private var requestedInitialVaultUnlock = false
 
     private fun requireOrdinaryDirectory(): Boolean {
+        if (!isFileListInitialized) {
+            showToast(R.string.loading)
+            return false
+        }
         if (isShowingRecentFiles) {
             showToast(R.string.recent_files_choose_directory)
             return false
@@ -266,11 +295,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
 
         setHasOptionsMenu(true)
-        if (!viewModel.hasTrail) {
-            (activity as? FileListActivity)?.readFileListState(this)?.let {
-                viewModel.restoreState(it)
-            }
-        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -300,6 +324,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onDestroyView() {
+        isFileListInitialized = false
         debouncedSearchRunnable.cancel()
         if (this::layoutManager.isInitialized && viewModel.hasTrail) {
             viewModel.saveScrollState(layoutManager.onSaveInstanceState())
@@ -321,8 +346,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             .also { binding = it }
             .root
 
-    override fun onActivityCreated(savedInstanceState: Bundle?) {
-        super.onActivityCreated(savedInstanceState)
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
 
         navigationFragment = childFragmentManager.findFragmentById(R.id.navigationFragment)
             as? NavigationFragment ?: NavigationFragment().also {
@@ -364,6 +389,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         )
         binding.speedDialView.inflate(R.menu.file_list_speed_dial)
         binding.speedDialView.setOnActionSelectedListener {
+            if (!isFileListInitialized) {
+                showToast(R.string.loading)
+                binding.speedDialView.close()
+                return@setOnActionSelectedListener true
+            }
             when (it.id) {
                 R.id.action_create_file -> showCreateFileDialog()
                 R.id.action_create_directory -> showCreateDirectoryDialog()
@@ -375,6 +405,33 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             true
         }
 
+        setUpPaneGestures()
+        viewLifecycleOwner.lifecycleScope.launch {
+            if (!viewModel.hasTrail) {
+                setListSubtitle(getString(R.string.loading))
+                binding.progress.fadeToVisibilityUnsafe(true)
+                (activity as? FileListActivity)?.readFileListState(this@FileListFragment)?.let {
+                    try {
+                        viewModel.restoreState(it)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (exception: RuntimeException) {
+                        // Keep the pane and its requested folder; only abandon its unusable
+                        // browsing snapshot. A directory/network error is handled by the loader.
+                        (activity as? FileListActivity)?.discardFileListState(this@FileListFragment)
+                        RecoveryStore(requireContext().applicationContext)
+                            .recordRepair("pane_restore", exception)
+                        viewModel.resetTo(fallbackCurrentPath)
+                        viewModel.stopSearching()
+                        viewModel.selectFiles(viewModel.selectedFiles, false)
+                    }
+                }
+            }
+            initializeFileListAfterRestore()
+        }
+    }
+
+    private fun initializeFileListAfterRestore() {
         val viewLifecycleOwner = viewLifecycleOwner
         // Register first so folder navigation and transient UI retain priority over exiting.
         addOnBackPressedCallback(exitOnBackPressedCallback)
@@ -401,7 +458,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.drawerLayout?.let {
             addOnBackPressedCallback(DrawerLayoutOnBackPressedCallback(it))
         }
-
         run {
             var path = argsPath
             val intent = args.intent
@@ -509,19 +565,26 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         Settings.FILE_LIST_SHOW_HIDDEN_FILES.observe(viewLifecycleOwner) {
             onShowHiddenFilesChanged(it)
         }
-        setUpPaneGestures()
+        isFileListInitialized = true
+        if (this::menuBinding.isInitialized) setUpSearchView()
+        updateViewSortMenuItems()
+        updateSelectAllMenuItem()
+        updateShowHiddenFilesMenuItem()
+        requireActivity().invalidateOptionsMenu()
+        if (isResumed) ensurePermissions()
+        (activity as? FileListActivity)?.showRecoveryNotice()
     }
 
     override fun onResume() {
         super.onResume()
         requireActivity().invalidateOptionsMenu()
 
-        if (!viewModel.isNotificationPermissionRequested) {
-            ensureStorageAccess()
-        }
-        if (!viewModel.isStorageAccessRequested) {
-            ensureNotificationPermission()
-        }
+        if (isFileListInitialized) ensurePermissions()
+    }
+
+    private fun ensurePermissions() {
+        if (!viewModel.isNotificationPermissionRequested) ensureStorageAccess()
+        if (!viewModel.isStorageAccessRequested) ensureNotificationPermission()
     }
 
     override fun onStop() {
@@ -536,7 +599,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         menuBinding = MenuBinding.inflate(menu, inflater)
         (menu as? MenuBuilder)?.setOptionalIconsVisible(true)
         menuBinding.viewSortItem.subMenu!!.setGroupDividerEnabledCompat(true)
-        setUpSearchView()
+        if (isFileListInitialized) setUpSearchView()
     }
 
     private fun setUpSearchView() {
@@ -588,6 +651,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun onPrepareOptionsMenu(menu: Menu) {
         super.onPrepareOptionsMenu(menu)
 
+        if (!isFileListInitialized) {
+            for (index in 0..<menu.size()) menu.getItem(index).isVisible = false
+            return
+        }
+
         menu.findItem(R.id.action_lock_vaults).isVisible =
             CryptomatorSessions.hasUnlockedSessions(requireActivity().application)
         listOf(R.id.action_share, R.id.action_copy_path, R.id.action_open_in_terminal, R.id.action_navigate_to,
@@ -604,6 +672,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (!isFileListInitialized && item.itemId !in setOf(
+                android.R.id.home, R.id.action_lock_vaults
+            )) return true
         if (isShowingRecentFiles && item.itemId in listOf(R.id.action_share, R.id.action_copy_path,
                 R.id.action_open_in_terminal, R.id.action_add_bookmark, R.id.action_create_shortcut,
                 R.id.action_navigate_to)) return true
@@ -769,7 +840,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             if (isMissingPanePathFailure(stateful.throwable)) recoverInitialPaneIfNeeded()
             else initialPanePath = null
         }
-        val files = displayedFiles(stateful.value)
+        val files = stateful.value
         val isSearching = viewModel.searchState.isSearching
         if (stateful is Success && (!isSearching || stateful.value.any { it.isCryptomatorVault })) {
             currentVaultRoot = stateful.value.singleOrNull()?.takeIf {
@@ -785,37 +856,49 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             updateBottomToolbar()
         }
-        if (stateful is Success && !isSearching) {
-            adapter.invalidateDirectoryContents()
+        if (files != null) {
+            val hasCommittedFiles = adapter.itemCount > 0
+            binding.swipeRefreshLayout.isRefreshing =
+                stateful is Loading && (hasCommittedFiles || isSearching)
+            val isPreparingInitialList = stateful is Success && !hasCommittedFiles
+            binding.progress.fadeToVisibilityUnsafe(
+                stateful is Loading && !(hasCommittedFiles || isSearching) || isPreparingInitialList
+            )
+            binding.errorText.fadeToVisibilityUnsafe(false)
+            if (stateful is Failure) {
+                setListSubtitle(getString(R.string.error))
+            } else if (stateful is Loading && !isSearching || isPreparingInitialList) {
+                setListSubtitle(getString(R.string.loading))
+            }
+            binding.emptyView.fadeToVisibilityUnsafe(false)
+            updateAdapterFileList(stateful, files)
+        } else {
+            // This resets animation as well.
+            adapter.clear()
+            updateListStateAfterCommit(stateful, emptyList(), isSearching)
         }
-        when {
-            stateful is Failure -> setListSubtitle(getString(R.string.error))
-            stateful is Loading && !isSearching -> setListSubtitle(getString(R.string.loading))
-            else -> setListSubtitle(getSubtitle(files.orEmpty()))
-        }
-        val hasFiles = !files.isNullOrEmpty()
+    }
+
+    private fun updateListStateAfterCommit(
+        stateful: Stateful<List<FileItem>>,
+        visibleFiles: List<FileItem>,
+        isSearching: Boolean
+    ) {
+        val hasFiles = visibleFiles.isNotEmpty()
         binding.swipeRefreshLayout.isRefreshing = stateful is Loading && (hasFiles || isSearching)
         binding.progress.fadeToVisibilityUnsafe(stateful is Loading && !(hasFiles || isSearching))
         binding.errorText.fadeToVisibilityUnsafe(stateful is Failure && !hasFiles)
+        binding.emptyView.fadeToVisibilityUnsafe(stateful is Success && !hasFiles)
+        when {
+            stateful is Failure -> setListSubtitle(getString(R.string.error))
+            stateful is Loading && !isSearching -> setListSubtitle(getString(R.string.loading))
+            else -> setListSubtitle(getSubtitle(visibleFiles))
+        }
         val throwable = (stateful as? Failure)?.throwable
         if (throwable != null) {
             throwable.printStackTrace()
             val error = throwable.toString()
-            if (hasFiles) {
-                showToast(error)
-            } else {
-                binding.errorText.text = error
-            }
-        }
-        binding.emptyView.fadeToVisibilityUnsafe(stateful is Success && !hasFiles)
-        if (files != null) {
-            updateAdapterFileList()
-        } else {
-            // This resets animation as well.
-            adapter.clear()
-        }
-        if (stateful is Success) {
-            viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+            if (hasFiles) showToast(error) else binding.errorText.text = error
         }
     }
 
@@ -877,7 +960,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun updateViewSortMenuItems() {
-        if (!this::menuBinding.isInitialized) {
+        if (!isFileListInitialized || !this::menuBinding.isInitialized) {
             return
         }
         val searchViewExpanded = viewModel.isSearchViewExpanded
@@ -907,6 +990,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun navigateUp() {
+        if (!isFileListInitialized) {
+            showToast(R.string.loading)
+            return
+        }
         collapseSearchView()
         viewModel.navigateUp()
     }
@@ -917,10 +1004,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun refresh() {
+        if (!isFileListInitialized) {
+            showToast(R.string.loading)
+            return
+        }
         viewModel.reload()
     }
 
     private fun setShowHiddenFiles(showHiddenFiles: Boolean) {
+        if (!isFileListInitialized) return
         Settings.FILE_LIST_SHOW_HIDDEN_FILES.putValue(showHiddenFiles)
     }
 
@@ -952,13 +1044,33 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
-    private fun displayedFiles(files: List<FileItem>?): List<FileItem>? =
-        if (Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat) files else files?.filterNot { it.isHidden }
-
-    private fun updateAdapterFileList() {
-        val files = displayedFiles(viewModel.fileListStateful.value) ?: return
+    private fun updateAdapterFileList(stateful: Stateful<List<FileItem>>, files: List<FileItem>) {
         adapter.isShowingRecentFiles = isShowingRecentFiles
-        adapter.replaceListAndIsSearching(files, viewModel.searchState.isSearching || isShowingRecentFiles)
+        val submittedPath = currentPath
+        val submittedSearchState = viewModel.searchState
+        val submittedRecentState = isShowingRecentFiles
+        adapter.replaceListAndIsSearching(
+            files,
+            submittedSearchState.isSearching || submittedRecentState,
+            Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat,
+            invalidateDirectoryContents = stateful is Success && !submittedSearchState.isSearching
+        ) { visibleFiles ->
+            if (currentPath != submittedPath || viewModel.searchState != submittedSearchState ||
+                isShowingRecentFiles != submittedRecentState ||
+                viewModel.fileListStateful !== stateful) return@replaceListAndIsSearching
+            updateListStateAfterCommit(
+                stateful, visibleFiles, submittedSearchState.isSearching
+            )
+            if (stateful is Success) {
+                try {
+                    viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+                } catch (exception: RuntimeException) {
+                    RecoveryStore(requireContext().applicationContext)
+                        .recordRepair("scroll_restore", exception)
+                    (activity as? FileListActivity)?.showRecoveryNotice()
+                }
+            }
+        }
     }
 
     private fun updateShowHiddenFilesMenuItem() {
@@ -987,6 +1099,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun navigateTo(path: Path) {
+        if (!isFileListInitialized) {
+            showToast(R.string.loading)
+            return
+        }
         if (path.isLockedCryptomatorPath) {
             resetLockedVault()
             return
@@ -1872,7 +1988,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override val currentPath: Path
-        get() = viewModel.currentPath
+        get() = viewModel.currentPathLiveData.value ?: fallbackCurrentPath
 
     val supportsPanes: Boolean
         get() = viewModel.pickOptions == null
@@ -1957,11 +2073,19 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     val paneDisplayPath: String get() = if (isShowingRecentFiles) "" else currentPath.toUserFriendlyString()
 
     override fun showRecentFiles() {
+        if (!isFileListInitialized) {
+            showToast(R.string.loading)
+            return
+        }
         collapseSearchView()
         viewModel.showRecentFiles(layoutManager.onSaveInstanceState())
     }
 
     override fun navigateToRoot(path: Path) {
+        if (!isFileListInitialized) {
+            showToast(R.string.loading)
+            return
+        }
         collapseSearchView()
         viewModel.resetTo(path)
     }

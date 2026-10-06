@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recovery_title">Startup recovery</string>
+    <string name="recovery_summary">Material Files could not finish starting. You can retry with your saved browsing state, or reset the current browsing state and try again. Your files are not changed.</string>
+    <string name="recovery_diagnostic_title">Technical details</string>
+    <string name="recovery_retry">Retry</string>
+    <string name="recovery_reset_browsing_state">Reset browsing state and retry</string>
+    <string name="recovery_waiting">Closing the previous app session…</string>
+    <string name="recovery_action_failed">Recovery could not finish. Your saved report is still available; you can try again.</string>
+    <string name="recovery_notice_title">Recovered from a problem</string>
+    <string name="recovery_notice_message">There was a problem loading saved settings, pane state, or a feature. Material Files recovered where possible and continued starting. Your files have not been changed.</string>
+</resources>

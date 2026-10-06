@@ -22,6 +22,9 @@ abstract class SettingLiveData<T>(
 ) : LiveData<T>(), OnSharedPreferenceChangeListener {
     private val sharedPreferences = getSharedPreferences(nameSuffix)
     private val key = getKey(keyRes, keySuffix)
+    private val preferencesName = nameSuffix?.let {
+        "${PreferenceManagerCompat.getDefaultSharedPreferencesName(application)}_$it"
+    } ?: PreferenceManagerCompat.getDefaultSharedPreferencesName(application)
     private var defaultValue: T? = null
 
     constructor(@StringRes keyRes: Int, @AnyRes defaultValueRes: Int) : this(
@@ -54,8 +57,24 @@ abstract class SettingLiveData<T>(
 
     private fun loadValue() {
         @Suppress("UNCHECKED_CAST")
-        value = getValue(sharedPreferences, key, defaultValue as T)
+        val defaultValue = defaultValue as T
+        val newValue = if (!sharedPreferences.contains(key)) {
+            defaultValue
+        } else {
+            try {
+                getValue(sharedPreferences, key, defaultValue).also(::validateValue)
+            } catch (e: RuntimeException) {
+                PreferenceRecovery.repair(
+                    application, sharedPreferences, preferencesName, key, e
+                )
+                defaultValue
+            }
+        }
+        // Keep observer emission outside the recovery catch so observer failures remain visible.
+        value = newValue
     }
+
+    protected open fun validateValue(value: T) {}
 
     protected abstract fun getValue(
         sharedPreferences: SharedPreferences,
@@ -65,7 +84,12 @@ abstract class SettingLiveData<T>(
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences, key: String?) {
         if (key == this.key) {
-            loadValue()
+            if (PreferenceRecovery.isRepairing(sharedPreferences, key)) {
+                @Suppress("UNCHECKED_CAST")
+                value = defaultValue as T
+            } else {
+                loadValue()
+            }
         }
     }
 

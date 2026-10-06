@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.MimeType
@@ -37,16 +38,16 @@ class FileListAdapterViewTypeTest {
     }
 
     @Test
-    fun recentFilesCanSwitchBothLayoutsWithoutLosingNewestFirstOrder() {
+    fun recentFilesCanSwitchBothLayoutsWithoutLosingNewestFirstOrder() = runBlocking {
         verifyPresortedViewTypeChanges(recentFiles = true)
     }
 
     @Test
-    fun searchResultsCanSwitchBothLayoutsWithoutLosingResultOrder() {
+    fun searchResultsCanSwitchBothLayoutsWithoutLosingResultOrder() = runBlocking {
         verifyPresortedViewTypeChanges(recentFiles = false)
     }
 
-    private fun verifyPresortedViewTypeChanges(recentFiles: Boolean) {
+    private suspend fun verifyPresortedViewTypeChanges(recentFiles: Boolean) {
         val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
         val adapter = FileListAdapter(mock(FileListAdapter.Listener::class.java), scope)
         try {
@@ -56,7 +57,7 @@ class FileListAdapterViewTypeTest {
             )
             adapter.isShowingRecentFiles = recentFiles
             val files = listOf(file("z-newest.txt"), file("a-older.txt"))
-            adapter.replaceListAndIsSearching(files, isSearching = true)
+            adapter.replaceListAndIsSearching(files, isSearching = true).join()
             val changes = LayoutChanges()
             adapter.registerAdapterDataObserver(changes)
 

@@ -63,6 +63,7 @@ class StorageAnalysisActivity : AppActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
         setContentView(R.layout.storage_analysis_activity)
         model = ViewModelProvider(this)[StorageAnalysisViewModel::class.java]
         storages = availableAnalysisStorages(this)
@@ -82,6 +83,7 @@ class StorageAnalysisActivity : AppActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isRecoveryRedirected) return
         val state = model.state.value
         render(state)
         if (state.applications?.permissionRequired == true && hasUsageAccess()) {
@@ -90,7 +92,7 @@ class StorageAnalysisActivity : AppActivity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing) model.cancel()
+        if (!isRecoveryRedirected && isFinishing) model.cancel()
         super.onDestroy()
     }
 

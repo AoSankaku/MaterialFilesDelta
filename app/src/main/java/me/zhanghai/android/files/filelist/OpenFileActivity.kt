@@ -24,6 +24,7 @@ import me.zhanghai.android.files.util.startActivitySafe
 class OpenFileActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
 
         val intent = intent
         val path = intent.extraPath

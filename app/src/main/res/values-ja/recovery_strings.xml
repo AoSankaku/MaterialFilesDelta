@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recovery_title">起動時の復旧</string>
+    <string name="recovery_summary">Material Filesを起動できませんでした。保存した閲覧状態で再試行するか、現在の閲覧状態をリセットして再試行できます。ファイル自体は変更されません。</string>
+    <string name="recovery_diagnostic_title">技術情報</string>
+    <string name="recovery_retry">再試行</string>
+    <string name="recovery_reset_browsing_state">閲覧状態をリセットして再試行</string>
+    <string name="recovery_waiting">前回のアプリセッションを終了しています…</string>
+    <string name="recovery_action_failed">復旧を完了できませんでした。診断情報は保持されています。もう一度お試しください。</string>
+    <string name="recovery_notice_title">問題から復旧しました</string>
+    <string name="recovery_notice_message">保存設定やペインの表示状態、一部の機能の読み込み中に問題がありました。可能な範囲で復旧し、アプリの起動を続けました。ファイル自体は変更していません。</string>
+</resources>

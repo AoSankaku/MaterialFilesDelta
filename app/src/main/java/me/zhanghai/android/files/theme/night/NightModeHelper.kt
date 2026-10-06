@@ -12,6 +12,9 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.app.AppCompatDelegateCompat
+import me.zhanghai.android.files.app.RecoveryActivity
+import me.zhanghai.android.files.app.RecoveryRedirectedActivity
+import me.zhanghai.android.files.app.StartupActivity
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.SimpleActivityLifecycleCallbacks
@@ -27,10 +30,14 @@ object NightModeHelper {
     fun initialize(application: Application) {
         application.registerActivityLifecycleCallbacks(object : SimpleActivityLifecycleCallbacks {
                 override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                    if (activity is StartupActivity || activity is RecoveryActivity ||
+                        (activity as? RecoveryRedirectedActivity)?.isRecoveryRedirected == true) return
                     check(activity in activities) { "Activity must extend AppActivity: $activity" }
                 }
 
                 override fun onActivityDestroyed(activity: Activity) {
+                    if (activity is StartupActivity || activity is RecoveryActivity ||
+                        (activity as? RecoveryRedirectedActivity)?.isRecoveryRedirected == true) return
                     activities -= activity as AppCompatActivity
                 }
             })

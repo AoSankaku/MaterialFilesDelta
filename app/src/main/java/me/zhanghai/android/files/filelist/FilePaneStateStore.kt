@@ -14,6 +14,8 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java8.nio.file.Paths
+import me.zhanghai.android.files.app.RecoveryStore
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.app.appClassLoader
@@ -54,7 +56,8 @@ internal class FilePaneDescriptor(
 /** Stores multi-pane state outside Android's activity-state Bundle. */
 internal class FilePaneStateStore internal constructor(
     private val root: File,
-    private val legacyRoot: File? = null
+    private val legacyRoot: File? = null,
+    private val onRecovery: (Throwable?) -> Unit = {}
 ) {
 
     constructor(context: Context) : this(context, true)
@@ -62,7 +65,8 @@ internal class FilePaneStateStore internal constructor(
     constructor(context: Context, durable: Boolean) : this(
         if (durable) File(context.noBackupFilesDir, DIRECTORY_NAME)
         else File(context.cacheDir, DIRECTORY_NAME),
-        if (durable) File(context.cacheDir, DIRECTORY_NAME) else null
+        if (durable) File(context.cacheDir, DIRECTORY_NAME) else null,
+        { RecoveryStore(context.applicationContext).recordRepair("pane_state", it) }
     )
 
     fun readSession(sessionId: String): FilePaneSession? {
@@ -74,14 +78,32 @@ internal class FilePaneStateStore internal constructor(
         return try {
             val session = read<FilePaneSession>(file) ?: return null
             if (!session.isValid()) {
-                Log.w(TAG, "Ignoring invalid pane session")
+                recover(file, IllegalArgumentException("Invalid pane session"))
                 null
             } else {
-                session
+                var repaired = false
+                val panes = session.panes.map { pane ->
+                    try {
+                        // Reconstruct a path only; do not stat an offline server or missing folder.
+                        pane.intent.extraPath
+                        pane
+                    } catch (exception: RuntimeException) {
+                        repaired = true
+                        FilePaneDescriptor(
+                            pane.id, Intent(pane.intent).apply { extraPath = Paths.get("/") },
+                            path = "/"
+                        )
+                    }
+                }
+                if (!repaired) session else {
+                    recover(file, IllegalArgumentException("Invalid pane path"))
+                    FilePaneSession(panes, session.selectedId, session.nextId, session.version)
+                        .also { write(file, it) }
+                }
             }
         } catch (exception: RuntimeException) {
             // Parceler lists erase their element type; malformed entries can fail when validated.
-            Log.w(TAG, "Failed to validate pane session", exception)
+            recover(file, exception)
             null
         }
     }
@@ -92,7 +114,15 @@ internal class FilePaneStateStore internal constructor(
             return
         }
         val safeSession = FilePaneSession(panes = session.panes.map { pane ->
-            val path = pane.intent.extraPath
+            val path = try {
+                pane.intent.extraPath
+            } catch (exception: RuntimeException) {
+                // Incoming intents may not have passed through the persisted-session reader.
+                onRecovery(exception)
+                return@map FilePaneDescriptor(
+                    pane.id, Intent(pane.intent).apply { extraPath = Paths.get("/") }, path = "/"
+                )
+            }
             if (path?.isCryptomatorPath == true) {
                 val root = path.cryptomatorVaultRoot
                 FilePaneDescriptor(pane.id, intent = FileListActivity.createViewIntent(root), title = root.name,
@@ -110,10 +140,16 @@ internal class FilePaneStateStore internal constructor(
         val file = AtomicFile(File(root, ACTIVE_SESSION_FILE_NAME))
         return try {
             val value = file.openRead().use { input ->
+                require(input.available() <= 128) { "Invalid session reference size" }
                 input.readBytes().toString(Charsets.US_ASCII).trim()
             }
-            value.takeIf(::isValidSessionId)
+            value.takeIf(::isValidSessionId).also {
+                if (it == null) recover(file.baseFile, IllegalArgumentException("Invalid session reference"))
+            }
         } catch (_: IOException) {
+            null
+        } catch (exception: RuntimeException) {
+            recover(file.baseFile, exception)
             null
         }
     }
@@ -141,11 +177,29 @@ internal class FilePaneStateStore internal constructor(
 
     fun readPaneState(sessionId: String, paneId: Long): FileListSavedState? {
         val file = paneStateFile(sessionId, paneId) ?: return null
-        val state = read<FileListSavedState>(file)
-            ?: legacyPaneStateFile(sessionId, paneId)?.let { read<FileListSavedState>(it) }
+        val state = readPaneState(file)
+            ?: legacyPaneStateFile(sessionId, paneId)?.let { readPaneState(it) }
             ?: return null
         touchSessionDirectory(sessionId)
         return state
+    }
+
+    private fun readPaneState(file: File): FileListSavedState? {
+        val state = read<FileListSavedState>(file) ?: return null
+        return try {
+            if (state.isValid()) state else {
+                recover(file, IllegalArgumentException("Invalid browsing state"))
+                null
+            }
+        } catch (exception: RuntimeException) {
+            recover(file, exception)
+            null
+        }
+    }
+
+    fun quarantinePaneState(sessionId: String, paneId: Long) {
+        paneStateFile(sessionId, paneId)?.let(::quarantine)
+        legacyPaneStateFile(sessionId, paneId)?.let(::quarantine)
     }
 
     fun writePaneState(sessionId: String, paneId: Long, state: FileListSavedState) {
@@ -225,20 +279,48 @@ internal class FilePaneStateStore internal constructor(
     private inline fun <reified T : Parcelable> read(file: File): T? {
         val atomicFile = AtomicFile(file)
         return try {
-            val bytes = atomicFile.openRead().use { it.readBytes() }
+            val bytes = atomicFile.openRead().use {
+                require(it.available() <= MAX_STATE_BYTES) { "Pane state is too large" }
+                it.readBytes()
+            }
             Parcel.obtain().use { parcel ->
                 parcel.unmarshall(bytes, 0, bytes.size)
                 parcel.setDataPosition(0)
-                parcel.readParcelable<Parcelable>(appClassLoader) as? T
+                parcel.readParcelable<Parcelable>(appClassLoader).let { value ->
+                    require(value is T) { "Invalid pane state type" }
+                    value
+                }
             }
         } catch (exception: IOException) {
             if (file.exists() || File(file.path + ".bak").exists()) {
-                Log.w(TAG, "Failed to read pane state", exception)
+                // A storage error is not evidence of corrupted data. Keep the original for retry.
+                Log.w(TAG, "Failed to read pane state (${exception.javaClass.simpleName})")
+                onRecovery(exception)
             }
             null
         } catch (exception: RuntimeException) {
-            Log.w(TAG, "Failed to decode pane state", exception)
+            recover(file, exception)
             null
+        }
+    }
+
+    private fun recover(file: File, exception: RuntimeException) {
+        Log.w(TAG, "Recovered invalid pane state (${exception.javaClass.simpleName})")
+        try {
+            quarantine(file)
+        } catch (backupException: RuntimeException) {
+            Log.w(TAG, "Could not back up pane state (${backupException.javaClass.simpleName})")
+        }
+        onRecovery(exception)
+    }
+
+    private fun quarantine(file: File) {
+        val backupDirectory = File(root, "recovered")
+        if (!backupDirectory.isDirectory && !backupDirectory.mkdirs()) return
+        val token = UUID.randomUUID().toString()
+        for (suffix in listOf("", ".bak", ".new")) {
+            val source = File(file.path + suffix)
+            if (source.exists()) source.renameTo(File(backupDirectory, "$token-${file.name}$suffix"))
         }
     }
 
@@ -272,6 +354,7 @@ internal class FilePaneStateStore internal constructor(
         private const val DIRECTORY_NAME = "file-pane-state"
         private const val SESSION_FILE_NAME = "session"
         private const val ACTIVE_SESSION_FILE_NAME = "active-session"
+        private const val MAX_STATE_BYTES = 16 * 1024 * 1024
         private const val SESSION_MAX_AGE_MILLIS = 30L * 24 * 60 * 60 * 1000
 
         fun newSessionId(): String = UUID.randomUUID().toString()

@@ -8,9 +8,14 @@ package me.zhanghai.android.files.ui
 import androidx.recyclerview.widget.AdapterListUpdateCallback
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 
 abstract class ListAdapter<T, VH : RecyclerView.ViewHolder>(
-    callback: DiffUtil.ItemCallback<T>
+    callback: DiffUtil.ItemCallback<T>,
+    private val commitDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
 ) : RecyclerView.Adapter<VH>() {
     private val listDiffer = ListDiffer(AdapterListUpdateCallback(this), callback)
 
@@ -40,4 +45,21 @@ abstract class ListAdapter<T, VH : RecyclerView.ViewHolder>(
     open fun clear() {
         listDiffer.list = emptyList()
     }
+
+    protected open fun replaceSynchronously(
+        list: List<T>,
+        clear: Boolean,
+        beforeDispatch: (List<T>) -> Unit = {}
+    ) {
+        listDiffer.replaceSynchronously(list, clear, beforeDispatch)
+    }
+
+    protected fun submitList(
+        scope: CoroutineScope,
+        prepare: suspend () -> List<T>,
+        beforeDispatch: (List<T>) -> Unit,
+        onCommitted: (List<T>) -> Unit
+    ): Job = listDiffer.submitList(
+        scope, commitDispatcher, prepare, beforeDispatch, onCommitted
+    )
 }

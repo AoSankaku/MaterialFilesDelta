@@ -92,6 +92,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(null)
+        if (isRecoveryRedirected) return
         sessionOwner = CryptomatorSessions.get(application)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -175,7 +176,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
     }
 
     override fun onDestroy() {
-        if (!detachedForPaneReturn) lock(false)
+        if (!isRecoveryRedirected && !detachedForPaneReturn) lock(false)
         importPickerDestination = null
         pendingImportUri = null
         pendingImportDestination = null

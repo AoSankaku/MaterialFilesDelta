@@ -18,6 +18,7 @@ import androidx.fragment.app.commit
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.app.AppActivity
+import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper.OnThemeChangedListener
 import me.zhanghai.android.files.theme.night.NightModeHelper.OnNightModeChangedListener
 import me.zhanghai.android.files.util.BundleParceler
@@ -31,9 +32,14 @@ class SettingsActivity : AppActivity(), OnThemeChangedListener, OnNightModeChang
     private var isRestarting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (StartupRecovery.shouldRecover) {
+            super.onCreate(null)
+            return
+        }
         val args = intent.extras?.getArgsOrNull<Args>()
         val savedInstanceState = savedInstanceState ?: args?.savedInstanceState
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
 
         // Calls ensureSubDecor().
         findViewById<View>(android.R.id.content)

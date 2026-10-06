@@ -9,12 +9,15 @@ import android.os.Handler
 import android.os.Looper
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.util.getAnimation
 
 abstract class AnimatedListAdapter<T, VH : RecyclerView.ViewHolder>(
-    callback: DiffUtil.ItemCallback<T>
-) : ListAdapter<T, VH>(callback) {
+    callback: DiffUtil.ItemCallback<T>,
+    commitDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+) : ListAdapter<T, VH>(callback, commitDispatcher) {
     private var isAnimating = false
 
     private var animationStartOffset = 0
@@ -54,6 +57,15 @@ abstract class AnimatedListAdapter<T, VH : RecyclerView.ViewHolder>(
             resetAnimation()
         }
         super.replace(list, clear)
+    }
+
+    override fun replaceSynchronously(
+        list: List<T>,
+        clear: Boolean,
+        beforeDispatch: (List<T>) -> Unit
+    ) {
+        if (clear) resetAnimation()
+        super.replaceSynchronously(list, clear, beforeDispatch)
     }
 
     override fun clear() {

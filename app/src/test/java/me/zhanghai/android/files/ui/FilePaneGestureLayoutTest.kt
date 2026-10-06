@@ -5,32 +5,58 @@
 
 package me.zhanghai.android.files.ui
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.core.view.GravityCompat
 import androidx.core.graphics.Insets
+import androidx.core.view.GravityCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.drawerlayout.widget.DrawerLayout
+import me.zhanghai.android.files.TestFileSystemProvider
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.spy
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [29])
 class FilePaneGestureLayoutTest {
+    private lateinit var activityController: ActivityController<Activity>
+
+    @Before
+    fun setUp() {
+        TestFileSystemProvider.install()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }
+            .set(null, RuntimeEnvironment.getApplication())
+        activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
+    }
+
+    @After
+    fun tearDown() {
+        activityController.pause().stop().destroy()
+    }
+
     @Test
     fun systemGestureEdgesDoNotStartPaneSwipes() {
-        val (_, leftPane) = newPaneInWindow(left = 0)
-        val (_, rightPane) = newPaneInWindow(left = 400)
+        val root = FrameLayout(activityController.get())
+        val leftPane = addPane(root, left = 0)
+        val rightPane = addPane(root, left = 400)
+        attachWindow(root)
         var classifications = 0
         var previews = 0
         var swipes = 0
@@ -322,21 +348,43 @@ class FilePaneGestureLayoutTest {
     }
 
     private fun newPaneInWindow(left: Int): Pair<FrameLayout, FilePaneGestureLayout> {
-        val root = FrameLayout(context())
-        val layout = newGestureLayout()
+        val root = FrameLayout(activityController.get())
+        val layout = addPane(root, left)
+        attachWindow(root)
+        return root to layout
+    }
+
+    private fun addPane(root: FrameLayout, left: Int): FilePaneGestureLayout {
+        val layout = spy(FilePaneGestureLayout(root.context).apply {
+            gestureRegion = { _, _ -> PaneSwipeRegion.PANE }
+        })
         root.addView(layout, FrameLayout.LayoutParams(400, 600).apply {
             leftMargin = left
         })
+        return layout
+    }
+
+    private fun attachWindow(root: FrameLayout) {
+        val activity = activityController.get()
+        activity.window.setLayout(800, 600)
+        activity.setContentView(root)
+        val decor = activity.window.decorView
+        decor.measure(exactly(800), exactly(600))
+        decor.layout(0, 0, 800, 600)
         root.measure(exactly(800), exactly(600))
         root.layout(0, 0, 800, 600)
         val insets = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.systemGestures(), Insets.of(24, 0, 24, 0))
             .build()
-        layout.dispatchApplyWindowInsets(checkNotNull(insets.toWindowInsets()))
-        return root to layout
+        val platformInsets = checkNotNull(insets.toWindowInsets())
+        // Model the attached window's actual root insets while keeping pane coordinates real.
+        for (index in 0 until root.childCount) {
+            val layout = root.getChildAt(index) as FilePaneGestureLayout
+            doReturn(platformInsets).`when`(layout).rootWindowInsets
+        }
     }
 
-    private fun context(): Context = RuntimeEnvironment.getApplication()
+    private fun context(): Context = activityController.get()
 
     private fun exactly(size: Int) = View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY)
 

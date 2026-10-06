@@ -19,6 +19,8 @@ import android.widget.TextView
 import androidx.annotation.AttrRes
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.DrawableCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.valueCompat
 
@@ -130,7 +132,11 @@ class FilePaneGestureLayout @JvmOverloads constructor(
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val region = gestureRegion?.invoke(event.x, event.y)
+                val region = if (isInSystemBackGestureInset(event.x)) {
+                    null
+                } else {
+                    gestureRegion?.invoke(event.x, event.y)
+                }
                 swipeGesture.begin(event.x, event.y, region)
                 lastReportedDisplacement = null
                 swipeStartTranslationX = if (region == PaneSwipeRegion.PANE) {
@@ -286,6 +292,21 @@ class FilePaneGestureLayout @JvmOverloads constructor(
         if (hasSettledCurrentGesture) return
         hasSettledCurrentGesture = true
         onSwipeCancelled?.invoke() ?: settlePaneContent()
+    }
+
+    private fun isInSystemBackGestureInset(x: Float): Boolean {
+        val windowInsets = ViewCompat.getRootWindowInsets(this) ?: return false
+        val systemGestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures())
+        if (systemGestures.left == 0 && systemGestures.right == 0) return false
+
+        val root = rootView
+        if (root.width == 0) return false
+        val viewLocation = IntArray(2)
+        val rootLocation = IntArray(2)
+        getLocationInWindow(viewLocation)
+        root.getLocationInWindow(rootLocation)
+        val xInRoot = viewLocation[0] + x - rootLocation[0]
+        return xInRoot < systemGestures.left || xInRoot >= root.width - systemGestures.right
     }
 
     private fun animatePaneContent(

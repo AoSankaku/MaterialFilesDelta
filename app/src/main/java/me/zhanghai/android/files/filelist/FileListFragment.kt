@@ -410,6 +410,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
 
         setUpPaneGestures()
+        installExitOnBackPressedCallbackBeforeRestore()
         viewLifecycleOwner.lifecycleScope.launch {
             if (!viewModel.hasTrail) {
                 setListSubtitle(getString(R.string.loading))
@@ -435,10 +436,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
+    private fun installExitOnBackPressedCallbackBeforeRestore() {
+        val isPickerAction = when (args.intent.action) {
+            Intent.ACTION_GET_CONTENT, Intent.ACTION_OPEN_DOCUMENT,
+            Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT_TREE -> true
+            else -> false
+        }
+        exitOnBackPressedCallback.isEnabled = !isPickerAction && !viewModel.isSearchViewExpanded
+        // Register before pane restoration can suspend on disk I/O. Callbacks installed after this
+        // one retain priority for folder navigation and transient UI.
+        addOnBackPressedCallback(exitOnBackPressedCallback)
+    }
+
     private fun initializeFileListAfterRestore() {
         val viewLifecycleOwner = viewLifecycleOwner
-        // Register first so folder navigation and transient UI retain priority over exiting.
-        addOnBackPressedCallback(exitOnBackPressedCallback)
         viewModel.pickOptionsLiveData.observe(viewLifecycleOwner) {
             updateExitOnBackPressedCallback()
         }

@@ -136,6 +136,18 @@ class FileJobService : Service() {
             startJob(DeleteFileJob(paths), context)
         }
 
+        fun trash(paths: List<Path>, context: Context, listener: ((List<Path>) -> Unit)? = null) {
+            startJob(TrashFileJob(paths, listener), context)
+        }
+
+        fun restoreTrash(ids: List<String>, context: Context, listener: (() -> Unit)? = null) {
+            startJob(RestoreTrashFileJob(ids, listener), context)
+        }
+
+        fun deleteTrash(ids: List<String>, context: Context, listener: (() -> Unit)? = null) {
+            startJob(DeleteTrashFileJob(ids, listener), context)
+        }
+
         fun move(sources: List<Path>, targetDirectory: Path, context: Context) {
             startJob(MoveFileJob(sources, targetDirectory), context)
         }

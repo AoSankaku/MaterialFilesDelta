@@ -14,6 +14,7 @@ import java8.nio.file.Path
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.trash.TrashManager
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
@@ -28,22 +29,32 @@ class ConfirmDeleteDialogFragment : AppCompatDialogFragment() {
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         return MaterialAlertDialogBuilder(requireContext(), theme)
-            .setMessage(getString(R.string.image_viewer_delete_message_format, args.path.fileName))
-            .setPositiveButton(android.R.string.ok) { _, _ -> listener.delete(args.path) }
+            .setTitle(if (args.trash) R.string.trash_move else R.string.trash_delete_permanently)
+            .setMessage(if (args.trash) getString(R.string.trash_move_message_format, args.path.fileName)
+                else getString(R.string.trash_permanent_single_message_format, args.path.fileName))
+            .setPositiveButton(if (args.trash) R.string.trash_move else R.string.trash_delete_permanently) {
+                _, _ -> listener.delete(args.path, args.trash)
+            }
             .setNegativeButton(android.R.string.cancel, null)
+            .apply {
+                if (args.trash) setNeutralButton(R.string.trash_delete_permanently) { _, _ ->
+                    show(args.path, requireParentFragment(), permanently = true)
+                }
+            }
             .create()
     }
 
     companion object {
-        fun show(path: Path, fragment: Fragment) {
-            ConfirmDeleteDialogFragment().putArgs(Args(path)).show(fragment)
+        fun show(path: Path, fragment: Fragment, permanently: Boolean = false) {
+            ConfirmDeleteDialogFragment().putArgs(Args(path, !permanently && TrashManager.canTrash(path)))
+                .show(fragment)
         }
     }
 
     @Parcelize
-    class Args(val path: @WriteWith<ParcelableParceler> Path) : ParcelableArgs
+    class Args(val path: @WriteWith<ParcelableParceler> Path, val trash: Boolean) : ParcelableArgs
 
     interface Listener {
-        fun delete(path: Path)
+        fun delete(path: Path, trash: Boolean)
     }
 }

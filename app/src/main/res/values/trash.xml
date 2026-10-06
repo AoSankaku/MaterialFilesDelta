@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trash_title">Trash</string>
+    <string name="trash_move">Move to trash</string>
+    <string name="trash_restore">Restore</string>
+    <string name="trash_delete_permanently">Delete permanently</string>
+    <string name="trash_empty_action">Empty trash</string>
+    <string name="trash_empty">Trash is empty</string>
+    <string name="trash_help">Deleted files stay here until you delete them permanently. Files in trash still use storage space.</string>
+    <string name="trash_move_message_format">Move %1$s to trash? You can restore it later.</string>
+    <string name="trash_move_multiple_message_format">Move %1$d items to trash? You can restore them later.</string>
+    <string name="trash_mixed_message_format">Move %1$d items to trash and permanently delete %2$d items? Trash is only available for files in local shared storage. Items deleted permanently cannot be restored.</string>
+    <string name="trash_permanent_message_format">Permanently delete %1$d items? They cannot be restored from trash.</string>
+    <string name="trash_permanent_single_message_format">Permanently delete %1$s? It cannot be restored from trash.</string>
+    <string name="trash_selected_format">%1$d selected</string>
+    <string name="trash_item_details_format">%1$s\nDeleted: %2$s</string>
+    <string name="trash_loading">Loading…</string>
+    <string name="trash_working">Processing…</string>
+    <string name="trash_refresh">Refresh</string>
+    <string name="trash_select_all">Select all</string>
+    <string name="trash_operation_failed_format">%1$s: %2$s</string>
+</resources>

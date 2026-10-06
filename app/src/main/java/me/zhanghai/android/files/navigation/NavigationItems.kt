@@ -378,8 +378,12 @@ private class BookmarkDirectoryItem(
 }
 
 private val menuItems: List<NavigationItem>
-    @Size(4)
+    @Size(5)
     get() = listOf(
+        IntentMenuItem(
+            R.drawable.delete_icon_control_normal_24dp, R.string.trash_title,
+            me.zhanghai.android.files.trash.TrashActivity::class.createIntent()
+        ),
         IntentMenuItem(
             R.drawable.storage_analysis_icon_white_24dp, R.string.storage_analysis_title,
             StorageAnalysisActivity::class.createIntent()

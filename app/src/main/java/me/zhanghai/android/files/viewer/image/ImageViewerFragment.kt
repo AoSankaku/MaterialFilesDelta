@@ -21,6 +21,7 @@ import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.ViewModelProvider
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dev.chrisbanes.insetter.applySystemWindowInsetsToPadding
@@ -83,6 +84,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     private var imageAppBarBackground: Drawable? = null
     private var videoDetailsJob: Job? = null
     private var videoDetailsDialog: AlertDialog? = null
+    private val deletionModel by lazy { ViewModelProvider(this)[ImageDeletionViewModel::class.java] }
 
     private val hasVaultPaths: Boolean
         get() = paths.any { it.isCryptomatorPath }
@@ -204,6 +206,11 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             CryptomatorSessions.forApplication(requireActivity().application).addLockListener(lockListener)
             lockListenerRegistered = true
         }
+        deletionModel.completed.observe(viewLifecycleOwner) { completed ->
+            if (completed.isEmpty()) return@observe
+            completed.filter { it in paths }.forEach(::removeDeletedImage)
+            deletionModel.acknowledge(completed)
+        }
     }
 
     override fun onViewStateRestored(savedInstanceState: Bundle?) {
@@ -286,22 +293,26 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         ConfirmDeleteDialogFragment.show(currentPath, this)
     }
 
-    override fun delete(path: Path) {
+    override fun delete(path: Path, trash: Boolean) {
         if (path !in paths) return
         if (path.isRawVaultCiphertextPath) {
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.raw_vault_warning_title)
                 .setMessage(R.string.raw_vault_warning_message)
-                .setPositiveButton(R.string.raw_vault_continue) { _, _ -> deleteConfirmed(path) }
+                .setPositiveButton(R.string.raw_vault_continue) { _, _ -> deleteConfirmed(path, trash) }
                 .setNegativeButton(android.R.string.cancel, null)
                 .show()
             return
         }
-        deleteConfirmed(path)
+        deleteConfirmed(path, trash)
     }
 
-    private fun deleteConfirmed(path: Path) {
+    private fun deleteConfirmed(path: Path, trash: Boolean) {
         if (path !in paths) return
+        if (trash) {
+            deletionModel.trash(path)
+            return
+        }
         try {
             path.delete()
         } catch (e: IOException) {
@@ -309,6 +320,10 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             showToast(e.toString())
             return
         }
+        removeDeletedImage(path)
+    }
+
+    private fun removeDeletedImage(path: Path) {
         paths.removeAll(listOf(path))
         mimeTypesByPath = mimeTypesByPath - path
         if (paths.isEmpty()) {

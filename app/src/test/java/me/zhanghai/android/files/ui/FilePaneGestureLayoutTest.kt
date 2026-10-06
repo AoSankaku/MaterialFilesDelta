@@ -10,7 +10,10 @@ import android.content.Context
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.core.view.GravityCompat
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,8 +25,67 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [29])
 class FilePaneGestureLayoutTest {
+    @Test
+    fun systemGestureEdgesDoNotStartPaneSwipes() {
+        val (_, leftPane) = newPaneInWindow(left = 0)
+        val (_, rightPane) = newPaneInWindow(left = 400)
+        var classifications = 0
+        var previews = 0
+        var swipes = 0
+        for (layout in listOf(leftPane, rightPane)) {
+            layout.gestureRegion = { _, _ ->
+                ++classifications
+                PaneSwipeRegion.PANE
+            }
+            layout.onSwipeProgress = { _, _ -> ++previews }
+            layout.onSwipe = { _, _ -> ++swipes }
+        }
+
+        // The left edge of the first pane and right edge of the second pane coincide with the
+        // Android back gesture areas in the window, even though each pane is narrower than it.
+        dispatch(leftPane, MotionEvent.ACTION_DOWN, 1f, 300f, 0)
+        dispatch(leftPane, MotionEvent.ACTION_MOVE, 101f, 300f, 20)
+        dispatch(leftPane, MotionEvent.ACTION_UP, 131f, 300f, 40)
+        dispatch(rightPane, MotionEvent.ACTION_DOWN, 399f, 300f, 50)
+        dispatch(rightPane, MotionEvent.ACTION_MOVE, 299f, 300f, 70)
+        dispatch(rightPane, MotionEvent.ACTION_UP, 269f, 300f, 90)
+
+        assertEquals(0, classifications)
+        assertEquals(0, previews)
+        assertEquals(0, swipes)
+    }
+
+    @Test
+    fun systemGestureInsetsAreComparedInWindowCoordinatesForOffsetPane() {
+        val (_, layout) = newPaneInWindow(left = 400)
+        var result: Pair<Int, Boolean>? = null
+        layout.onSwipe = { direction, openDrawer -> result = direction to openDrawer }
+
+        // This is at the pane's left edge, but 400 px from the window's left system gesture edge.
+        dispatch(layout, MotionEvent.ACTION_DOWN, 1f, 300f, 0)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 101f, 300f, 20)
+        dispatch(layout, MotionEvent.ACTION_UP, 131f, 300f, 40)
+
+        assertEquals(FilePaneGestureLayout.DIRECTION_PREVIOUS to false, result)
+    }
+
+    @Test
+    fun missingSystemGestureInsetsKeepPaneEdgeSwipeBehavior() {
+        val layout = newGestureLayout()
+        layout.measure(exactly(400), exactly(600))
+        layout.layout(0, 0, 400, 600)
+        var result: Pair<Int, Boolean>? = null
+        layout.onSwipe = { direction, openDrawer -> result = direction to openDrawer }
+
+        dispatch(layout, MotionEvent.ACTION_DOWN, 1f, 300f, 0)
+        dispatch(layout, MotionEvent.ACTION_MOVE, 101f, 300f, 20)
+        dispatch(layout, MotionEvent.ACTION_UP, 131f, 300f, 40)
+
+        assertEquals(FilePaneGestureLayout.DIRECTION_PREVIOUS to false, result)
+    }
+
     @Test
     fun newPaneHintFollowsBoundaryDragAndDisappearsWhenGestureIsCancelled() {
         val layout = newGestureLayout()
@@ -257,6 +319,21 @@ class FilePaneGestureLayoutTest {
         })
         measure(exactly(400), exactly(600))
         layout(0, 0, 400, 600)
+    }
+
+    private fun newPaneInWindow(left: Int): Pair<FrameLayout, FilePaneGestureLayout> {
+        val root = FrameLayout(context())
+        val layout = newGestureLayout()
+        root.addView(layout, FrameLayout.LayoutParams(400, 600).apply {
+            leftMargin = left
+        })
+        root.measure(exactly(800), exactly(600))
+        root.layout(0, 0, 800, 600)
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.systemGestures(), Insets.of(24, 0, 24, 0))
+            .build()
+        layout.dispatchApplyWindowInsets(checkNotNull(insets.toWindowInsets()))
+        return root to layout
     }
 
     private fun context(): Context = RuntimeEnvironment.getApplication()

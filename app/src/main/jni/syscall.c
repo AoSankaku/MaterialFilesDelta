@@ -1479,19 +1479,21 @@ Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_renameNoReplace(
         JNIEnv *env, jclass clazz, jobject javaOldPath, jobject javaNewPath) {
     char *oldPath = mallocStringFromByteString(env, javaOldPath);
     char *newPath = mallocStringFromByteString(env, javaNewPath);
-    // RENAME_NOREPLACE = 1. Use the syscall directly so this also links on API 23.
-    // https://man7.org/linux/man-pages/man2/rename.2.html
-#ifdef __NR_renameat2
-    TEMP_FAILURE_RETRY(syscall(__NR_renameat2, AT_FDCWD, oldPath, AT_FDCWD, newPath, 1U));
+    int error;
+#ifdef SYS_renameat2
+    // RENAME_NOREPLACE (1) is enforced by the kernel, closing the lstat/rename race.
+    // Unsupported kernels/filesystems must fail safely rather than fall back to rename.
+    long result = TEMP_FAILURE_RETRY(syscall(SYS_renameat2, AT_FDCWD, oldPath,
+                                            AT_FDCWD, newPath, 1U));
+    error = result == -1 ? errno : 0;
 #else
-    errno = ENOSYS;
+    error = ENOSYS;
 #endif
-    int savedErrno = errno;
     free(oldPath);
     free(newPath);
-    errno = savedErrno;
-    if (errno) {
-        throwSyscallException(env, "renameat2");
+    if (error) {
+        errno = error;
+        throwSyscallException(env, "renameNoReplace");
     }
 }
 

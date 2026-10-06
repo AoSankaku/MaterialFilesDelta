@@ -9,6 +9,8 @@ import me.zhanghai.android.files.provider.common.AbstractFileByteChannel
 import me.zhanghai.android.files.provider.common.EMPTY
 import me.zhanghai.android.files.provider.common.asFuture
 import me.zhanghai.android.files.provider.common.map
+import me.zhanghai.android.files.provider.common.NetworkTransferContext
+import me.zhanghai.android.files.provider.common.NetworkTransferControl
 import me.zhanghai.android.files.util.closeSafe
 import me.zhanghai.android.files.util.findCauseByClass
 import net.schmizz.sshj.sftp.PacketType
@@ -25,11 +27,14 @@ import java.util.concurrent.Future
 
 class FileByteChannel(
     private val file: RemoteFile,
-    isAppend: Boolean
-) : AbstractFileByteChannel(isAppend) {
-    override fun onReadAsync(position: Long, size: Int, timeoutMillis: Long): Future<ByteBuffer> =
-        try {
-            RemoteFileAccessor.asyncRead(file, position, size)
+    isAppend: Boolean,
+    private val transferControl: NetworkTransferControl? = NetworkTransferContext.current
+) : AbstractFileByteChannel(isAppend, prefetch = transferControl == null) {
+    override fun onReadAsync(position: Long, size: Int, timeoutMillis: Long): Future<ByteBuffer> {
+        transferControl?.checkCancelled()
+        val requestSize = if (transferControl != null) size.coerceAtMost(64 * 1024) else size
+        return try {
+            RemoteFileAccessor.asyncRead(file, position, requestSize)
         } catch (e: IOException) {
             throw e.maybeToSpecificException()
         }
@@ -50,18 +55,21 @@ class FileByteChannel(
                     if (dataLength == 0) {
                         return@map ByteBuffer::class.EMPTY
                     }
-                    val length = dataLength.coerceAtMost(size)
+                    val length = dataLength.coerceAtMost(requestSize)
+                    transferControl?.acquire(length)
                     ByteBuffer.wrap(response.array(), response.rpos(), length)
                 }, { e ->
                     ((e as? ExecutionException)?.cause as? IOException)?.maybeToSpecificException()
                         ?.let { ExecutionException(it) } ?: e
                 }
             )
+    }
 
     @Throws(IOException::class)
     override fun onWrite(position: Long, source: ByteBuffer) {
         // I don't think we are using native or read-only ByteBuffer, so just call array() here.
         try {
+            transferControl?.acquire(source.remaining())
             file.write(
                 position, source.array(), source.arrayOffset() + source.position(),
                 source.remaining()

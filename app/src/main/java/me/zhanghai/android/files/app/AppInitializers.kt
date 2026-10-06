@@ -22,6 +22,7 @@ import me.zhanghai.android.files.storage.SftpServerAuthenticator
 import me.zhanghai.android.files.storage.SmbServerAuthenticator
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
 import me.zhanghai.android.files.storage.WebDavServerAuthenticator
+import me.zhanghai.android.files.sync.SyncManager
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper
 import me.zhanghai.android.files.theme.night.NightModeHelper
 import java.util.Properties
@@ -55,7 +56,8 @@ internal val appInitializers = listOf(
     AppInitializer("custom-theme", AppInitializerPolicy.REQUIRED, ::initializeCustomTheme),
     AppInitializer("night-mode", AppInitializerPolicy.REQUIRED, ::initializeNightMode),
     AppInitializer("notification-channels", AppInitializerPolicy.OPTIONAL,
-        ::createNotificationChannels)
+        ::createNotificationChannels),
+    AppInitializer("folder-sync", AppInitializerPolicy.OPTIONAL, SyncManager::initialize)
 )
 
 /** Runs required setup in order and never continues after a partially applied required setup. */
@@ -67,7 +69,7 @@ internal fun runAppInitializers(
     for (initializer in initializers) {
         try {
             initializer.initialize()
-        } catch (throwable: RuntimeException) {
+        } catch (throwable: Exception) {
             if (initializer.policy == AppInitializerPolicy.REQUIRED) {
                 onRequiredFailure(initializer.name, throwable)
                 return AppInitializationResult(initializer.name)

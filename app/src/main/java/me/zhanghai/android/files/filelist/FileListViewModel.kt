@@ -25,6 +25,7 @@ import me.zhanghai.android.files.filelist.FileSortOptions.Order
 import me.zhanghai.android.files.provider.archive.archiveRefresh
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.util.CloseableLiveData
+import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
 import me.zhanghai.android.files.util.use
 import me.zhanghai.android.files.util.valueCompat
@@ -208,6 +209,7 @@ class FileListViewModel : ViewModel() {
         get() = _fileListLiveData.valueCompat
 
     fun reload() {
+        if (_fileListLiveData.value is Loading) return
         val path = currentPath
         if (path.isArchivePath) {
             path.archiveRefresh()

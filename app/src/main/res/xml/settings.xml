@@ -65,6 +65,15 @@
 
     <PreferenceCategory android:title="@string/settings_behavior_title">
 
+        <Preference
+            android:key="folder_sync"
+            android:title="@string/sync_title"
+            android:summary="@string/sync_settings_summary">
+            <intent
+                android:targetPackage="me.zhanghai.android.files"
+                android:targetClass="me.zhanghai.android.files.sync.SyncActivity" />
+        </Preference>
+
         <me.zhanghai.android.files.settings.CryptomatorAutoLockPreference
             android:key="cryptomator_auto_lock"
             android:title="@string/cryptomator_auto_lock_title" />

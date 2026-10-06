@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+  ~ Copyright (c) 2026 Material Files contributors
+  ~ All Rights Reserved.
+  -->
+
+<resources>
+    <string name="sync_title">Folder sync</string>
+    <string name="sync_background_title">Allow background sync</string>
+    <string name="sync_background_help">Optional. Android may delay or stop background work depending on battery and network settings. A notification is required while sync runs.</string>
+    <string name="sync_block_mobile_two_way_title">Block two-way sync on mobile data</string>
+    <string name="sync_block_mobile_two_way_help">Remote two-way sync waits for a connection other than mobile data. This applies to manual and background runs; local-only folders are unaffected.</string>
+    <string name="sync_bandwidth_limit_title">Sync bandwidth limit</string>
+    <string name="sync_bandwidth_limit_summary">%1$d Mbps</string>
+    <string name="sync_bandwidth_limit_summary_default">80 Mbps</string>
+    <string name="sync_bandwidth_limit_help">Limit the combined upload and download speed of remote sync, including file content checks. Set to 0 Mbps for unlimited speed.</string>
+    <string name="sync_bandwidth_limit_dialog_title">Set bandwidth limit</string>
+    <string name="sync_bandwidth_limit_input_hint">Mbps (0 = unlimited)</string>
+    <string name="sync_bandwidth_limit_invalid">Enter a whole number from 0 to 10000.</string>
+    <string name="sync_global_setting_save_failed">Could not save the sync setting. The previous value was restored.</string>
+    <string name="sync_notification_settings">Notification settings</string>
+    <string name="sync_battery_settings">Battery and background settings</string>
+    <string name="sync_intro">Sync folders on this device, removable storage, or supported remote storage. Each task can run on a schedule or manually.</string>
+    <string name="sync_add_task">Add sync task</string>
+    <string name="sync_empty">No sync tasks yet.</string>
+    <string name="sync_task_name">Name (optional)</string>
+    <string name="sync_choose_left">Choose left folder</string>
+    <string name="sync_choose_right">Choose right folder</string>
+    <string name="sync_folder_not_selected">Folder not selected</string>
+    <string name="sync_mode_one_way">One-way: left → right</string>
+    <string name="sync_mode_two_way">Two-way</string>
+    <string name="sync_mode_one_way_help">Copy changes from left to right. Files already present only on the right are preserved. After a file has been synchronized, deleting it on the left also deletes it on the right.</string>
+    <string name="sync_mode_two_way_help">Changes flow both ways. If both sides changed the same file, sync pauses so you can choose its contents.</string>
+    <string name="sync_interval_title">Check interval</string>
+    <string-array name="sync_interval_entries">
+        <item>Every 15 minutes</item>
+        <item>Every 30 minutes</item>
+        <item>Every hour</item>
+        <item>Every 2 hours</item>
+        <item>Every 6 hours</item>
+        <item>Every 12 hours</item>
+        <item>Every 24 hours</item>
+    </string-array>
+    <string name="sync_logging_title">Keep a sync log</string>
+    <string name="sync_logging_help">Recent file changes and sync results are stored on this device. You can clear them at any time.</string>
+    <string name="sync_save_task">Save task</string>
+    <string name="sync_task_enabled">Run this task on its schedule</string>
+    <string name="sync_now">Sync now</string>
+    <string name="sync_pause">Pause</string>
+    <string name="sync_resume">Resume</string>
+    <string name="sync_show_logs">Logs</string>
+    <string name="sync_remove_task">Remove</string>
+    <string name="sync_logging_enabled">Logging on</string>
+    <string name="sync_logging_disabled">Logging off</string>
+    <string name="sync_status_idle">Ready</string>
+    <string name="sync_status_mobile_data">Waiting for a non-mobile connection</string>
+    <string name="sync_status_scanning">Scanning folders…</string>
+    <string name="sync_status_syncing">Syncing…</string>
+    <string name="sync_status_complete">Sync complete</string>
+    <string name="sync_status_paused">Paused</string>
+    <string name="sync_status_conflict">Files changed on both sides</string>
+    <string name="sync_status_deletion_review">Deletion review required</string>
+    <string name="sync_status_error">Could not sync</string>
+    <string name="sync_status_schedule_off">Scheduled sync is off</string>
+    <string name="sync_progress_counts">%1$d of %2$d items</string>
+    <string name="sync_progress_bytes">%1$s of %2$s</string>
+    <string name="sync_last_run_never">Has not run yet</string>
+    <string name="sync_last_run">Last run: %1$s</string>
+    <string name="sync_error_help">Check that both folders are available and writable, and that remote storage is connected. Temporary files beginning with .materialfiles-sync- may remain after an interrupted transfer.</string>
+    <string name="sync_task_added">Sync task saved</string>
+    <string name="sync_select_both_folders">Choose both folders before saving.</string>
+    <string name="sync_same_folder">Choose two different folders.</string>
+    <string name="sync_unsupported_vault">Folders inside an unlocked Cryptomator vault cannot be saved for sync. Choose a regular folder instead.</string>
+    <string name="sync_task_save_failed">Could not save this sync task. Check folder access and try again.</string>
+    <string name="sync_notification_required_title">Allow notifications to run sync</string>
+    <string name="sync_notification_required_message">Sync needs notifications to display running tasks and deletion warnings. Enable notifications for Material Files, then retry. Background sync can be enabled separately here.</string>
+    <string name="sync_open_settings">Open settings</string>
+    <string name="sync_deletion_title">Review files that would be deleted</string>
+    <string name="sync_deletion_message">These files would be removed to match the folders. Sync is paused. Review every path before approving this run.</string>
+    <string name="sync_approve_deletions">Approve these deletions once</string>
+    <string name="sync_no_pending_deletions">There are no files listed for deletion.</string>
+    <string name="sync_stale_plan">The folder contents changed. Review the updated deletion list before syncing.</string>
+    <string name="sync_conflict_title">Resolve changed files</string>
+    <string name="sync_conflict_message">These files changed on both sides. Choose the contents you want to keep in the folders, then retry sync. Nothing here will be overwritten automatically.</string>
+    <string name="sync_retry_after_conflicts">Retry sync</string>
+    <string name="sync_task_remove_title">Remove sync task?</string>
+    <string name="sync_task_remove_message">Only this task and its sync history will be removed. Files in both folders will stay as they are.</string>
+    <string name="sync_logs_title">Sync log</string>
+    <string name="sync_logs_empty">No log entries.</string>
+    <string name="sync_clear_logs">Clear log</string>
+    <string name="sync_clear_logs_title">Clear this sync log?</string>
+    <string name="sync_log_entry">%1$s · %2$s</string>
+    <string name="sync_log_copy">Copied</string>
+    <string name="sync_log_create_directory">Created folder</string>
+    <string name="sync_log_delete">Deleted</string>
+    <string name="sync_log_run_started">Sync started</string>
+    <string name="sync_log_run_complete">Sync completed</string>
+    <string name="sync_log_run_paused">Sync paused</string>
+    <string name="sync_log_run_conflict">Sync paused for conflicts</string>
+    <string name="sync_log_run_error">Sync failed</string>
+    <string name="sync_log_unknown">Sync event</string>
+    <string name="sync_background_disabled">Background sync is off</string>
+    <string name="sync_background_enabled">Background sync is on</string>
+    <string name="sync_default_task_name">%1$s → %2$s</string>
+    <string name="sync_task_paths">Left: %1$s\nRight: %2$s</string>
+    <string name="sync_task_mode_interval_one_way">One-way (left → right) · %1$s</string>
+    <string name="sync_task_mode_interval_two_way">Two-way · %1$s</string>
+    <string name="sync_task_status_content_description">Current status: %1$s</string>
+    <string name="sync_progress_with_bytes">%1$s · %2$s of %3$s</string>
+    <string name="sync_progress_scanning">Checking files…</string>
+    <string name="sync_review_deletions">Review deletions</string>
+    <string name="sync_review_conflicts">Review conflicts</string>
+    <string name="sync_stale_conflicts">The conflict list changed. Review the current list before retrying.</string>
+    <string name="sync_folder_unavailable">Folder unavailable</string>
+    <string name="sync_interval_15_minutes">15 minutes</string>
+    <string name="sync_interval_30_minutes">30 minutes</string>
+    <string name="sync_interval_1_hour">1 hour</string>
+    <string name="sync_interval_2_hours">2 hours</string>
+    <string name="sync_interval_6_hours">6 hours</string>
+    <string name="sync_interval_12_hours">12 hours</string>
+    <string name="sync_interval_24_hours">24 hours</string>
+    <string name="sync_interrupted_help">Sync stopped before it finished. Check both folders and any partially completed transfers before retrying.</string>
+    <string name="sync_recovery_help">Sync paused to protect a file after an interrupted transfer. In the affected folder, inspect the original file and any sibling .materialfiles-sync-*.stage or .backup file. Compare the contents and restore the version you want to keep. Do not delete a stage or backup file blindly. Remove a remaining .materialfiles-sync-* file only after checking its contents and safely restoring any data you want to keep, then retry.</string>
+    <string name="sync_plan_changed_help">Folder contents changed while sync was running, so it paused before continuing. Review both folders and any partial changes, resolve them manually, then retry. If files would be deleted, review the new deletion list before approving.</string>
+    <string name="sync_mobile_data_help">Two-way sync is blocked while using mobile data. Connect to Wi-Fi or turn off this restriction, then retry. Manual and background runs are both blocked.</string>
+    <string name="sync_log_deletion_review">Sync paused for deletion review</string>
+    <string name="sync_log_recovery_required">Sync needs recovery</string>
+    <string name="sync_log_mobile_data_blocked">Two-way sync blocked on mobile data</string>
+    <string name="sync_notification_block_background">Notifications are blocked for this app, so background sync cannot run. Allow notifications in system settings, then resume any paused tasks.</string>
+    <string name="sync_start_failed">Could not start sync. Check notifications and folder access, then try again.</string>
+    <string name="sync_side_left">Left folder</string>
+    <string name="sync_side_right">Right folder</string>
+    <string name="sync_deletion_path">%1$s: %2$s</string>
+</resources>

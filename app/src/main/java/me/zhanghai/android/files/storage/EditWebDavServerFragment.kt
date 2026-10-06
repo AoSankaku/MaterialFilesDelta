@@ -228,7 +228,12 @@ class EditWebDavServerFragment : Fragment() {
 
     private fun saveOrAdd() {
         val server = getServerOrSetError() ?: return
-        Storages.addOrReplace(server)
+        try {
+            Storages.addOrReplace(server)
+        } catch (_: DuplicateWebDavStorageException) {
+            showToast(R.string.storage_duplicate_webdav_account)
+            return
+        }
         setResult(Activity.RESULT_OK)
         finish()
     }
@@ -238,6 +243,12 @@ class EditWebDavServerFragment : Fragment() {
             return
         }
         val server = getServerOrSetError() ?: return
+        try {
+            Storages.checkNoDuplicateWebDavAccount(server)
+        } catch (_: DuplicateWebDavStorageException) {
+            showToast(R.string.storage_duplicate_webdav_account)
+            return
+        }
         viewModel.connect(server)
     }
 
@@ -251,14 +262,24 @@ class EditWebDavServerFragment : Fragment() {
                 binding.removeOrAddButton.isEnabled = !isConnecting
             }
             is ActionState.Success -> {
-                Storages.addOrReplace(state.argument)
+                try {
+                    Storages.addOrReplace(state.argument)
+                } catch (_: DuplicateWebDavStorageException) {
+                    showToast(R.string.storage_duplicate_webdav_account)
+                    viewModel.finishConnecting()
+                    return
+                }
                 setResult(Activity.RESULT_OK)
                 finish()
             }
             is ActionState.Error -> {
                 val throwable = state.throwable
-                throwable.printStackTrace()
-                showToast(throwable.toString())
+                if (throwable is DuplicateWebDavStorageException) {
+                    showToast(R.string.storage_duplicate_webdav_account)
+                } else {
+                    throwable.printStackTrace()
+                    showToast(throwable.toString())
+                }
                 viewModel.finishConnecting()
             }
         }

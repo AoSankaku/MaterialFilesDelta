@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import java.net.URI
@@ -29,7 +30,12 @@ import java.net.URI
 class FilePaneRecoveryTest {
     @get:Rule val temporaryFolder = TemporaryFolder()
 
-    @Before fun setUp() = TestFileSystemProvider.install()
+    @Before fun setUp() {
+        TestFileSystemProvider.install()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }
+            .set(null, RuntimeEnvironment.getApplication())
+    }
 
     @Test
     fun invalidTrailsAreQuarantinedWithoutDiscardingAnotherPanesState() {
@@ -120,8 +126,10 @@ class FilePaneRecoveryTest {
         ))
         store.writePaneState(session, 0, state(TrailData.of(missing)))
 
-        assertEquals(missing, store.readSession(session)!!.panes.single().intent.extraPath)
-        assertEquals(missing, store.readPaneState(session, 0)!!.trailData.currentPath)
+        // The default provider registry may outlive Robolectric's sandbox. Persisted paths must
+        // keep their URI even when the reconstructed provider belongs to a different sandbox.
+        assertEquals(missing.toUri(), store.readSession(session)!!.panes.single().intent.extraPath!!.toUri())
+        assertEquals(missing.toUri(), store.readPaneState(session, 0)!!.trailData.currentPath.toUri())
         assertEquals(0, repairs)
     }
 

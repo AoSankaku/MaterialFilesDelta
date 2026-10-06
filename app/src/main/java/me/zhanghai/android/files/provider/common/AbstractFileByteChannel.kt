@@ -26,7 +26,8 @@ import java.util.concurrent.Future
 abstract class AbstractFileByteChannel(
     private val isAppend: Boolean,
     private val shouldCancelRead: Boolean = true,
-    private val joinCancelledRead: Boolean = false
+    private val joinCancelledRead: Boolean = false,
+    private val prefetch: Boolean = true
 ) : ForceableChannel, SeekableByteChannel {
     private var position = 0L
     private val readBuffer = ReadBuffer()
@@ -247,7 +248,7 @@ abstract class AbstractFileByteChannel(
                 return
             }
             bufferedPosition += buffer.remaining()
-            synchronized(pendingReadLock) {
+            if (prefetch) synchronized(pendingReadLock) {
                 pendingRead = readIntoBufferAsync()
             }
         }

@@ -6,6 +6,8 @@
 package me.zhanghai.android.files.filelist
 
 import android.os.AsyncTask
+import android.os.Handler
+import android.os.Looper
 import java8.nio.file.Path
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
@@ -19,7 +21,6 @@ import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
 import me.zhanghai.android.files.util.Success
-import me.zhanghai.android.files.util.valueCompat
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
@@ -27,22 +28,33 @@ import java.util.concurrent.Future
 internal class SearchFileListLiveData(
     private val path: Path,
     private val query: String,
-    private val rawVaultScope: RawVaultBrowseScope?
+    private val rawVaultScope: RawVaultBrowseScope?,
+    private val executor: ExecutorService = AsyncTask.THREAD_POOL_EXECUTOR as ExecutorService
 ) : CloseableLiveData<Stateful<List<FileItem>>>() {
     private var future: Future<Unit>? = null
+    private val main = Handler(Looper.getMainLooper())
+    private var generation = 0
+    private var closed = false
 
     init {
         loadValue()
     }
 
     fun loadValue() {
+        if (closed) return
+        val request = ++generation
         future?.cancel(true)
         value = Loading(emptyList())
-        future = (AsyncTask.THREAD_POOL_EXECUTOR as ExecutorService).submit<Unit> {
+        future = executor.submit<Unit> {
             val fileList = mutableListOf<FileItem>()
+            fun post(stateful: Stateful<List<FileItem>>) {
+                main.post {
+                    if (!closed && request == generation) value = stateful
+                }
+            }
             try {
                 if (rawVaultScope != null && !isAllowedRawVaultPath(path, rawVaultScope)) {
-                    postValue(Success(emptyList()))
+                    post(Success(emptyList()))
                     return@submit
                 }
                 val vaultRoot = if (isAllowedRawVaultPath(path, rawVaultScope)) {
@@ -51,7 +63,7 @@ internal class SearchFileListLiveData(
                     CryptomatorVault.findContainingVault(path)
                 }
                 if (vaultRoot != null) {
-                    postValue(Success(listOf(vaultRoot.loadFileItem().copy(isVaultLauncher = true))))
+                    post(Success(listOf(vaultRoot.loadFileItem().copy(isVaultLauncher = true))))
                     return@submit
                 }
                 val onPaths: (List<Path>) -> Unit = { paths: List<Path> ->
@@ -65,22 +77,24 @@ internal class SearchFileListLiveData(
                         }
                         fileList.add(fileItem)
                     }
-                    postValue(Loading(fileList.toList()))
+                    post(Loading(fileList.toList()))
                 }
                 if (isAllowedRawVaultPath(path, rawVaultScope)) {
                     WalkFileTreeSearchable.search(path, query, INTERVAL_MILLIS, rawVaultScope, onPaths)
                 } else {
                     path.search(query, INTERVAL_MILLIS, onPaths)
                 }
-                postValue(Success(fileList))
+                post(Success(fileList.toList()))
             } catch (e: Exception) {
-                // TODO: Retrieval of previous value is racy.
-                postValue(Failure(valueCompat.value, e))
+                post(Failure(fileList.toList(), e))
             }
         }
     }
 
     override fun close() {
+        if (closed) return
+        closed = true
+        ++generation
         future?.cancel(true)
     }
 

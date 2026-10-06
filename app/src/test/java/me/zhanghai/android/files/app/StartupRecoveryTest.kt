@@ -13,8 +13,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.filelist.OpenFileActivity
+import me.zhanghai.android.files.storage.EditNextcloudActivity
 import me.zhanghai.android.files.storageanalysis.StorageAnalysisActivity
+import me.zhanghai.android.files.sync.SyncActivity
 import me.zhanghai.android.files.viewer.text.TextEditorActivity
+import org.json.JSONException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -80,6 +83,26 @@ class StartupRecoveryTest {
 
         assertEquals(listOf("optional", "required"), calls)
         assertEquals(listOf("optional"), repairs)
+        assertNull(result.failedInitializer)
+    }
+
+    @Test
+    fun optionalInitializerCheckedFailureDoesNotStopLaterInitializers() {
+        val calls = mutableListOf<String>()
+        val repairs = mutableListOf<String>()
+        val result = runAppInitializers(
+            listOf(
+                AppInitializer("folder-sync", AppInitializerPolicy.OPTIONAL) {
+                    throw JSONException("Invalid persisted synchronization configuration")
+                },
+                AppInitializer("later", AppInitializerPolicy.REQUIRED) { calls += "later" }
+            ),
+            onRequiredFailure = { _, _ -> error("No required initializer should fail") },
+            onOptionalFailure = { name, _ -> repairs += name }
+        )
+
+        assertEquals(listOf("later"), calls)
+        assertEquals(listOf("folder-sync"), repairs)
         assertNull(result.failedInitializer)
     }
 
@@ -273,6 +296,20 @@ class StartupRecoveryTest {
                 .pause().stop().apply { get().finish() }.destroy().use {
                     assertTrue(it.get().isRecoveryRedirected)
                 }
+        }
+    }
+
+    @Test
+    fun syncAndNextcloudActivitiesStopBeforeCreatingFragmentsDuringRecovery() {
+        withRecoveryGate {
+            for (activityClass in listOf(SyncActivity::class.java, EditNextcloudActivity::class.java)) {
+                Robolectric.buildActivity(activityClass, Intent()).setup().use { controller ->
+                    val activity = controller.get()
+                    assertTrue(activity.isRecoveryRedirected)
+                    assertTrue(activity.isFinishing)
+                    assertTrue(activity.supportFragmentManager.fragments.isEmpty())
+                }
+            }
         }
     }
 

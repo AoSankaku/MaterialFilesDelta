@@ -1,0 +1,462 @@
+/* Copyright (c) 2026 Material Files contributors. */
+
+package me.zhanghai.android.files.sync
+
+import android.app.Application
+import android.net.Uri
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.security.MessageDigest
+import java.util.concurrent.CancellationException
+import java8.nio.file.Path
+import java8.nio.file.Paths
+import java8.nio.file.attribute.BasicFileAttributes
+import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.provider.document.DocumentFileSystemProvider
+import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
+import me.zhanghai.android.files.provider.webdav.client.Authority
+import me.zhanghai.android.files.provider.webdav.client.Protocol
+import org.mockito.Mockito
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
+class SyncRunnerTest {
+    @Before
+    fun setUp() {
+        TestFileSystemProvider.install()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }
+            .set(null, RuntimeEnvironment.getApplication())
+    }
+
+    @Test
+    fun initialTwoWayMergeThenTrackedEditsAndDeletesConverge() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("left.txt").writeText("left")
+            fixture.left.resolve("shared.txt").writeText("same")
+            fixture.right.resolve("right.txt").writeText("right")
+            fixture.right.resolve("shared.txt").writeText("same")
+
+            val first = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY, emptyMap(), null, Callbacks()
+            )
+
+            assertEquals(SyncStatus.COMPLETE, first.status)
+            assertEquals("right", fixture.left.resolve("right.txt").readText())
+            assertEquals("left", fixture.right.resolve("left.txt").readText())
+            assertEquals(setOf("left.txt", "right.txt", "shared.txt"), first.baseline.keys)
+
+            fixture.left.resolve("left.txt").writeText("edited on left")
+            fixture.refresh(fixture.leftPath.resolve("left.txt"))
+            fixture.delete(fixture.rightPath.resolve("right.txt"))
+            val second = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY, first.baseline, null, Callbacks()
+            )
+
+            assertEquals(SyncStatus.COMPLETE, second.status)
+            assertEquals("edited on left", fixture.right.resolve("left.txt").readText())
+            assertFalse(fixture.left.resolve("right.txt").exists())
+            assertFalse(fixture.right.resolve("right.txt").exists())
+            assertEquals(setOf("left.txt", "shared.txt"), second.baseline.keys)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun oneWayPreservesDestinationExtrasAndConflictsNeverMutate() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("source.txt").writeText("source")
+            fixture.right.resolve("extra.txt").writeText("extra")
+            val first = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, Callbacks()
+            )
+            assertEquals(SyncStatus.COMPLETE, first.status)
+            assertEquals("extra", fixture.right.resolve("extra.txt").readText())
+
+            fixture.left.resolve("source.txt").writeText("left edit")
+            fixture.right.resolve("source.txt").writeText("right edit")
+            fixture.refresh(fixture.leftPath.resolve("source.txt"))
+            fixture.refresh(fixture.rightPath.resolve("source.txt"))
+            val conflict = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY, first.baseline, null, Callbacks()
+            )
+            assertEquals(SyncStatus.CONFLICT, conflict.status)
+            assertTrue(conflict.plan.conflicts.contains("source.txt"))
+            assertEquals("left edit", fixture.left.resolve("source.txt").readText())
+            assertEquals("right edit", fixture.right.resolve("source.txt").readText())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun deletionReviewRequiresExactFreshFingerprintAndPreservesEmptyRoot() {
+        val fixture = roots()
+        try {
+            val baseline = (0 until 10).associate { index ->
+                val name = "item-$index.txt"
+                fixture.right.resolve(name).writeText("content-$index")
+                name to entry("content-$index")
+            }
+
+            val review = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, baseline, null, Callbacks()
+            )
+            assertEquals(SyncStatus.DELETION_REVIEW, review.status)
+            assertEquals(10, review.plan.operations.size)
+            assertTrue(fixture.right.listFiles()!!.isNotEmpty())
+
+            fixture.right.resolve("extra.txt").writeText("unmanaged extra")
+            val staleApproval = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, baseline,
+                review.plan.fingerprint, Callbacks()
+            )
+            assertEquals(SyncStatus.PAUSED, staleApproval.status)
+            assertEquals("plan_changed", staleApproval.detail)
+            assertTrue(review.plan.fingerprint != staleApproval.plan.fingerprint)
+            assertTrue(fixture.right.listFiles()!!.isNotEmpty())
+
+            val freshReview = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, baseline, null, Callbacks()
+            )
+            assertEquals(SyncStatus.DELETION_REVIEW, freshReview.status)
+            val approved = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, baseline,
+                freshReview.plan.fingerprint, Callbacks()
+            )
+            assertEquals(SyncStatus.COMPLETE, approved.status)
+            assertEquals(listOf("extra.txt"), fixture.right.listFiles()!!.map { it.name })
+            assertTrue(approved.baseline.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun staleDeletionApprovalCannotAuthorizeAPlanBelowTheReviewThreshold() {
+        val fixture = roots()
+        try {
+            val baseline = (0 until 10).associate { index ->
+                val name = "tracked-$index.txt"
+                fixture.right.resolve(name).writeText("content-$index")
+                name to entry("content-$index")
+            }
+            val review = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, baseline, null, Callbacks()
+            )
+            assertEquals(SyncStatus.DELETION_REVIEW, review.status)
+
+            (1 until 10).forEach { fixture.delete(fixture.rightPath.resolve("tracked-$it.txt")) }
+            fixture.left.resolve("new-source.txt").writeText("new")
+            val changedPlan = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, baseline,
+                review.plan.fingerprint, Callbacks()
+            )
+
+            assertEquals(SyncStatus.PAUSED, changedPlan.status)
+            assertEquals("plan_changed", changedPlan.detail)
+            assertFalse(changedPlan.plan.requiresDeletionApproval)
+            assertTrue(fixture.right.resolve("tracked-0.txt").exists())
+            assertFalse(fixture.right.resolve("new-source.txt").exists())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun deletionRechecksTheMissingOriginImmediatelyBeforeCapture() {
+        val fixture = roots()
+        try {
+            val baseline = mapOf("tracked.txt" to entry("old"))
+            fixture.right.resolve("tracked.txt").writeText("old")
+            fixture.left.resolve("keep.txt").writeText("keep")
+            var recreated = false
+            val callbacks = Callbacks().apply {
+                onProgressAction = { status, completed, _, _, _ ->
+                    if (status == SyncStatus.SYNCING && completed == 0 && !recreated) {
+                        fixture.left.resolve("tracked.txt").writeText("recreated")
+                        recreated = true
+                    }
+                }
+            }
+
+            val result = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                baseline, null, callbacks
+            )
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertEquals("old", fixture.right.resolve("tracked.txt").readText())
+            assertEquals("recreated", fixture.left.resolve("tracked.txt").readText())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun changedTargetCapturedForDeletionIsRestoredInsteadOfDeleted() {
+        val fixture = roots()
+        try {
+            val relative = "tracked.txt"
+            val target = fixture.right.resolve(relative)
+            target.writeText("")
+            val baseline = mapOf(relative to entry(""))
+            val plan = SyncPlanner.plan(
+                SyncMode.ONE_WAY, emptyMap(), baseline, baseline,
+                "${fixture.leftPath.toUri()}\u0000${fixture.rightPath.toUri()}"
+            )
+            var armed = false
+            var checksAfterPlan = 0
+            val callbacks = Callbacks().apply {
+                onProgressAction = { status, _, _, _, _ ->
+                    if (status == SyncStatus.SYNCING) armed = true
+                }
+                onCheckCancelledAction = {
+                    if (armed && ++checksAfterPlan == 6) target.writeText("external update")
+                }
+            }
+
+            val result = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                baseline, plan.fingerprint, callbacks
+            )
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertEquals("external update", target.readText())
+            assertFalse(fixture.right.listFiles()!!.any { it.name.startsWith(".materialfiles-sync-") })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun externalTargetCreatedAfterDeleteCaptureIsPreservedWithCapturedBackup() {
+        val fixture = roots()
+        try {
+            val relative = "tracked.txt"
+            val target = fixture.right.resolve(relative)
+            fixture.left.resolve("keep.txt").writeText("keep")
+            target.writeText("original")
+            val callbacks = Callbacks().apply {
+                onCheckCancelledAction = {
+                    val backupExists = fixture.right.listFiles()!!.any {
+                        it.name.startsWith(".materialfiles-sync-")
+                    }
+                    if (backupExists && !target.exists()) target.writeText("external replacement")
+                }
+            }
+
+            val result = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                mapOf(relative to entry("original")), null, callbacks
+            )
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("recovery_required", result.detail)
+            assertEquals("external replacement", target.readText())
+            val backup = fixture.right.listFiles()!!.single { it.name.startsWith(".materialfiles-sync-") }
+            assertEquals("original", backup.readText())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun documentRootsUseTheirTreeUriAndRejectAmbiguousLocalAliases() {
+        val firstFileSystem = DocumentFileSystemProvider.getOrNewFileSystem(
+            Uri.parse("content://example.documents/tree/primary%3AFolder")
+        )
+        val secondFileSystem = DocumentFileSystemProvider.getOrNewFileSystem(
+            Uri.parse("content://example.documents/tree/primary%3AOther")
+        )
+        val davFileSystem = WebDavFileSystemProvider.getOrNewFileSystem(
+            Authority(Protocol.DAVS, "sync.example", 443, "user")
+        )
+        val fixture = roots()
+        try {
+            val parent = firstFileSystem.getPath("/shared folder")
+            val child = firstFileSystem.getPath("/shared folder/child")
+            val sibling = firstFileSystem.getPath("/shared folder-other")
+            val localPath = Paths.get(URI.create("file:///sync-local-root"))
+            assertTrue(parent.toUri().rawQuery != parent.toUri().query)
+            assertTrue(SyncRunner.rootsOverlap(parent, child))
+            assertFalse(SyncRunner.rootsOverlap(parent, sibling))
+
+            assertTrue(SyncRunner.rootsOverlap(parent, secondFileSystem.rootDirectory))
+            assertTrue(SyncRunner.rootsOverlap(parent, localPath))
+            assertFalse(SyncRunner.rootsOverlap(parent, fixture.leftPath))
+            assertFalse(SyncRunner.rootsOverlap(parent, davFileSystem.getPath("/remote")))
+        } finally {
+            fixture.close()
+            firstFileSystem.close()
+            secondFileSystem.close()
+            davFileSystem.close()
+        }
+    }
+
+    @Test
+    fun inaccessibleOverlappingAndSymlinkRootsAreRejected() {
+        val fixture = roots()
+        try {
+            File(fixture.left, "child").mkdir()
+            assertThrowsIOException { SyncRunner.validateRoots(fixture.leftPath, fixture.path("/left/child")) }
+
+            fixture.forbiddenPaths += "/left"
+            val failed = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, Callbacks()
+            )
+            assertEquals(SyncStatus.ERROR, failed.status)
+
+            val symbolicLinkAttributes = Mockito.mock(BasicFileAttributes::class.java)
+            Mockito.`when`(symbolicLinkAttributes.isSymbolicLink).thenReturn(true)
+            Mockito.`when`(symbolicLinkAttributes.isOther).thenReturn(false)
+            Mockito.`when`(symbolicLinkAttributes.isDirectory).thenReturn(false)
+            Mockito.`when`(symbolicLinkAttributes.isRegularFile).thenReturn(false)
+            assertThrowsIOException {
+                SyncScanner.requireSafeAttributes(fixture.leftPath, symbolicLinkAttributes)
+            }
+            assertTrue(fixture.right.listFiles()!!.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun davSubdirectoryOfSavedRootIsAcceptedAndVaultAncestorsAreRejected() {
+        val fixture = roots()
+        try {
+            File(fixture.left, "vault/d").mkdirs()
+            val remoteRoot = fixture.path("/left/vault/d")
+            SyncRunner.validateRoots(fixture.rightPath, remoteRoot)
+
+            File(fixture.left, "vault/vault.cryptomator").writeText("marker")
+            assertThrowsIOException { SyncRunner.validateRoots(fixture.rightPath, remoteRoot) }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun cancelledTransferKeepsOldDestinationAndLeavesRecoveryMarker() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("large.bin").writeBytes(ByteArray(256 * 1024) { 1 })
+            fixture.right.resolve("large.bin").writeText("previous destination")
+            val callbacks = Callbacks().apply {
+                onProgressAction = { status, _, _, bytes, _ ->
+                    if (status == SyncStatus.SYNCING && bytes > 0) throw CancellationException()
+                }
+            }
+
+            val interrupted = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, callbacks
+            )
+
+            assertEquals(SyncStatus.PAUSED, interrupted.status)
+            assertEquals("cancelled", interrupted.detail)
+            assertEquals("previous destination", fixture.right.resolve("large.bin").readText())
+            assertTrue(fixture.right.listFiles()!!.any { it.name.startsWith(".materialfiles-sync-") })
+            val recovery = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, Callbacks()
+            )
+            assertEquals(SyncStatus.PAUSED, recovery.status)
+            assertEquals("recovery_required", recovery.detail)
+            assertEquals("previous destination", fixture.right.resolve("large.bin").readText())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun checkpointedPartialRunCanResumeWithoutRepeatingCompletedWork() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("a.txt").writeText("a")
+            fixture.left.resolve("b.txt").writeText("b")
+            val callbacks = Callbacks().apply {
+                onCheckpointAction = { if (checkpoints.size == 1) cancel = true }
+            }
+
+            val partial = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, callbacks
+            )
+            assertEquals(SyncStatus.PAUSED, partial.status)
+            assertEquals(setOf("a.txt"), partial.baseline.keys)
+            assertEquals("a", fixture.right.resolve("a.txt").readText())
+            assertFalse(fixture.right.resolve("b.txt").exists())
+
+            val resumed = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                partial.baseline, null, Callbacks()
+            )
+            assertEquals(SyncStatus.COMPLETE, resumed.status)
+            assertEquals("a", fixture.right.resolve("a.txt").readText())
+            assertEquals("b", fixture.right.resolve("b.txt").readText())
+            assertEquals(setOf("a.txt", "b.txt"), resumed.baseline.keys)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    private fun roots(): SyncDavTestServer = SyncDavTestServer()
+
+    private fun entry(contents: String): SyncEntry {
+        val bytes = contents.toByteArray(Charsets.UTF_8)
+        return SyncEntry(
+            directory = false,
+            size = bytes.size.toLong(),
+            digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+        )
+    }
+
+    private fun assertThrowsIOException(block: () -> Unit) {
+        try {
+            block()
+            throw AssertionError("Expected IOException")
+        } catch (_: IOException) {
+            // Expected.
+        }
+    }
+
+    private class Callbacks : SyncCallbacks {
+        val checkpoints = mutableListOf<Map<String, SyncEntry>>()
+        var cancel = false
+        var onProgressAction: ((SyncStatus, Int, Int, Long, Long) -> Unit)? = null
+        var onCheckpointAction: ((Map<String, SyncEntry>) -> Unit)? = null
+        var onCheckCancelledAction: (() -> Unit)? = null
+
+        override fun checkCancelled() {
+            onCheckCancelledAction?.invoke()
+            if (cancel) throw CancellationException()
+        }
+
+        override fun onProgress(
+            status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long
+        ) {
+            onProgressAction?.invoke(status, completed, total, bytes, totalBytes)
+        }
+
+        override fun onOperation(operation: SyncOperation) = Unit
+
+        override fun onCheckpoint(baseline: Map<String, SyncEntry>) {
+            checkpoints += baseline
+            onCheckpointAction?.invoke(baseline)
+        }
+    }
+}

@@ -25,6 +25,8 @@ An open source Material Design file manager, for Android 5.0+.
 - Trash: Restore deleted local files and folders, or delete them permanently. [Usage and limits](docs/TRASH.md).
 - Archive support: View, extract and create common compressed files.
 - NAS support: View and manage files on FTP, SFTP, SMB and WebDAV servers.
+- Nextcloud: Connect using browser sign-in, including the authentication methods enabled on your server, without installing the Nextcloud app. [Setup and connection details](docs/NEXTCLOUD.md).
+- Folder sync: Optional one-way or two-way synchronization with background scheduling, progress, logs and deletion review. [Setup and safety details](docs/FOLDER_SYNC.md).
 - Cryptomator: Open detected format 8 password vaults with secure in-app text, image (including AVIF) and PDF previews. [Usage, limits and license details](docs/CRYPTOMATOR.md).
 - Themes: Customizable UI colors, plus night mode with optional true black.
 - Linux-aware: Like [Nautilus](https://apps.gnome.org/Nautilus/), knows symbolic links, file permissions and SELinux context.

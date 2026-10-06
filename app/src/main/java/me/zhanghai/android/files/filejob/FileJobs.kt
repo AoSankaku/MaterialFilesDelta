@@ -552,11 +552,12 @@ private fun FileJob.getReadOnlyFileStore(path: Path, exception: IOException): Po
     return if (fileStore.isReadOnly) fileStore else null
 }
 
-private fun FileJob.confirmRawVaultMutation(
+internal fun FileJob.confirmRawVaultMutation(
     paths: Iterable<Path>,
-    confirmationOverride: (() -> Boolean)? = null
-): Boolean =
-    runWithRawVaultMutationWarning(paths, {
+    confirmationOverride: (() -> Boolean)? = null,
+    forceWarning: Boolean = false
+): Boolean {
+    val confirm = {
         confirmationOverride?.invoke() ?: run {
             val result = showErrorDialog(
                 getString(R.string.raw_vault_warning_title),
@@ -569,7 +570,9 @@ private fun FileJob.confirmRawVaultMutation(
             )
             result.action == FileJobErrorAction.POSITIVE
         }
-    }) {}
+    }
+    return if (forceWarning) confirm() else runWithRawVaultMutationWarning(paths, confirm) {}
+}
 
 private class ErrorResult(
     val action: FileJobErrorAction,

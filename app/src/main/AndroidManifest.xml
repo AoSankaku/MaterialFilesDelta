@@ -81,6 +81,10 @@
             android:exported="false"
             android:label="@string/storage_analysis_title" />
         <activity
+            android:name=".trash.TrashActivity"
+            android:exported="false"
+            android:label="@string/trash_title" />
+        <activity
             android:name=".cryptomator.CryptomatorActivity"
             android:excludeFromRecents="true"
             android:exported="false"

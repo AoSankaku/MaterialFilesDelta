@@ -216,6 +216,10 @@ object Syscall {
     @Throws(SyscallException::class)
     external fun rename(oldPath: ByteString, newPath: ByteString)
 
+    /** Atomically refuses an existing destination; never falls back to an overwriting rename. */
+    @Throws(SyscallException::class)
+    external fun renameNoReplace(oldPath: ByteString, newPath: ByteString)
+
     @Throws(SyscallException::class)
     fun security_getenforce(): Boolean =
         try {

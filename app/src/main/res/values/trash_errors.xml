@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trash_safe_move_unavailable">Safe trash operations are unavailable on this storage. The original or trashed item was retained.</string>
+    <string name="trash_unreadable_records_format">%1$d trash item(s) could not be read. Their metadata was kept.</string>
+</resources>

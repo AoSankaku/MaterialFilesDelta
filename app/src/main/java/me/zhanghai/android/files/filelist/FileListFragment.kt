@@ -1253,9 +1253,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         ConfirmDeleteFilesDialogFragment.show(files, this)
     }
 
-    override fun deleteFiles(files: FileItemSet) {
+    override fun deleteFiles(files: FileItemSet, trashFiles: FileItemSet) {
         if (!allowVaultOperation(files.map { it.path })) return
-        FileJobService.delete(makePathListForJob(files), requireContext())
+        if (trashFiles.isNotEmpty()) {
+            FileJobService.trash(makePathListForJob(trashFiles), requireContext())
+        }
+        val permanentFiles = files.filterTo(fileItemSetOf()) { it !in trashFiles }
+        if (permanentFiles.isNotEmpty()) {
+            FileJobService.delete(makePathListForJob(permanentFiles), requireContext())
+        }
         viewModel.selectFiles(files, false)
     }
 

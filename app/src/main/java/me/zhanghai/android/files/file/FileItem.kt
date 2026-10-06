@@ -10,8 +10,10 @@ import androidx.annotation.WorkerThread
 import java8.nio.file.LinkOption
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
+import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
+import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.filelist.getCollationKeyForFileName
 import me.zhanghai.android.files.filelist.name
@@ -34,7 +36,8 @@ data class FileItem(
     val isHidden: Boolean,
     val mimeType: MimeType,
     val isCryptomatorVault: Boolean = false,
-    val isVaultLauncher: Boolean = false
+    val isVaultLauncher: Boolean = false,
+    @IgnoredOnParcel val canEncrypt: Boolean = false
 ) : Parcelable {
     val attributes: BasicFileAttributes
         get() = symbolicLinkTargetAttributes ?: attributesNoFollowLinks
@@ -54,9 +57,13 @@ fun Path.loadFileItem(): FileItem {
     val isHidden = isHidden
     if (!attributes.isSymbolicLink) {
         val mimeType = AndroidFileTypeDetector.getMimeType(this, attributes).asMimeType()
+        val isCryptomatorVault = attributes.isDirectory && CryptomatorVault.isVaultRoot(this)
+        val canEncrypt = attributes.isDirectory && !isCryptomatorVault &&
+            CryptomatorCreateActivity.isSupported(this) &&
+            parent?.let { CryptomatorCreateActivity.isSupported(it) } == true
         return FileItem(
             this, nameCollationKey, attributes, null, null, isHidden, mimeType,
-            attributes.isDirectory && CryptomatorVault.isVaultRoot(this)
+            isCryptomatorVault, canEncrypt = canEncrypt
         )
     }
     val symbolicLinkTarget = readSymbolicLinkByteString().toString()

@@ -64,10 +64,10 @@ class CryptomatorCreateActivity : AppActivity() {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
             return try {
                 val absolute = path.toAbsolutePath().normalize()
+                // Reject unsupported mounts without querying their provider during list loading.
+                LocalVaultAccess.expectedTree(absolute)
                 if (!isRealLocalDirectory(absolute) || CryptomatorVault.findContainingVault(absolute) != null ||
                     CryptomatorVault.isVaultRoot(absolute)) return false
-                // This rejects document providers and unknown mount points before the user enters a password.
-                LocalVaultAccess.expectedTree(absolute)
                 val parent = absolute.parent ?: return false
                 isRealLocalDirectory(parent) && CryptomatorVault.findContainingVault(parent) == null
             } catch (_: IOException) {

@@ -228,6 +228,8 @@ private class AndroidRecoveryRestartOperations(
     override fun launchStartup() {
         context.startActivity(
             Intent(context, StartupActivity::class.java)
+                .setAction(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
     }

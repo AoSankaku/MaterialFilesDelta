@@ -1,0 +1,212 @@
+/* Copyright (c) 2026 Material Files contributors. */
+
+package me.zhanghai.android.files.filelist
+
+import android.app.Application
+import android.os.Bundle
+import android.os.Looper
+import android.view.View
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
+import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.RecyclerView
+import java.net.URI
+import java.text.Collator
+import java.util.concurrent.TimeUnit
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.file.MimeType
+import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
+import me.zhanghai.android.files.util.putArgs
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.Mockito.mock
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [28])
+class BatchRenameDialogFragmentTest {
+    class Host : AppCompatActivity() {
+        override fun onCreate(savedInstanceState: Bundle?) {
+            setTheme(R.style.Theme_MaterialFiles)
+            super.onCreate(savedInstanceState)
+        }
+    }
+
+    class RenameHostFragment : Fragment(), BatchRenameDialogFragment.Listener {
+        var renamed: Pair<List<FileItem>, List<String>>? = null
+        override fun getBatchRenameExistingNames(): Set<String> = emptySet()
+        override fun renameFiles(files: FileItemSet, newNames: List<String>) {
+            renamed = files.toList() to newNames
+        }
+    }
+
+    @Before
+    fun setUp() {
+        TestFileSystemProvider.install()
+        val application = RuntimeEnvironment.getApplication()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }
+            .set(null, application)
+    }
+
+    @Test
+    fun reorderUpdatesCounterOrderAndSurvivesStopStartAndRecreation() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val host = controller.get()
+            var parent = RenameHostFragment()
+            host.supportFragmentManager.beginTransaction().add(parent, "rename-host").commitNow()
+            showDialog(parent, fileItemSetOf(file("alpha.txt"), file("beta.txt"), file("gamma.txt")))
+            var dialog = parent.childFragmentManager.findFragmentByTag(DIALOG_TAG)
+                as BatchRenameDialogFragment
+
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            dialog.requireDialog().findViewById<android.widget.EditText>(R.id.templateEdit)
+                .setText("File_\${start=1;padding=3}")
+            await(dialog) { isApplyEnabled(dialog) }
+            assertEquals(
+                listOf("File_001.txt", "File_002.txt", "File_003.txt"),
+                previewNames(dialog)
+            )
+
+            val recyclerView = dialog.requireDialog().findViewById<RecyclerView>(R.id.previewList)
+            val firstRow = requireNotNull(recyclerView.findViewHolderForAdapterPosition(0))
+            firstRow.itemView.findViewById<View>(R.id.moveDownButton).performClick()
+            await(dialog) {
+                isApplyEnabled(dialog) &&
+                    originalNames(dialog) == listOf("beta.txt", "alpha.txt", "gamma.txt")
+            }
+            assertEquals(
+                listOf("File_001.txt", "File_002.txt", "File_003.txt"),
+                previewNames(dialog)
+            )
+
+            controller.pause().stop().start().resume()
+            dialog = parent.childFragmentManager.findFragmentByTag(DIALOG_TAG)
+                as BatchRenameDialogFragment
+            await(dialog) { isApplyEnabled(dialog) }
+
+            controller.recreate()
+            parent = controller.get().supportFragmentManager.findFragmentByTag("rename-host")
+                as RenameHostFragment
+            dialog = parent.childFragmentManager.findFragmentByTag(DIALOG_TAG)
+                as BatchRenameDialogFragment
+            await(dialog) { isApplyEnabled(dialog) }
+            assertEquals(listOf("beta.txt", "alpha.txt", "gamma.txt"), originalNames(dialog))
+            assertEquals(
+                listOf("File_001.txt", "File_002.txt", "File_003.txt"),
+                previewNames(dialog)
+            )
+        }
+    }
+
+    @Test
+    fun duplicatePreviewDisablesApply() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val host = controller.get()
+            val parent = RenameHostFragment()
+            host.supportFragmentManager.beginTransaction().add(parent, "rename-host").commitNow()
+            val dialog = showDialog(parent, fileItemSetOf(file("alpha.txt"), file("beta.txt")))
+
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            dialog.requireDialog().findViewById<android.widget.EditText>(R.id.templateEdit)
+                .setText("same")
+            await(dialog) {
+                layoutRecyclerView(dialog)
+                val recyclerView = dialog.requireDialog().findViewById<RecyclerView>(R.id.previewList)
+                recyclerView.findViewHolderForAdapterPosition(0)?.itemView
+                    ?.findViewById<View>(R.id.previewError)?.visibility == View.VISIBLE
+            }
+            assertFalse(isApplyEnabled(dialog))
+        }
+    }
+
+    @Test
+    fun applyAfterStopAndStartDispatchesCurrentRename() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val host = controller.get()
+            val parent = RenameHostFragment()
+            host.supportFragmentManager.beginTransaction().add(parent, "rename-host").commitNow()
+            val dialog = showDialog(parent, fileItemSetOf(file("alpha.txt"), file("beta.txt")))
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            dialog.requireDialog().findViewById<android.widget.EditText>(R.id.templateEdit)
+                .setText("after_\${start=1;padding=2}")
+            await(dialog) { isApplyEnabled(dialog) }
+
+            controller.pause().stop().start().resume()
+            await(dialog) { isApplyEnabled(dialog) }
+            (dialog.requireDialog() as AlertDialog)
+                .getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+
+            assertEquals(listOf("alpha.txt", "beta.txt"), parent.renamed?.first?.map { it.name })
+            assertEquals(listOf("after_01.txt", "after_02.txt"), parent.renamed?.second)
+        }
+    }
+
+    private fun showDialog(parent: RenameHostFragment, files: FileItemSet): BatchRenameDialogFragment {
+        val dialog = BatchRenameDialogFragment().putArgs(BatchRenameDialogFragment.Args(files))
+        dialog.showNow(parent.childFragmentManager, DIALOG_TAG)
+        return dialog
+    }
+
+    private fun await(dialog: BatchRenameDialogFragment, condition: () -> Boolean) {
+        repeat(120) {
+            shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        assertTrue("Timed out waiting for batch rename preview", condition())
+    }
+
+    private fun previewNames(dialog: BatchRenameDialogFragment): List<String> =
+        rowTexts(dialog, R.id.previewName)
+
+    private fun originalNames(dialog: BatchRenameDialogFragment): List<String> =
+        rowTexts(dialog, R.id.originalName)
+
+    private fun rowTexts(dialog: BatchRenameDialogFragment, viewId: Int): List<String> {
+        shadowOf(Looper.getMainLooper()).idle()
+        val recyclerView = dialog.requireDialog().findViewById<RecyclerView>(R.id.previewList)
+        layoutRecyclerView(dialog)
+        shadowOf(Looper.getMainLooper()).idle()
+        return (0 until requireNotNull(recyclerView.adapter).itemCount).map { position ->
+            val holder = requireNotNull(recyclerView.findViewHolderForAdapterPosition(position))
+            holder.itemView.findViewById<TextView>(viewId).text.toString()
+        }
+    }
+
+    private fun layoutRecyclerView(dialog: BatchRenameDialogFragment) {
+        val recyclerView = dialog.requireDialog().findViewById<RecyclerView>(R.id.previewList)
+        val width = dialog.resources.displayMetrics.widthPixels
+        val height = (260 * dialog.resources.displayMetrics.density).toInt()
+        recyclerView.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+        )
+        recyclerView.layout(0, 0, width, height)
+    }
+
+    private fun isApplyEnabled(dialog: BatchRenameDialogFragment): Boolean =
+        (dialog.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled
+
+    private fun file(name: String) = FileItem(
+        LinuxFileSystemProvider.getPath(URI.create("file:///tmp/$name")),
+        Collator.getInstance().getCollationKeyForFileName(name),
+        mock(java8.nio.file.attribute.BasicFileAttributes::class.java),
+        null, null, false, MimeType.TEXT_PLAIN
+    )
+
+    companion object {
+        private const val DIALOG_TAG = "batch-rename"
+    }
+}

@@ -133,6 +133,24 @@ class RawVaultMutationWarningTest {
     }
 
     @Test
+    fun canceledBatchRenameWarningStopsBeforeAnyMutation() {
+        val target = path()
+        val temporary = path()
+        `when`(ciphertextFile.resolveSibling(anyString())).thenReturn(temporary)
+        `when`(ciphertextFile.resolveSibling("renamed")).thenReturn(target)
+        var warningShown = false
+        val job = BatchRenameFileJob(listOf(ciphertextFile), listOf("renamed")) {
+            warningShown = true
+            false
+        }
+
+        runJob(job)
+
+        assertTrue(warningShown)
+        assertTrue(noFileMutationProviderCalls())
+    }
+
+    @Test
     fun canceledWriteJobNotifiesFalseAndDoesNotWrite() {
         var warningShown = false
         val results = mutableListOf<Boolean>()

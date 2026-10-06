@@ -552,7 +552,7 @@ private fun FileJob.getReadOnlyFileStore(path: Path, exception: IOException): Po
     return if (fileStore.isReadOnly) fileStore else null
 }
 
-private fun FileJob.confirmRawVaultMutation(
+internal fun FileJob.confirmRawVaultMutation(
     paths: Iterable<Path>,
     confirmationOverride: (() -> Boolean)? = null
 ): Boolean =
@@ -570,6 +570,27 @@ private fun FileJob.confirmRawVaultMutation(
             result.action == FileJobErrorAction.POSITIVE
         }
     }) {}
+
+internal fun FileJob.retryBatchRename(exception: IOException): Boolean {
+    val recoveryException = exception as? BatchRenameRecoveryException
+    val wasInterrupted = if (recoveryException != null) Thread.interrupted() else false
+    try {
+        if (recoveryException == null && exception is UserActionRequiredException && showUserAction(exception)) {
+            return true
+        }
+        val message = if (recoveryException != null) {
+            getString(R.string.batch_rename_job_recovery_error, recoveryException.locations.joinToString("\n"))
+        } else {
+            getString(R.string.batch_rename_job_error, exception.toString())
+        }
+        val result = showErrorDialog(getString(R.string.batch_rename_job_error_title), message,
+            null, false, getString(if (recoveryException == null) R.string.retry else android.R.string.ok),
+            if (recoveryException == null) getString(android.R.string.cancel) else null, null)
+        return recoveryException == null && result.action == FileJobErrorAction.POSITIVE
+    } finally {
+        if (wasInterrupted) Thread.currentThread().interrupt()
+    }
+}
 
 private class ErrorResult(
     val action: FileJobErrorAction,

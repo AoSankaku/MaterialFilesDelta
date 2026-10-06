@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_rename_job_error_title">Couldn’t rename files</string>
+    <string name="batch_rename_job_error">The batch rename stopped.\n\n%1$s</string>
+    <string name="batch_rename_job_recovery_error">The original names of some files could not be restored or verified. Check these locations and their parent folders, and restore the names manually before trying again:\n\n%1$s</string>
+</resources>

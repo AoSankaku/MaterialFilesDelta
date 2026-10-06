@@ -29,14 +29,16 @@ object Settings {
     val STORAGES: SettingLiveData<List<Storage>> =
         ParcelValueSettingLiveData(
             R.string.pref_key_storages,
-            listOf(FileSystemRoot(null, true), PrimaryStorageVolume(null, true))
+            listOf(FileSystemRoot(null, true), PrimaryStorageVolume(null, true)),
+            { value -> value is List<*> && value.all { it is Storage } }
         )
 
     val FILE_LIST_DEFAULT_DIRECTORY: SettingLiveData<Path> =
         ParcelValueSettingLiveData(
             R.string.pref_key_file_list_default_directory,
             @Suppress("DEPRECATION")
-            Paths.get(Environment.getExternalStorageDirectory().absolutePath)
+            Paths.get(Environment.getExternalStorageDirectory().absolutePath),
+            { it is Path }
         )
 
     val FILE_LIST_PERSISTENT_DRAWER_OPEN: SettingLiveData<Boolean> =
@@ -60,7 +62,8 @@ object Settings {
     val FILE_LIST_SORT_OPTIONS: SettingLiveData<FileSortOptions> =
         ParcelValueSettingLiveData(
             R.string.pref_key_file_list_sort_options,
-            FileSortOptions(FileSortOptions.By.NAME, FileSortOptions.Order.ASCENDING, true)
+            FileSortOptions(FileSortOptions.By.NAME, FileSortOptions.Order.ASCENDING, true),
+            ::isFileSortOptions
         )
 
     val CREATE_ARCHIVE_TYPE: SettingLiveData<Int> =
@@ -91,7 +94,8 @@ object Settings {
         ParcelValueSettingLiveData(
             R.string.pref_key_ftp_server_home_directory,
             @Suppress("DEPRECATION")
-            Paths.get(Environment.getExternalStorageDirectory().absolutePath)
+            Paths.get(Environment.getExternalStorageDirectory().absolutePath),
+            { it is Path }
         )
 
     val FTP_SERVER_WRITABLE: SettingLiveData<Boolean> =
@@ -133,7 +137,15 @@ object Settings {
         )
 
     val STANDARD_DIRECTORY_SETTINGS: SettingLiveData<List<StandardDirectorySettings>> =
-        ParcelValueSettingLiveData(R.string.pref_key_standard_directory_settings, emptyList())
+        ParcelValueSettingLiveData(
+            R.string.pref_key_standard_directory_settings,
+            emptyList(),
+            { value ->
+                value is List<*> && value.all {
+                    it is StandardDirectorySettings && it.id.isNotEmpty()
+                }
+            }
+        )
 
     val BOOKMARK_DIRECTORIES: SettingLiveData<List<BookmarkDirectory>> =
         ParcelValueSettingLiveData(
@@ -149,7 +161,12 @@ object Settings {
                         ).absolutePath
                     )
                 )
-            )
+            ),
+            { value ->
+                value is List<*> && value.all {
+                    it is BookmarkDirectory && it.path is Path
+                }
+            }
         )
 
     val ROOT_STRATEGY: SettingLiveData<RootStrategy> =
@@ -191,4 +208,9 @@ object Settings {
         R.string.pref_key_media_viewer_include_videos,
         R.bool.pref_default_value_media_viewer_include_videos
     )
+
+    private fun isFileSortOptions(value: Any?): Boolean =
+        value is FileSortOptions
+            && value.by in FileSortOptions.By.values()
+            && value.order in FileSortOptions.Order.values()
 }

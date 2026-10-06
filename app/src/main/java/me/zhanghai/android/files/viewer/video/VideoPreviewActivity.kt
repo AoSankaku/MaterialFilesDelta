@@ -31,6 +31,7 @@ class VideoPreviewActivity : AppActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
 
         val path = intent.extraPath
         val mimeType = intent.getStringExtra(EXTRA_MIME_TYPE)?.let(::parseMimeType)

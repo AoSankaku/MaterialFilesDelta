@@ -11,6 +11,7 @@ import android.view.View
 import androidx.fragment.app.commit
 import java8.nio.file.Path
 import me.zhanghai.android.files.app.AppActivity
+import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.BuildConfig
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
@@ -22,8 +23,13 @@ class ImageViewerActivity : AppActivity() {
     private var containsVaultPaths = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (StartupRecovery.shouldRecover) {
+            super.onCreate(null)
+            return
+        }
         containsVaultPaths = intent.hasCryptomatorPathHint
         super.onCreate(if (containsVaultPaths) null else savedInstanceState)
+        if (isRecoveryRedirected) return
 
         if (containsVaultPaths) {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)

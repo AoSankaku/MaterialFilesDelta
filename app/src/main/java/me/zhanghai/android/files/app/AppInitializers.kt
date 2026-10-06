@@ -10,8 +10,8 @@ import android.os.Build
 import android.webkit.WebView
 import jcifs.context.SingletonContext
 import me.zhanghai.android.files.BuildConfig
-import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.coil.initializeCoil
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.filejob.fileJobNotificationTemplate
 import me.zhanghai.android.files.ftpserver.ftpServerServiceNotificationTemplate
 import me.zhanghai.android.files.hiddenapi.HiddenApi
@@ -30,19 +30,59 @@ import me.zhanghai.android.files.provider.sftp.client.Client as SftpClient
 import me.zhanghai.android.files.provider.smb.client.Client as SmbClient
 import me.zhanghai.android.files.provider.webdav.client.Client as WebDavClient
 
-val appInitializers = listOf(
-    ::initializeCryptomatorSessions,
-    ::initializeFirebase,
-    ::disableHiddenApiChecks,
-    ::initializeWebViewDebugging,
-    ::initializeCoil,
-    ::initializeFileSystemProviders,
-    ::upgradeApp,
-    ::initializeLiveDataObjects,
-    ::initializeCustomTheme,
-    ::initializeNightMode,
-    ::createNotificationChannels
+internal enum class AppInitializerPolicy { REQUIRED, OPTIONAL }
+
+internal data class AppInitializer(
+    val name: String,
+    val policy: AppInitializerPolicy,
+    val initialize: () -> Unit
 )
+
+internal data class AppInitializationResult(val failedInitializer: String? = null)
+
+internal val appInitializers = listOf(
+    AppInitializer("cryptomator-sessions", AppInitializerPolicy.REQUIRED,
+        ::initializeCryptomatorSessions),
+    AppInitializer("firebase", AppInitializerPolicy.OPTIONAL, ::initializeFirebase),
+    AppInitializer("hidden-api", AppInitializerPolicy.REQUIRED, ::disableHiddenApiChecks),
+    AppInitializer("webview-debugging", AppInitializerPolicy.OPTIONAL,
+        ::initializeWebViewDebugging),
+    AppInitializer("coil", AppInitializerPolicy.OPTIONAL, ::initializeCoil),
+    AppInitializer("filesystem-providers", AppInitializerPolicy.REQUIRED,
+        ::initializeFileSystemProviders),
+    AppInitializer("app-migrations", AppInitializerPolicy.REQUIRED, ::upgradeApp),
+    AppInitializer("settings", AppInitializerPolicy.REQUIRED, ::initializeLiveDataObjects),
+    AppInitializer("custom-theme", AppInitializerPolicy.REQUIRED, ::initializeCustomTheme),
+    AppInitializer("night-mode", AppInitializerPolicy.REQUIRED, ::initializeNightMode),
+    AppInitializer("notification-channels", AppInitializerPolicy.OPTIONAL,
+        ::createNotificationChannels)
+)
+
+/** Runs required setup in order and never continues after a partially applied required setup. */
+internal fun runAppInitializers(
+    initializers: List<AppInitializer>,
+    onRequiredFailure: (String, Throwable) -> Unit,
+    onOptionalFailure: (String, Throwable) -> Unit
+): AppInitializationResult {
+    for (initializer in initializers) {
+        try {
+            initializer.initialize()
+        } catch (throwable: RuntimeException) {
+            if (initializer.policy == AppInitializerPolicy.REQUIRED) {
+                onRequiredFailure(initializer.name, throwable)
+                return AppInitializationResult(initializer.name)
+            }
+            onOptionalFailure(initializer.name, throwable)
+        } catch (throwable: LinkageError) {
+            if (initializer.policy == AppInitializerPolicy.REQUIRED) {
+                onRequiredFailure(initializer.name, throwable)
+                return AppInitializationResult(initializer.name)
+            }
+            onOptionalFailure(initializer.name, throwable)
+        }
+    }
+    return AppInitializationResult()
+}
 
 private fun initializeFirebase() {
 //#ifdef NONFREE
@@ -63,14 +103,22 @@ private fun initializeWebViewDebugging() {
 private fun initializeFileSystemProviders() {
     FileSystemProviders.install()
     FileSystemProviders.overflowWatchEvents = true
-    // SingletonContext.init() calls NameServiceClientImpl.initCache() which connects to network.
-    AsyncTask.THREAD_POOL_EXECUTOR.execute {
-        SingletonContext.init(
-            Properties().apply {
-                setProperty("jcifs.netbios.cachePolicy", "0")
-                setProperty("jcifs.smb.client.maxVersion", "SMB1")
+    // NameServiceClientImpl.initCache() can perform network work, so keep it off the main thread.
+    try {
+        AsyncTask.THREAD_POOL_EXECUTOR.execute {
+            try {
+                SingletonContext.init(
+                    Properties().apply {
+                        setProperty("jcifs.netbios.cachePolicy", "0")
+                        setProperty("jcifs.smb.client.maxVersion", "SMB1")
+                    }
+                )
+            } catch (exception: RuntimeException) {
+                StartupRecovery.recordRepair(application, "smb", exception)
             }
-        )
+        }
+    } catch (exception: RuntimeException) {
+        StartupRecovery.recordRepair(application, "smb", exception)
     }
     FtpClient.authenticator = FtpServerAuthenticator
     SftpClient.authenticator = SftpServerAuthenticator
@@ -79,7 +127,7 @@ private fun initializeFileSystemProviders() {
 }
 
 private fun initializeLiveDataObjects() {
-    // Force initialization of LiveData objects so that it won't happen on a background thread.
+    // Force initialization of LiveData objects so it won't happen on a background thread.
     StorageVolumeListLiveData.value
     Settings.FILE_LIST_DEFAULT_DIRECTORY.value
 }

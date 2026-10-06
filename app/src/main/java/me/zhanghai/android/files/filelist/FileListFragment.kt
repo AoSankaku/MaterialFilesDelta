@@ -61,6 +61,7 @@ import java8.nio.file.Paths
 import kotlin.math.roundToInt
 import kotlinx.parcelize.Parcelize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -76,6 +77,7 @@ import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.app.application
+import me.zhanghai.android.files.app.RecoveryStore
 import me.zhanghai.android.files.app.clipboardManager
 import me.zhanghai.android.files.compat.checkSelfPermissionCompat
 import me.zhanghai.android.files.compat.setGroupDividerEnabledCompat
@@ -191,7 +193,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     )
 
     private val args by args<Args>()
-    private val argsPath by lazy { args.intent.extraPath }
+    private val argsPath by lazy {
+        try {
+            args.intent.extraPath
+        } catch (exception: RuntimeException) {
+            RecoveryStore(requireContext().applicationContext).recordRepair("initial_path", exception)
+            Paths.get("/").also { args.intent.extraPath = it }
+        }
+    }
     internal val originalIntent: Intent
         get() = args.intent
 
@@ -402,7 +411,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 setListSubtitle(getString(R.string.loading))
                 binding.progress.fadeToVisibilityUnsafe(true)
                 (activity as? FileListActivity)?.readFileListState(this@FileListFragment)?.let {
-                    viewModel.restoreState(it)
+                    try {
+                        viewModel.restoreState(it)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (exception: RuntimeException) {
+                        // Keep the pane and its requested folder; only abandon its unusable
+                        // browsing snapshot. A directory/network error is handled by the loader.
+                        (activity as? FileListActivity)?.discardFileListState(this@FileListFragment)
+                        RecoveryStore(requireContext().applicationContext)
+                            .recordRepair("pane_restore", exception)
+                        viewModel.resetTo(fallbackCurrentPath)
+                        viewModel.stopSearching()
+                        viewModel.selectFiles(viewModel.selectedFiles, false)
+                    }
                 }
             }
             initializeFileListAfterRestore()
@@ -550,6 +572,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         updateShowHiddenFilesMenuItem()
         requireActivity().invalidateOptionsMenu()
         if (isResumed) ensurePermissions()
+        (activity as? FileListActivity)?.showRecoveryNotice()
     }
 
     override fun onResume() {
@@ -1039,7 +1062,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 stateful, visibleFiles, submittedSearchState.isSearching
             )
             if (stateful is Success) {
-                viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+                try {
+                    viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+                } catch (exception: RuntimeException) {
+                    RecoveryStore(requireContext().applicationContext)
+                        .recordRepair("scroll_restore", exception)
+                    (activity as? FileListActivity)?.showRecoveryNotice()
+                }
             }
         }
     }

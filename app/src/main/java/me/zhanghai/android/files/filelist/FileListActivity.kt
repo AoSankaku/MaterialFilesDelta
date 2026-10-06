@@ -22,10 +22,18 @@ import androidx.appcompat.widget.ListPopupWindow
 import androidx.fragment.app.commitNow
 import androidx.activity.viewModels
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java8.nio.file.Path
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.AppActivity
+import me.zhanghai.android.files.app.RecoveryStore
+import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.databinding.FilePaneDropdownItemBinding
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.util.createIntent
@@ -51,9 +59,15 @@ class FileListActivity : AppActivity() {
     private lateinit var paneStatePersistence: FilePaneStatePersistence
     private lateinit var paneSessionId: String
     private var usesPersistentLauncherSession = false
+    private var isCheckingRecoveryNotice = false
+    private var hasShownRecoveryNotice = false
     private val lockListener = Runnable { purgeLockedVaults() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (StartupRecovery.shouldRecover) {
+            super.onCreate(null)
+            return
+        }
         // The Bundle only carries this small key. The ordered pane descriptors and each pane's
         // browsing snapshot live in AtomicFiles so an unbounded pane list cannot exceed Binder's
         // activity-state transaction limit.
@@ -116,6 +130,10 @@ class FileListActivity : AppActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        if (!this::paneStateStore.isInitialized) {
+            super.onSaveInstanceState(outState)
+            return
+        }
         saveCurrentPane()
         persistPaneSession()
         outState.putString(STATE_PANE_SESSION_ID, paneSessionId)
@@ -123,6 +141,10 @@ class FileListActivity : AppActivity() {
     }
 
     override fun onDestroy() {
+        if (!this::paneStateStore.isInitialized) {
+            super.onDestroy()
+            return
+        }
         CryptomatorSessions.forApplication(application).removeLockListener(lockListener)
         super.onDestroy()
         if (isFinishing && !isChangingConfigurations && !usesPersistentLauncherSession) {
@@ -131,6 +153,10 @@ class FileListActivity : AppActivity() {
     }
 
     override fun onStop() {
+        if (!this::paneStateStore.isInitialized) {
+            super.onStop()
+            return
+        }
         panePopup?.dismiss()
         panePopup = null
         paneDialog?.dismiss()
@@ -142,7 +168,44 @@ class FileListActivity : AppActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (!this::paneStateStore.isInitialized) return
         purgeLockedVaults()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        showRecoveryNotice()
+    }
+
+    internal fun showRecoveryNotice() {
+        if (!this::paneStateStore.isInitialized) return
+        if (isCheckingRecoveryNotice || hasShownRecoveryNotice ||
+            !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        isCheckingRecoveryNotice = true
+        lifecycleScope.launch {
+            val store = RecoveryStore(applicationContext)
+            var recovered = false
+            var shown = false
+            try {
+                withContext(Dispatchers.IO) { recovered = store.takeRepairNotice() }
+                if (!recovered || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                    isFinishing || isDestroyed) return@launch
+                MaterialAlertDialogBuilder(this@FileListActivity)
+                    .setTitle(R.string.recovery_notice_title)
+                    .setMessage(R.string.recovery_notice_message)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show()
+                shown = true
+                hasShownRecoveryNotice = true
+            } finally {
+                isCheckingRecoveryNotice = false
+                if (recovered && !shown) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        store.recordRepair("deferred_notice")
+                    }
+                }
+            }
+        }
     }
 
     private fun purgeLockedVaults() {
@@ -184,6 +247,12 @@ class FileListActivity : AppActivity() {
         if (paneId !in panes.ids) return
         fileListStates[paneId] = state
         paneStatePersistence.writePaneState(paneSessionId, paneId, state)
+    }
+
+    internal fun discardFileListState(source: FileListFragment) {
+        val paneId = paneIdFor(source) ?: return
+        fileListStates.remove(paneId)
+        paneStatePersistence.quarantinePaneState(paneSessionId, paneId)
     }
 
     private fun updatePaneHeader() {

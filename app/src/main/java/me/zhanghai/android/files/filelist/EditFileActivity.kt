@@ -27,6 +27,7 @@ class EditFileActivity : AppActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
 
         if (args.path.isRawVaultCiphertextPath) {
             MaterialAlertDialogBuilder(this)

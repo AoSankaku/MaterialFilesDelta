@@ -16,6 +16,7 @@ class TextEditorActivity : AppActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
 
         // Calls ensureSubDecor().
         findViewById<View>(android.R.id.content)
@@ -29,6 +30,7 @@ class TextEditorActivity : AppActivity() {
     }
 
     override fun onSupportNavigateUp(): Boolean {
+        if (isRecoveryRedirected) return super.onSupportNavigateUp()
         if (fragment.onSupportNavigateUp()) {
             return true
         }

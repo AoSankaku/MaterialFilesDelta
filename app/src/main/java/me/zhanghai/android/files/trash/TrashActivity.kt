@@ -27,6 +27,7 @@ class TrashActivity : AppActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
         setContentView(R.layout.trash_activity)
         model = ViewModelProvider(this)[TrashViewModel::class.java]
         setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
@@ -49,10 +50,12 @@ class TrashActivity : AppActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isRecoveryRedirected) return
         model.refresh()
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        if (isRecoveryRedirected) return false
         menu.add(Menu.NONE, R.id.action_refresh, Menu.NONE, R.string.trash_refresh)
         menu.add(Menu.NONE, R.id.action_select_all, Menu.NONE, R.string.trash_select_all)
         menu.add(Menu.NONE, R.id.action_delete, Menu.NONE, R.string.trash_empty_action)
@@ -60,6 +63,7 @@ class TrashActivity : AppActivity() {
     }
 
     override fun onPrepareOptionsMenu(menu: Menu): Boolean {
+        if (isRecoveryRedirected) return true
         val state = model.state.value ?: return true
         val idle = !state.working && !state.loading
         menu.findItem(R.id.action_refresh).isEnabled = !state.working
@@ -68,13 +72,16 @@ class TrashActivity : AppActivity() {
         return super.onPrepareOptionsMenu(menu)
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
-        R.id.action_refresh -> { model.refresh(); true }
-        R.id.action_select_all -> { model.selectAll(); true }
-        R.id.action_delete -> {
-            confirmDelete(model.state.value?.entries.orEmpty().map { it.id }); true
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (isRecoveryRedirected) return super.onOptionsItemSelected(item)
+        return when (item.itemId) {
+            R.id.action_refresh -> { model.refresh(); true }
+            R.id.action_select_all -> { model.selectAll(); true }
+            R.id.action_delete -> {
+                confirmDelete(model.state.value?.entries.orEmpty().map { it.id }); true
+            }
+            else -> super.onOptionsItemSelected(item)
         }
-        else -> super.onOptionsItemSelected(item)
     }
 
     private fun confirmDelete(ids: List<String>) {

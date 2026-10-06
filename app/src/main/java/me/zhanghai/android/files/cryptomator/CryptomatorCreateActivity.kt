@@ -118,6 +118,7 @@ class CryptomatorCreateActivity : AppActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(null)
+        if (isRecoveryRedirected) return
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         converting = intent.getBooleanExtra(EXTRA_CONVERT, false)

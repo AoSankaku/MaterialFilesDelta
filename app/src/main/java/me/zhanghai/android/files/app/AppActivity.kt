@@ -17,21 +17,40 @@ import androidx.fragment.app.FragmentManager
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper
 import me.zhanghai.android.files.theme.night.NightModeHelper
+import me.zhanghai.android.files.R
 
-abstract class AppActivity : AppCompatActivity() {
+/** Marks the narrowly scoped AppActivity instances redirected to startup recovery. */
+internal interface RecoveryRedirectedActivity {
+    val isRecoveryRedirected: Boolean
+}
+
+abstract class AppActivity : AppCompatActivity(), RecoveryRedirectedActivity {
     private var isDelegateCreated = false
+
+    final override var isRecoveryRedirected: Boolean = false
+        private set
 
     override fun getDelegate(): AppCompatDelegate {
         val delegate = super.getDelegate()
 
         if (!isDelegateCreated) {
             isDelegateCreated = true
-            NightModeHelper.apply(this)
+            if (!StartupRecovery.shouldRecover) {
+                NightModeHelper.apply(this)
+            }
         }
         return delegate
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (StartupRecovery.shouldRecover) {
+            isRecoveryRedirected = true
+            setTheme(R.style.Theme_MaterialFiles)
+            super.onCreate(null)
+            startActivity(android.content.Intent(this, RecoveryActivity::class.java))
+            finish()
+            return
+        }
         CustomThemeHelper.apply(this)
 
         super.onCreate(savedInstanceState)
@@ -63,7 +82,9 @@ abstract class AppActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        protectUnlockedVault()
+        if (!isRecoveryRedirected) {
+            protectUnlockedVault()
+        }
     }
 
     private fun protectUnlockedVault() {

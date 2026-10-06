@@ -22,6 +22,11 @@ class TrailData private constructor(
     private val states: MutableList<Parcelable?>,
     val currentIndex: Int
 ) : ParcelableState {
+    internal fun isValid(): Boolean =
+        trail.isNotEmpty() && (trail as List<*>).all { it is Path } &&
+            currentIndex in trail.indices && states.size == trail.size &&
+            (states as List<*>).all { it == null || it is Parcelable }
+
     fun navigateTo(lastState: Parcelable, path: Path): TrailData {
         val newTrail = createTrail(path)
         val newStates = mutableListOf<Parcelable?>()

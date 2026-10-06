@@ -24,6 +24,7 @@ class SaveAsActivity : AppActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isRecoveryRedirected) return
 
         val intent = intent
         val mimeType = intent.type?.asMimeTypeOrNull() ?: MimeType.ANY

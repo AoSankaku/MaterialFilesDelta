@@ -13,8 +13,6 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.map
 import java8.nio.file.Path
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
 import me.zhanghai.android.files.cryptomator.RawVaultBrowseScopeStack
@@ -78,13 +76,12 @@ class FileListViewModel : ViewModel() {
     }
 
     suspend fun restoreState(state: FileListSavedState) {
+        if (hasTrail) return
+        require(state.isValid()) { "Invalid saved browsing state" }
         // Raw browsing is an explicit, transient grant and must never survive restoration.
         val restoredPath = state.trailData.currentPath
-        val containingVault = runInterruptible(Dispatchers.IO) {
-            CryptomatorVault.findContainingVault(restoredPath)
-        }
-        // A navigation/unlock result can establish a newer trail while the check is running.
-        if (hasTrail) return
+        // Restoration only copies state. Metadata and vault routing belong to the list worker,
+        // so an offline remote folder cannot delay or prevent the UI from becoming usable.
         clearRawVaultScopes()
         val lockedPath = state.trailData.trail.firstOrNull { it.isLockedCryptomatorPath }
         val restoredState = if (lockedPath != null) {
@@ -95,11 +92,7 @@ class FileListViewModel : ViewModel() {
                 state.isStorageAccessRequested, state.isNotificationPermissionRequested
             )
         } else state
-        if (containingVault != null) {
-            trailLiveData.resetTo(containingVault.parent ?: containingVault)
-        } else {
-            trailLiveData.restoreState(restoredState.trailData)
-        }
+        trailLiveData.restoreState(restoredState.trailData)
         _searchStateLiveData.value = SearchState(restoredState.isSearching, restoredState.searchQuery)
         recentLayoutState = restoredState.recentLayoutState
         _recentFilesLiveData.value = restoredState.isShowingRecentFiles

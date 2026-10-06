@@ -32,6 +32,9 @@ internal class FilePaneStatePersistence(
     fun deletePaneState(sessionId: String, paneId: Long) =
         scope.launch { store.deletePaneState(sessionId, paneId) }
 
+    fun quarantinePaneState(sessionId: String, paneId: Long) =
+        scope.launch { store.quarantinePaneState(sessionId, paneId) }
+
     fun deleteSession(sessionId: String) =
         scope.launch { store.deleteSession(sessionId) }
 

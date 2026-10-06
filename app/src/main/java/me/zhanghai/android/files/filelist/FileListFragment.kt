@@ -450,29 +450,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun initializeFileListAfterRestore() {
         val viewLifecycleOwner = viewLifecycleOwner
-        viewModel.pickOptionsLiveData.observe(viewLifecycleOwner) {
-            updateExitOnBackPressedCallback()
-        }
-        addOnBackPressedCallback(
-            object : OnBackPressedCallback(false) {
-                override fun handleOnBackPressed() {
-                    viewModel.navigateUp()
-                }
-            }
-                .also { callback ->
-                    viewModel.recentFilesLiveData.observe(viewLifecycleOwner) {
-                        callback.isEnabled = viewModel.canNavigateUpBreadcrumb
-                    }
-                    viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) {
-                        callback.isEnabled = viewModel.canNavigateUpBreadcrumb
-                    }
-                }
-        )
-        addOnBackPressedCallback(overlayActionMode.onBackPressedCallback)
-        addOnBackPressedCallback(SpeedDialViewOnBackPressedCallback(binding.speedDialView))
-        binding.drawerLayout?.let {
-            addOnBackPressedCallback(DrawerLayoutOnBackPressedCallback(it))
-        }
+        // Restoration may resume after STARTED, when registering an observer delivers its value
+        // immediately. Establish the requested/default trail before any dependent observer runs.
         run {
             var path = argsPath
             val intent = args.intent
@@ -534,6 +513,29 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 viewModel.resetTo(path)
             }
             viewModel.pickOptions = pickOptions
+        }
+        viewModel.pickOptionsLiveData.observe(viewLifecycleOwner) {
+            updateExitOnBackPressedCallback()
+        }
+        addOnBackPressedCallback(
+            object : OnBackPressedCallback(false) {
+                override fun handleOnBackPressed() {
+                    viewModel.navigateUp()
+                }
+            }
+                .also { callback ->
+                    viewModel.recentFilesLiveData.observe(viewLifecycleOwner) {
+                        callback.isEnabled = viewModel.canNavigateUpBreadcrumb
+                    }
+                    viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) {
+                        callback.isEnabled = viewModel.canNavigateUpBreadcrumb
+                    }
+                }
+        )
+        addOnBackPressedCallback(overlayActionMode.onBackPressedCallback)
+        addOnBackPressedCallback(SpeedDialViewOnBackPressedCallback(binding.speedDialView))
+        binding.drawerLayout?.let {
+            addOnBackPressedCallback(DrawerLayoutOnBackPressedCallback(it))
         }
         viewModel.currentPathLiveData.observe(viewLifecycleOwner) { onCurrentPathChanged(it) }
         viewModel.searchViewExpandedLiveData.observe(viewLifecycleOwner) {

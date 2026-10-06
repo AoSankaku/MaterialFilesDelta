@@ -21,8 +21,9 @@ class BreadcrumbLiveData(
     }
 
     private fun loadValue() {
+        // Navigation roots can notify before an asynchronous pane restore supplies its trail.
+        val trailData = trailLiveData.value ?: return
         val navigationRootMap = NavigationRootMapLiveData.valueCompat
-        val trailData = trailLiveData.valueCompat
         val paths = mutableListOf<Path>()
         val nameProducers = mutableListOf<(Context) -> String>()
         var selectedIndex = trailData.currentIndex

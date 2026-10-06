@@ -47,6 +47,44 @@ class FileListStartupTest {
         verifyStartup("/startup/child", expectedCanNavigateUp = true)
     }
 
+    @Test
+    fun alreadyStartedRootPaneWaitsForItsInitialTrail() {
+        verifyDelayedStartup("/", expectedCanNavigateUp = false)
+    }
+
+    @Test
+    fun alreadyStartedNestedPaneWaitsForItsInitialTrail() {
+        verifyDelayedStartup("/startup/child", expectedCanNavigateUp = true)
+    }
+
+    private fun verifyDelayedStartup(path: String, expectedCanNavigateUp: Boolean) {
+        val viewModel = FileListViewModel()
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this)
+            override val lifecycle: Lifecycle get() = registry
+        }
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        try {
+            // Disk restoration can resume after the view has already become STARTED, including
+            // a fresh launch or a retry after the browsing state has been reset.
+            viewModel.recentFilesLiveData.observe(owner) { }
+            viewModel.breadcrumbLiveData.observe(owner) { }
+            assertNull(viewModel.breadcrumbLiveData.value)
+            assertFalse(viewModel.canNavigateUpBreadcrumb)
+            Settings.STORAGES.putValue(listOf(FileSystemRoot("Updated root", true)))
+            assertNull(viewModel.breadcrumbLiveData.value)
+
+            viewModel.resetTo(Paths.get(path))
+
+            val breadcrumb = checkNotNull(viewModel.breadcrumbLiveData.value)
+            assertEquals(path, breadcrumb.paths[breadcrumb.selectedIndex].toString())
+            assertEquals(expectedCanNavigateUp, viewModel.canNavigateUpBreadcrumb)
+        } finally {
+            owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
+    }
+
     private fun verifyStartup(path: String, expectedCanNavigateUp: Boolean) {
         val viewModel = FileListViewModel()
         val owner = object : LifecycleOwner {

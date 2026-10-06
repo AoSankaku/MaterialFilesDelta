@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<resources>
+    <string name="batch_rename_title">一括リネーム</string>
+    <string name="batch_rename_mode_replace">テキストを置換</string>
+    <string name="batch_rename_mode_template">テンプレート</string>
+    <string name="batch_rename_search">検索する文字列</string>
+    <string name="batch_rename_replacement">置換後の文字列</string>
+    <string name="batch_rename_template">名前のテンプレート</string>
+    <string name="batch_rename_regex">正規表現を使用</string>
+    <string name="batch_rename_match_case">大文字と小文字を区別</string>
+    <string name="batch_rename_match_all">一致する箇所をすべて置換</string>
+    <string name="batch_rename_keep_extension">拡張子を維持</string>
+    <string name="batch_rename_insert_counter">連番</string>
+    <string name="batch_rename_insert_date">日付</string>
+    <string name="batch_rename_preview">プレビュー・ファイルを上下に動かすと連番の順番が変わります</string>
+    <string name="batch_rename_choose_directory">一括リネームするファイルを同じフォルダーから選択してください。</string>
+    <string name="batch_rename_move_up">%1$sを上へ移動</string>
+    <string name="batch_rename_move_down">%1$sを下へ移動</string>
+    <string name="batch_rename_error_invalid_regex">正規表現が正しくありません。</string>
+    <string name="batch_rename_error_invalid_replacement">置換式が正しくありません。</string>
+    <string name="batch_rename_error_invalid_counter">連番の指定が正しくありません。</string>
+    <string name="batch_rename_error_invalid_name">生成されるファイル名が正しくありません。</string>
+    <string name="batch_rename_error_duplicate_name">複数のファイルが同じ名前になります。</string>
+    <string name="batch_rename_error_name_exists">同じ名前のファイルがすでにあります。</string>
+    <string name="batch_rename_syntax_help">連番: ${} または ${start=1;padding=3;increment=1}。日時: $YYYY $MM $DD $hh $mm $ss。Java正規表現の置換グループ: $1、ドル記号そのもの: $$。日時は作成日時を使い、取得できない場合は更新日時を使います。</string>
+</resources>

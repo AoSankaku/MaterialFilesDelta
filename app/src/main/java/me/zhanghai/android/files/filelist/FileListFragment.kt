@@ -162,7 +162,8 @@ import me.zhanghai.android.files.viewer.image.MediaViewerPolicy
 class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.Listener,
     ConfirmReplaceFileDialogFragment.Listener, OpenApkDialogFragment.Listener,
     ConfirmDeleteFilesDialogFragment.Listener, CreateArchiveDialogFragment.Listener,
-    RenameFileDialogFragment.Listener, CreateFileDialogFragment.Listener,
+    RenameFileDialogFragment.Listener, BatchRenameDialogFragment.Listener,
+    CreateFileDialogFragment.Listener,
     CreateDirectoryDialogFragment.Listener, NavigateToPathDialogFragment.Listener,
     NavigationFragment.Listener, ShowRequestAllFilesAccessRationaleDialogFragment.Listener,
     ShowRequestNotificationPermissionRationaleDialogFragment.Listener,
@@ -1148,6 +1149,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                 )
             menu.findItem(R.id.action_delete).isVisible = !isAnyFileReadOnly
+            val hasSameParent = files.map { it.path.parent }.distinct().size == 1
+            val canRename = !isShowingRecentFiles &&
+                files.none { it.path.fileSystem.isReadOnly || it.path.isCryptomatorPath } &&
+                (files.size == 1 || (!viewModel.searchState.isSearching && hasSameParent))
+            menu.findItem(R.id.action_rename).isVisible = canRename
             val areAllFilesArchiveFiles = files.all { it.isArchiveFile }
             menu.findItem(R.id.action_extract).isVisible = areAllFilesArchiveFiles
             val isCurrentPathReadOnly = viewModel.currentPath.fileSystem.isReadOnly
@@ -1196,6 +1202,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             R.id.action_delete -> {
                 confirmDeleteFiles(viewModel.selectedFiles)
+                true
+            }
+            R.id.action_rename -> {
+                val files = viewModel.selectedFiles
+                if (files.size == 1) {
+                    showRenameFileDialog(files.single())
+                } else if (files.size > 1) {
+                    showBatchRenameDialog(files)
+                }
                 true
             }
             R.id.action_extract -> {
@@ -1687,6 +1702,31 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         if (!allowVaultOperation(listOf(file.path))) return
         RenameFileDialogFragment.show(file, this)
+    }
+
+    private fun showBatchRenameDialog(files: FileItemSet) {
+        if (isShowingRecentFiles) {
+            showToast(R.string.recent_files_choose_directory)
+            return
+        }
+        if (viewModel.searchState.isSearching || files.map { it.path.parent }.distinct().size != 1) {
+            showToast(R.string.batch_rename_choose_directory)
+            return
+        }
+        if (files.any { it.path.fileSystem.isReadOnly || it.path.isCryptomatorPath }) return
+        if (!allowVaultOperation(files.map { it.path })) return
+        BatchRenameDialogFragment.show(files, this)
+    }
+
+    override fun getBatchRenameExistingNames(): Set<String> =
+        (viewModel.fileListStateful as? Success)?.value?.mapTo(mutableSetOf()) { it.name }
+            ?: emptySet()
+
+    override fun renameFiles(files: FileItemSet, newNames: List<String>) {
+        if (files.size != newNames.size) return
+        if (!allowVaultOperation(files.map { it.path })) return
+        FileJobService.renameBatch(files.map { it.path }, newNames, requireContext())
+        viewModel.selectFiles(files, false)
     }
 
     override fun hasFileWithName(name: String): Boolean = getFileWithName(name) != null

@@ -1,0 +1,225 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingTop="@dimen/abc_dialog_title_divider_material">
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/scrollView"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fillViewport="false"
+        android:scrollbars="vertical"
+        android:scrollIndicators="top|bottom">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="16dp">
+
+            <RadioGroup
+                android:id="@+id/modeGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingStart="@dimen/dialog_padding_minus_6dp"
+                android:paddingEnd="@dimen/dialog_padding">
+
+                <RadioButton
+                    android:id="@+id/replaceModeRadio"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:checked="true"
+                    android:minHeight="@dimen/single_line_list_item_height"
+                    android:text="@string/batch_rename_mode_replace"
+                    android:textAppearance="?textAppearanceListItem" />
+
+                <RadioButton
+                    android:id="@+id/templateModeRadio"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:minHeight="@dimen/single_line_list_item_height"
+                    android:text="@string/batch_rename_mode_template"
+                    android:textAppearance="?textAppearanceListItem" />
+            </RadioGroup>
+
+            <LinearLayout
+                android:id="@+id/replaceFields"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/searchLayout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="?dialogPreferredPadding"
+                    android:layout_marginEnd="?dialogPreferredPadding"
+                    android:hint="@string/batch_rename_search">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/searchEdit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="textNoSuggestions" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="?dialogPreferredPadding"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginEnd="?dialogPreferredPadding"
+                    android:hint="@string/batch_rename_replacement">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/replacementEdit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="textNoSuggestions" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <LinearLayout
+                    android:id="@+id/replaceOptions"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="?dialogPreferredPadding"
+                    android:paddingEnd="?dialogPreferredPadding">
+
+                    <CheckBox
+                        android:id="@+id/regexCheck"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minHeight="@dimen/touch_target_size"
+                        android:text="@string/batch_rename_regex" />
+
+                    <CheckBox
+                        android:id="@+id/matchCaseCheck"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:minHeight="@dimen/touch_target_size"
+                        android:text="@string/batch_rename_match_case" />
+
+                    <CheckBox
+                        android:id="@+id/matchAllCheck"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:minHeight="@dimen/touch_target_size"
+                        android:text="@string/batch_rename_match_all" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/templateFields"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="?dialogPreferredPadding"
+                    android:layout_marginEnd="?dialogPreferredPadding"
+                    android:hint="@string/batch_rename_template">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/templateEdit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="textNoSuggestions" />
+                </com.google.android.material.textfield.TextInputLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="?dialogPreferredPadding"
+                android:paddingEnd="?dialogPreferredPadding">
+
+                <CheckBox
+                    android:id="@+id/keepExtensionCheck"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:checked="true"
+                    android:minHeight="@dimen/touch_target_size"
+                    android:text="@string/batch_rename_keep_extension" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/insertCounterButton"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="0dp"
+                    android:text="@string/batch_rename_insert_counter" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="?dialogPreferredPadding"
+                android:paddingEnd="?dialogPreferredPadding">
+
+                <TextView
+                    android:id="@+id/syntaxHelp"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:paddingEnd="8dp"
+                    android:text="@string/batch_rename_syntax_help"
+                    android:textAppearance="?textAppearanceListItemSecondary" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/insertDateButton"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:minWidth="0dp"
+                    android:text="@string/batch_rename_insert_date" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/previewTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="?dialogPreferredPadding"
+                android:layout_marginTop="12dp"
+                android:layout_marginEnd="?dialogPreferredPadding"
+                android:text="@string/batch_rename_preview"
+                android:textAppearance="?textAppearanceListItem" />
+
+            <TextView
+                android:id="@+id/inputError"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="?dialogPreferredPadding"
+                android:layout_marginTop="4dp"
+                android:layout_marginEnd="?dialogPreferredPadding"
+                android:textColor="?colorError"
+                android:visibility="gone" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/previewList"
+                android:layout_width="match_parent"
+                android:layout_height="260dp"
+                android:nestedScrollingEnabled="true"
+                android:overScrollMode="never"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp" />
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+</FrameLayout>

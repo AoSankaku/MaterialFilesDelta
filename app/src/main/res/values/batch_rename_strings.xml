@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<resources>
+    <string name="batch_rename_title">Batch rename</string>
+    <string name="batch_rename_mode_replace">Replace text</string>
+    <string name="batch_rename_mode_template">Template</string>
+    <string name="batch_rename_search">Search</string>
+    <string name="batch_rename_replacement">Replace with</string>
+    <string name="batch_rename_template">Name template</string>
+    <string name="batch_rename_regex">Use regular expressions</string>
+    <string name="batch_rename_match_case">Match case</string>
+    <string name="batch_rename_match_all">Replace all matches</string>
+    <string name="batch_rename_keep_extension">Keep file extension</string>
+    <string name="batch_rename_insert_counter">Counter</string>
+    <string name="batch_rename_insert_date">Date</string>
+    <string name="batch_rename_preview">Preview · move files to change numbering order</string>
+    <string name="batch_rename_choose_directory">Select files from the same directory to batch rename.</string>
+    <string name="batch_rename_move_up">Move %1$s up</string>
+    <string name="batch_rename_move_down">Move %1$s down</string>
+    <string name="batch_rename_error_invalid_regex">The regular expression is invalid.</string>
+    <string name="batch_rename_error_invalid_replacement">The replacement expression is invalid.</string>
+    <string name="batch_rename_error_invalid_counter">The counter expression is invalid.</string>
+    <string name="batch_rename_error_invalid_name">The generated file name is invalid.</string>
+    <string name="batch_rename_error_duplicate_name">Two files would have the same name.</string>
+    <string name="batch_rename_error_name_exists">A file with this name already exists.</string>
+    <string name="batch_rename_syntax_help">Counter: ${} or ${start=1;padding=3;increment=1}. Date/time: $YYYY $MM $DD $hh $mm $ss. Java regex replacement groups: $1; literal dollar: $$. Dates use creation time when available, otherwise last modified time.</string>
+</resources>

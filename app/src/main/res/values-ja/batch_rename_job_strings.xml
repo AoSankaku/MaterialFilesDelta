@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="batch_rename_job_error_title">一括リネームできませんでした</string>
+    <string name="batch_rename_job_error">一括リネームを中断しました。\n\n%1$s</string>
+    <string name="batch_rename_job_recovery_error">一部のファイルを元の名前に戻せなかったか、復旧を確認できませんでした。以下の場所とその親フォルダーを確認し、再実行する前に手動で名前を戻してください。\n\n%1$s</string>
+</resources>

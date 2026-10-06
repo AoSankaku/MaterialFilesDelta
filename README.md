@@ -20,6 +20,7 @@ An open source Material Design file manager, for Android 5.0+.
 - Open source: Lightweight, clean and secure.
 - Material Design: Follows Material Design guidelines, with attention into details.
 - Breadcrumbs: Navigate in the filesystem with ease.
+- Batch rename: Replace text, use regular expressions, or number files with a preview and adjustable selection order. [Pattern reference](docs/BATCH_RENAME.md).
 - Root support: View and manage files with root access.
 - Trash: Restore deleted local files and folders, or delete them permanently. [Usage and limits](docs/TRASH.md).
 - Archive support: View, extract and create common compressed files.

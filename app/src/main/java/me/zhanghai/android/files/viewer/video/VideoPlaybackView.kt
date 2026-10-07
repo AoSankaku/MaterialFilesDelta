@@ -70,7 +70,8 @@ data class VideoPlaybackInfo(
 /** A lifecycle-owned libVLC surface and controls for one video page. */
 class VideoPlaybackView @JvmOverloads constructor(
     context: Context,
-    attrs: AttributeSet? = null
+    attrs: AttributeSet? = null,
+    private val brightnessSession: VideoBrightnessSession = VideoBrightnessSession()
 ) : FrameLayout(context, attrs) {
     private val main = Handler(Looper.getMainLooper())
     private val openingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -131,8 +132,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     private var gestureStartBrightness = 0.5f
     private var gestureMode = VideoGestureMath.Gesture.UNDECIDED
     private var lastAppliedVolume = -1
-    private var brightnessAdjustedBeforeGesture = false
-    private var originalScreenBrightness: Float? = null
+    private var gestureStartBrightnessAdjustment: Float? = null
     private var transformPending = false
     private val applyTransform = Runnable {
         transformPending = false
@@ -374,7 +374,6 @@ class VideoPlaybackView @JvmOverloads constructor(
     fun open(path: Path, mimeType: MimeType) {
         dismissSpeedDialog()
         releasePlayback()
-        restoreWindowBrightness()
         boundPath = path
         this.mimeType = mimeType
         userWantsPlayback = true
@@ -390,7 +389,10 @@ class VideoPlaybackView @JvmOverloads constructor(
         gestureSurface.isEnabled = true
         setControlsVisible(true)
         resetZoom()
-        if (active) startPlayback()
+        if (active) {
+            brightnessSession.activate(this, activity?.window)
+            startPlayback()
+        }
     }
 
     /** Only the selected, foreground page should hold a native decoder. */
@@ -399,6 +401,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         if (this.active == active) return
         this.active = active
         if (active) {
+            brightnessSession.activate(this, activity?.window)
             gestureSurface.isEnabled = true
             val controlsWereVisible = areControlsVisible
             showControls()
@@ -407,7 +410,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         } else {
             dismissSpeedDialog()
             setControlsVisible(false)
-            restoreWindowBrightness()
+            brightnessSession.deactivate(this)
             main.removeCallbacks(hideControls)
             main.removeCallbacks(hideGestureFeedback)
             releasePlayback(preservePosition = true)
@@ -435,7 +438,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         onPlaybackError = null
         onPreviousVideo = null
         onNextVideo = null
-        restoreWindowBrightness()
+        brightnessSession.deactivate(this)
         restoreWindowSecureFlag()
         openingScope.cancel()
     }
@@ -629,7 +632,6 @@ class VideoPlaybackView @JvmOverloads constructor(
         gestureFeedback.visibility = View.GONE
         gestureMode = VideoGestureMath.Gesture.UNDECIDED
         seeking = false
-        restoreWindowBrightness()
         val oldPlayer = mediaPlayer
         if (preservePosition && oldPlayer != null) {
             try {
@@ -666,7 +668,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         gestureSurface.isEnabled = false
         setControlsVisible(false)
         main.removeCallbacks(hideControls)
-        restoreWindowBrightness()
+        brightnessSession.deactivate(this)
         onPlaybackError?.invoke()
     }
 
@@ -886,7 +888,7 @@ class VideoPlaybackView @JvmOverloads constructor(
                 gestureStartVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                 lastAppliedVolume = gestureStartVolume
                 gestureStartBrightness = currentScreenBrightness()
-                brightnessAdjustedBeforeGesture = originalScreenBrightness != null
+                gestureStartBrightnessAdjustment = brightnessSession.brightness
                 parent?.requestDisallowInterceptTouchEvent(!pagerEdge)
                 return true
             }
@@ -919,12 +921,6 @@ class VideoPlaybackView @JvmOverloads constructor(
                         dp(PAGER_EDGE_WIDTH_DP).toFloat()
                     )
                     when (gestureMode) {
-                        VideoGestureMath.Gesture.BRIGHTNESS -> {
-                            val window = activity?.window
-                            if (window != null && originalScreenBrightness == null) {
-                                originalScreenBrightness = window.attributes.screenBrightness
-                            }
-                        }
                         VideoGestureMath.Gesture.SEEK -> {
                             seeking = true
                             main.removeCallbacks(hideControls)
@@ -1018,11 +1014,11 @@ class VideoPlaybackView @JvmOverloads constructor(
     }
 
     private fun updateGestureBrightness(currentY: Float) {
-        val window = activity?.window ?: return
+        if (activity?.window == null) return
         val brightness = VideoGestureMath.brightnessTarget(
             gestureStartBrightness, currentY - gestureStartY, height.toFloat()
         )
-        window.attributes = window.attributes.apply { screenBrightness = brightness }
+        brightnessSession.setBrightness(this, brightness)
         showGestureFeedback(context.getString(R.string.video_controls_brightness, (brightness * 100).toInt()))
     }
 
@@ -1043,14 +1039,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     private fun cancelGestureAdjustment() {
         when (gestureMode) {
             VideoGestureMath.Gesture.BRIGHTNESS -> {
-                if (brightnessAdjustedBeforeGesture) {
-                    val window = activity?.window
-                    if (window != null) {
-                        window.attributes = window.attributes.apply { screenBrightness = gestureStartBrightness }
-                    }
-                } else {
-                    restoreWindowBrightness()
-                }
+                brightnessSession.setBrightness(this, gestureStartBrightnessAdjustment)
             }
             VideoGestureMath.Gesture.VOLUME -> {
                 val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -1124,13 +1113,6 @@ class VideoPlaybackView @JvmOverloads constructor(
                 android.provider.Settings.System.SCREEN_BRIGHTNESS, (DEFAULT_BRIGHTNESS * 255).toInt())
                 .coerceIn(0, 255) / 255f
         }
-    }
-
-    private fun restoreWindowBrightness() {
-        val original = originalScreenBrightness ?: return
-        val window = activity?.window
-        if (window != null) window.attributes = window.attributes.apply { screenBrightness = original }
-        originalScreenBrightness = null
     }
 
     private fun updateWindowSecureFlag() {

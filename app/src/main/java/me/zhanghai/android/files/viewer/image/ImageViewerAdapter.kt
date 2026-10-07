@@ -54,6 +54,7 @@ import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.shortAnimTime
 import me.zhanghai.android.files.viewer.video.VideoPlaybackView
 import me.zhanghai.android.files.viewer.video.VideoPlaybackInfo
+import me.zhanghai.android.files.viewer.video.VideoBrightnessSession
 import kotlin.math.max
 import kotlin.math.min
 
@@ -67,6 +68,7 @@ internal class ImageViewerAdapter(
     initialPosition: Int
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
     private val boundHolders = linkedSetOf<ViewHolder>()
+    private val videoBrightnessSession = VideoBrightnessSession()
     private var currentPosition = initialPosition
     private var foreground = false
 
@@ -144,6 +146,7 @@ internal class ImageViewerAdapter(
             disposeNativeViews(holder)
         }
         boundHolders.clear()
+        videoBrightnessSession.clear()
     }
 
     private fun updateActivePages() {
@@ -169,7 +172,7 @@ internal class ImageViewerAdapter(
 
     private fun bindVideo(holder: ViewHolder, path: Path, mimeType: MimeType, position: Int, generation: Int) {
         val binding = holder.binding
-        val player = VideoPlaybackView(binding.root.context)
+        val player = VideoPlaybackView(binding.root.context, brightnessSession = videoBrightnessSession)
         val previousVideoPosition = VideoNavigationPolicy.findPosition(itemCount, position, -1) {
             mimeTypeFor(getItem(it)).isVideo
         }

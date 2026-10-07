@@ -242,7 +242,7 @@ class VideoPlaybackView @JvmOverloads constructor(
             setTextColor(Color.WHITE)
             textSize = 16f
             setPadding(dp(20), dp(12), dp(20), dp(12))
-            background = pillBackground(0xCC151515.toInt())
+            background = feedbackBackground(0xCC151515.toInt())
             visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             isSaveEnabled = false
@@ -1216,8 +1216,9 @@ class VideoPlaybackView @JvmOverloads constructor(
         TooltipCompat.setTooltipText(this, context.getString(R.string.video_controls_playback_speed))
     }
 
-    private fun pillBackground(color: Int): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
+    private fun feedbackBackground(color: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(12).toFloat()
         setColor(color)
     }
 

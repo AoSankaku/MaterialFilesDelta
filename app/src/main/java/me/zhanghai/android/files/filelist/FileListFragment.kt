@@ -1421,7 +1421,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun extractFiles(files: FileItemSet) {
-        copyFiles(files.mapTo(fileItemSetOf()) { it.createDummyArchiveRoot() })
+        copyFiles(
+            files.selectRarVolumesForExtraction()
+                .mapTo(fileItemSetOf()) { it.createDummyArchiveRoot() }
+        )
         viewModel.selectFiles(files, false)
     }
 

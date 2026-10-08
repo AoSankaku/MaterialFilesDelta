@@ -23,7 +23,7 @@ An open source Material Design file manager, for Android 5.0+.
 - Batch rename: Replace text, use regular expressions, or number files with a preview and adjustable selection order. [Pattern reference](docs/BATCH_RENAME.md).
 - Root support: View and manage files with root access.
 - Trash: Restore deleted local files and folders, or delete them permanently. [Usage and limits](docs/TRASH.md).
-- Archive support: View, extract and create common compressed files.
+- Archive support: View, extract and create common compressed files. Extract multipart RAR archives (`partN.rar` and `.rar`/`.r00`/`.r01`) by keeping all volumes in the same folder and opening any volume.
 - NAS support: View and manage files on FTP, SFTP, SMB and WebDAV servers.
 - Nextcloud: Connect using browser sign-in, including the authentication methods enabled on your server, without installing the Nextcloud app. [Setup and connection details](docs/NEXTCLOUD.md).
 - Folder sync: Optional one-way or two-way synchronization with background scheduling, progress, logs and deletion review. [Setup and safety details](docs/FOLDER_SYNC.md).

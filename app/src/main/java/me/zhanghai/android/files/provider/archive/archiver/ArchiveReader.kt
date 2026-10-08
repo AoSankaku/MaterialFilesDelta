@@ -25,6 +25,7 @@ import me.zhanghai.android.files.util.valueCompat
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.nio.charset.Charset
 
 object ArchiveReader {
@@ -132,8 +133,15 @@ object ArchiveReader {
         file: Path,
         passwords: List<String>
     ): Pair<ReadArchive, ArchiveCloseable> {
+        val volumes = RarArchiveVolumes.resolve(file)
+        if (volumes.size > 1) {
+            val archive = ReadArchive(volumes, passwords)
+            return archive to ArchiveCloseable(archive)
+        }
         val channel = try {
             CacheSizeSeekableByteChannel(file.newByteChannel())
+        } catch (e: InterruptedIOException) {
+            throw e
         } catch (e: Exception) {
             e.printStackTrace()
             null
@@ -208,14 +216,14 @@ object ArchiveReader {
 
     private class ArchiveCloseable(
         private val archive: ReadArchive,
-        private val closeable: Closeable
+        private val closeable: Closeable? = null
     ) : Closeable {
         override fun close() {
             @Suppress("ConvertTryFinallyToUseCall")
             try {
                 archive.close()
             } finally {
-                closeable.close()
+                closeable?.close()
             }
         }
     }

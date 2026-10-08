@@ -7,6 +7,7 @@ package me.zhanghai.android.files.provider.archive.archiver
 
 import android.system.OsConstants
 import java.io.Closeable
+import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -16,6 +17,8 @@ import java.time.Instant
 import java8.nio.channels.SeekableByteChannel
 import java8.nio.charset.StandardCharsets
 import java8.nio.file.attribute.FileTime
+import me.zhanghai.android.files.provider.common.newByteChannel
+import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.common.PosixFileMode
 import me.zhanghai.android.files.provider.common.PosixFileModeBit
 import me.zhanghai.android.files.provider.common.PosixFileType
@@ -28,6 +31,12 @@ import me.zhanghai.android.libarchive.ArchiveException
 
 class ReadArchive : Closeable {
     private val archive = Archive.readNew()
+    private var callbackInputs: MultiVolumeInputs? = null
+    private var currentEntryName: String? = null
+    private var currentEntrySize: Long? = null
+    private var currentEntryBytesRead = 0L
+    private var currentEntryDataComplete = false
+    private var currentEntryGeneration = 0L
 
     @Throws(ArchiveException::class)
     constructor(inputStream: InputStream, passwords: List<String>) {
@@ -132,6 +141,55 @@ class ReadArchive : Closeable {
         }
     }
 
+    @Throws(ArchiveException::class)
+    constructor(volumes: List<java8.nio.file.Path>, passwords: List<String>) {
+        var successful = false
+        try {
+            require(volumes.isNotEmpty())
+            val inputs = MultiVolumeInputs(volumes)
+            callbackInputs = inputs
+            Archive.setCharset(archive, StandardCharsets.UTF_8.name().toByteArray())
+            Archive.readSupportFilterAll(archive)
+            // Other format bidders may seek across volumes while detecting the format,
+            // which cannot be rewound on stream-only providers.
+            Archive.readSupportFormatRar(archive)
+            Archive.readSupportFormatRar5(archive)
+            val volumeInputs = volumes.map { inputs.newVolumeInput(it) }
+            Archive.readSetCallbackData(archive, volumeInputs.first())
+            volumeInputs.drop(1).forEach { Archive.readAppendCallbackData(archive, it) }
+            Archive.readSetOpenCallback<VolumeInput>(archive) { _, input ->
+                input.open()
+            }
+            Archive.readSetReadCallback<VolumeInput>(archive) { _, input ->
+                input.read()
+            }
+            Archive.readSetSkipCallback<VolumeInput>(archive) { _, input, request ->
+                input.skip(request)
+            }
+            if (inputs.allVolumesSeekable) {
+                Archive.readSetSeekCallback<VolumeInput>(archive) { _, input, offset, whence ->
+                    input.seek(offset, whence)
+                }
+            }
+            Archive.readSetCloseCallback<VolumeInput>(archive) { _, input ->
+                input.close()
+            }
+            Archive.readSetSwitchCallback<VolumeInput>(archive) { _, previous, next ->
+                previous.close()
+                next.open()
+            }
+            for (password in passwords) {
+                Archive.readAddPassphrase(archive, password.toByteArray())
+            }
+            Archive.readOpen1(archive)
+            successful = true
+        } finally {
+            if (!successful) {
+                close()
+            }
+        }
+    }
+
     private fun IOException.toArchiveException(message: String): ArchiveException =
         when (this) {
             is InterruptedIOException -> ArchiveException(OsConstants.EINTR, message, this)
@@ -142,6 +200,11 @@ class ReadArchive : Closeable {
     fun readEntry(charset: Charset): Entry? {
         val entry = Archive.readNextHeader(archive)
         if (entry == 0L) {
+            currentEntryGeneration++
+            currentEntryName = null
+            currentEntrySize = null
+            currentEntryBytesRead = 0
+            currentEntryDataComplete = true
             return null
         }
         val name =
@@ -176,6 +239,7 @@ class ReadArchive : Closeable {
         }
         val type = PosixFileType.fromMode(stat.stMode)
         val size = stat.stSize
+        val declaredSize = size.takeIf { ArchiveEntry.sizeIsSet(entry) && it >= 0 }
         // TODO: There's no way to know if UID/GID is unset or root.
         val owner = PosixUser(
             stat.stUid, getEntryString(
@@ -193,18 +257,56 @@ class ReadArchive : Closeable {
         return Entry(
             name, isEncrypted, lastModifiedTime, lastAccessTime, creationTime, type, size, owner,
             group, mode, symbolicLinkTarget
-        )
+        ).also {
+            currentEntryGeneration++
+            currentEntryName = name
+            currentEntrySize = declaredSize
+            currentEntryBytesRead = 0
+            currentEntryDataComplete = false
+        }
     }
 
     private fun getEntryString(stringUtf8: String?, string: ByteArray?, charset: Charset): String? =
         stringUtf8 ?: string?.toString(charset)
 
     @Throws(ArchiveException::class)
-    fun newDataInputStream(): InputStream = DataInputStream()
+    fun newDataInputStream(): InputStream = DataInputStream(currentEntryGeneration)
+
+    @Throws(IOException::class)
+    private fun readCurrentEntryData(buffer: ByteBuffer, generation: Long): Int {
+        if (generation != currentEntryGeneration) {
+            throw IOException("Archive entry stream is no longer current")
+        }
+        if (currentEntryDataComplete) return 0
+        val initialPosition = buffer.position()
+        Archive.readData(archive, buffer)
+        val bytesReadThisTime = (buffer.position() - initialPosition).toLong()
+        val expectedSize = currentEntrySize
+        if (expectedSize != null) {
+            val remainingSize = expectedSize - currentEntryBytesRead
+            if (bytesReadThisTime > remainingSize) {
+                throw IOException("Archive entry $currentEntryName exceeds its declared size")
+            }
+            if (bytesReadThisTime == 0L && remainingSize > 0) {
+                throw EOFException(
+                    "Unexpected end of archive entry $currentEntryName: " +
+                        "expected $expectedSize bytes, got $currentEntryBytesRead"
+                )
+            }
+        }
+        currentEntryBytesRead += bytesReadThisTime
+        if (bytesReadThisTime == 0L) currentEntryDataComplete = true
+        return bytesReadThisTime.toInt()
+    }
 
     @Throws(ArchiveException::class)
     override fun close() {
-        Archive.readFree(archive)
+        try {
+            Archive.readFree(archive)
+        } finally {
+            callbackInputs?.close()
+            callbackInputs = null
+        }
     }
 
     class Entry(
@@ -227,27 +329,196 @@ class ReadArchive : Closeable {
             get() = type == PosixFileType.SYMBOLIC_LINK
     }
 
-    private inner class DataInputStream : InputStream() {
+    private inner class DataInputStream(private val generation: Long) : InputStream() {
         private val oneByteBuffer = ByteBuffer.allocateDirect(1)
 
         @Throws(IOException::class)
         override fun read(): Int {
-            read(oneByteBuffer)
-            return if (oneByteBuffer.hasRemaining()) oneByteBuffer.get().toUByte().toInt() else -1
+            oneByteBuffer.clear()
+            if (read(oneByteBuffer) <= 0) return -1
+            oneByteBuffer.flip()
+            return oneByteBuffer.get().toUByte().toInt()
         }
 
         @Throws(IOException::class)
         override fun read(b: ByteArray, off: Int, len: Int): Int {
-            val buffer = ByteBuffer.wrap(b, off, len)
-            read(buffer)
-            return if (buffer.hasRemaining()) buffer.remaining() else -1
+            val buffer = ByteBuffer.wrap(b, off, len).slice()
+            if (len == 0) return 0
+            return read(buffer).takeIf { it > 0 } ?: -1
         }
 
         @Throws(IOException::class)
-        private fun read(buffer: ByteBuffer) {
+        private fun read(buffer: ByteBuffer): Int {
+            return readCurrentEntryData(buffer, generation)
+        }
+    }
+
+    private inner class MultiVolumeInputs(private val paths: List<java8.nio.file.Path>) : Closeable {
+        val allVolumesSeekable: Boolean = probeSeekableChannels()
+        private val volumeInputs = mutableListOf<VolumeInput>()
+
+        fun newVolumeInput(path: java8.nio.file.Path): VolumeInput =
+            VolumeInput(path, allVolumesSeekable).also { volumeInputs += it }
+
+        private fun probeSeekableChannels(): Boolean {
+            for (path in paths) {
+                if (!isSeekable(path)) return false
+            }
+            return true
+        }
+
+        private fun isSeekable(path: java8.nio.file.Path): Boolean {
+            var channel: SeekableByteChannel? = null
+            var result = true
+            try {
+                val openedChannel = path.newByteChannel()
+                channel = openedChannel
+                val position = openedChannel.position()
+                openedChannel.position(position)
+                openedChannel.size()
+            } catch (e: InterruptedIOException) {
+                throw e
+            } catch (_: Exception) {
+                result = false
+            } finally {
+                try {
+                    channel?.close()
+                } catch (e: InterruptedIOException) {
+                    throw e
+                } catch (_: IOException) {
+                    // A provider that cannot close a probe is handled through streams.
+                    result = false
+                }
+            }
+            return result
+        }
+
+        override fun close() {
+            var exception: ArchiveException? = null
+            for (input in volumeInputs) {
+                try {
+                    input.close()
+                } catch (e: ArchiveException) {
+                    if (exception == null) {
+                        exception = e
+                    } else {
+                        exception.addSuppressed(e)
+                    }
+                }
+            }
+            exception?.let { throw it }
+        }
+    }
+
+    private inner class VolumeInput(
+        private val path: java8.nio.file.Path,
+        private val useChannel: Boolean
+    ) : Closeable {
+        private var channel: SeekableByteChannel? = null
+        private var inputStream: InputStream? = null
+        private val buffer = ByteBuffer.allocateDirect(DEFAULT_BUFFER_SIZE)
+        private val inputBuffer = ByteArray(DEFAULT_BUFFER_SIZE)
+
+        fun open() {
+            if (channel != null || inputStream != null) return
+            try {
+                if (useChannel) {
+                    channel = path.newByteChannel()
+                } else {
+                    inputStream = path.newInputStream()
+                }
+            } catch (e: IOException) {
+                throw e.toArchiveException("RAR volume open: $path")
+            }
+        }
+
+        fun read(): ByteBuffer? {
+            open()
             buffer.clear()
-            Archive.readData(archive, buffer)
+            val bytesRead = try {
+                val currentChannel = channel
+                if (currentChannel != null) {
+                    currentChannel.read(buffer)
+                } else {
+                    inputStream!!.read(inputBuffer)
+                }
+            } catch (e: IOException) {
+                throw e.toArchiveException("RAR volume read: $path")
+            }
+            if (bytesRead == -1) return null
+            if (channel == null) buffer.put(inputBuffer, 0, bytesRead)
             buffer.flip()
+            return buffer
+        }
+
+        fun skip(request: Long): Long {
+            open()
+            if (request <= 0) return 0
+            return try {
+                val currentChannel = channel
+                if (currentChannel != null) {
+                    val position = currentChannel.position()
+                    val remaining = (currentChannel.size() - position).coerceAtLeast(0)
+                    val skipped = request.coerceAtMost(remaining)
+                    currentChannel.position(position + skipped)
+                    skipped
+                } else {
+                    // InputStream.skip() may seek past EOF, hiding the volume boundary.
+                    // Read and discard so we only report bytes present in this volume.
+                    var remaining = request
+                    while (remaining > 0) {
+                        val bytesRead = inputStream!!.read(
+                            inputBuffer, 0, remaining.coerceAtMost(inputBuffer.size.toLong()).toInt()
+                        )
+                        if (bytesRead == -1) break
+                        remaining -= bytesRead
+                    }
+                    request - remaining
+                }
+            } catch (e: IOException) {
+                throw e.toArchiveException("RAR volume skip: $path")
+            }
+        }
+
+        fun seek(offset: Long, whence: Int): Long {
+            val currentChannel = channel ?: throw ArchiveException(
+                Archive.ERRNO_FATAL, "RAR volume is not seekable: $path"
+            )
+            return try {
+                val position = when (whence) {
+                    OsConstants.SEEK_SET -> offset
+                    OsConstants.SEEK_CUR -> currentChannel.position() + offset
+                    OsConstants.SEEK_END -> currentChannel.size() + offset
+                    else -> throw ArchiveException(
+                        Archive.ERRNO_FATAL, "Unknown whence $whence"
+                    )
+                }
+                currentChannel.position(position)
+                position
+            } catch (e: IOException) {
+                throw e.toArchiveException("RAR volume seek: $path")
+            }
+        }
+
+        override fun close() {
+            var exception: IOException? = null
+            try {
+                channel?.close()
+            } catch (e: IOException) {
+                exception = e
+            }
+            channel = null
+            try {
+                inputStream?.close()
+            } catch (e: IOException) {
+                if (exception == null) {
+                    exception = e
+                } else {
+                    exception.addSuppressed(e)
+                }
+            }
+            inputStream = null
+            exception?.let { throw it.toArchiveException("RAR volume close: $path") }
         }
     }
 }

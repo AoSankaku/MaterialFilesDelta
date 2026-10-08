@@ -16,6 +16,7 @@ import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.isSupportedArchive
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.archive.archiver.RarArchiveVolumes
 import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.provider.document.resolver.DocumentResolver
 import me.zhanghai.android.files.provider.linux.isLinuxPath
@@ -50,7 +51,11 @@ fun Path.toUserFriendlyString(): String = when {
     else -> toUri().toString()
 }
 
-fun Path.isArchiveFile(mimeType: MimeType): Boolean = !isArchivePath && mimeType.isSupportedArchive
+fun Path.isArchiveFile(mimeType: MimeType): Boolean =
+    !isArchivePath && mimeType != MimeType.DIRECTORY && (
+        mimeType.isSupportedArchive ||
+            fileName?.toString()?.let { RarArchiveVolumes.parseName(it) != null } == true
+        )
 
 val Path.isLocalPath: Boolean
     get() =

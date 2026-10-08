@@ -21,6 +21,7 @@ private val supportedArchiveMimeTypes = mutableListOf(
     "application/vnd.debian.binary-package",
     "application/vnd.ms-cab-compressed",
     "application/vnd.rar",
+    "application/x-rar-compressed",
     "application/x-7z-compressed",
     "application/x-bzip2",
     "application/x-cab",

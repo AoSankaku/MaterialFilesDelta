@@ -203,11 +203,12 @@ class StartupRecoveryTest {
     }
 
     @Test
-    fun forwardingLauncherIntentKeepsActionCategoriesFlagsAndExtras() {
+    fun forwardingIntentKeepsContentAndGrantsWithoutRepeatingTaskLaunch() {
         val source = Intent("example.OPEN")
             .addCategory(Intent.CATEGORY_DEFAULT)
             .addCategory(Intent.CATEGORY_LAUNCHER)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .setData(android.net.Uri.parse("content://example/tree"))
             .putExtra("keep", "value")
 
@@ -215,11 +216,31 @@ class StartupRecoveryTest {
 
         assertEquals(source.action, target.action)
         assertEquals(source.categories, target.categories)
-        assertEquals(source.flags, target.flags)
+        assertEquals(
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_GRANT_READ_URI_PERMISSION, target.flags
+        )
+        assertTrue(source.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertEquals(source.data, target.data)
         assertEquals("value", target.getStringExtra("keep"))
         assertEquals(FileListActivity::class.java.name, target.component!!.className)
         assertEquals("example.package", target.component!!.packageName)
+    }
+
+    @Test
+    fun launcherTaskFlagsAreConsumedByTheStartupGate() {
+        for (category in listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER)) {
+            // These are the flags sent by a real launcher, including when reopening after Back.
+            val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            val source = Intent(Intent.ACTION_MAIN).addCategory(category).setFlags(flags)
+                .setClassName("example.package", StartupActivity::class.java.name)
+
+            val target = StartupActivity.createFileListIntent(source, "example.package")
+
+            assertEquals("FileList must start inside the already opened launcher task", 0, target.flags)
+            assertTrue(FileListActivity.isLauncherIntent(target))
+            assertEquals(flags, source.flags)
+            assertEquals(StartupActivity::class.java.name, source.component!!.className)
+        }
     }
 
     @Test
@@ -283,6 +304,8 @@ class StartupRecoveryTest {
         )
         assertTrue(restart.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertTrue(restart.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+        assertEquals("Recovery must clear the task once, before opening the startup gate", 0,
+            fileListIntent.flags)
     }
 
     @Test

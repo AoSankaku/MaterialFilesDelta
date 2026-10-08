@@ -26,5 +26,13 @@ class StartupActivity : Activity() {
     companion object {
         internal fun createFileListIntent(source: Intent, packageName: String): Intent =
             Intent(source).setClassName(packageName, FileListActivity::class.java.name)
+                // The launcher/recovery caller has already opened or cleared this task. Reusing
+                // NEW_TASK here can bring the gate itself to the front without creating FileList;
+                // finish() would then close the only activity. Continue inside the current task.
+                .apply {
+                    flags = flags and (Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK or
+                        Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED).inv()
+                }
     }
 }

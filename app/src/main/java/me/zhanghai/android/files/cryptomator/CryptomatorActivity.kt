@@ -38,6 +38,7 @@ import java8.nio.file.Path
 import me.zhanghai.android.files.provider.document.documentTreeUri
 import me.zhanghai.android.files.provider.document.documentUri
 import me.zhanghai.android.files.provider.document.isDocumentPath
+import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.app.AppActivity
 import org.deltavault.core.LocalStore
@@ -48,7 +49,6 @@ import org.deltavault.core.VaultStream
 class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
     companion object {
         private const val IMPORT_REQUEST = 100
-        private const val TREE_REQUEST = 101
         private const val TEXT_LIMIT = 1024 * 1024
 
         @JvmStatic
@@ -69,10 +69,12 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
     private var detachedForPaneReturn = false
     private lateinit var views: SecureViews
     private var root: Path? = null
-    private var expectedTreeUri: Uri? = null
+    private var localRoot: Path? = null
     private var selectedTreeUri: Uri? = null
     private var selectedRootId: String? = null
     private var accessError: String? = null
+    private val hasStorageAccess: Boolean
+        get() = localRoot != null || (selectedTreeUri != null && selectedRootId != null)
     @Volatile private var session: VaultSession? = null
     @Volatile private var store: LocalStore? = null
     private var pendingCompletion: Completion? = null
@@ -123,7 +125,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         }
         initializeStorageAccess(root!!)
         val retained = sessionOwner.attach(root!!, this)
-        if (retained != null && selectedTreeUri != null) {
+        if (retained != null && hasStorageAccess) {
             sessionEntry = retained
             session = retained.session
             store = retained.store
@@ -296,6 +298,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         status = null
         content = null
         root = null
+        localRoot = null
         setContentView(View(this))
         finish()
     }
@@ -334,17 +337,15 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
             else "解除後、選択したファイルを暗号化して取り込みます。"
         )
         accessError?.let { content?.addView(views.text(it, 14, views.MUTED)) }
-        if (selectedTreeUri != null) {
+        if (hasStorageAccess) {
             content?.addView(views.button("保管庫を解除", ::requestUnlock))
-        } else if (expectedTreeUri != null) {
-            content?.addView(views.button("保管庫フォルダーへのアクセスを許可", ::requestTreeAccess))
         }
         content?.addView(views.text("復号したファイルはアプリ内でのみ表示します。", 14, views.MUTED))
     }
 
     private fun requestUnlock() {
-        if (selectedTreeUri == null || selectedRootId == null) {
-            requestTreeAccess()
+        if (!hasStorageAccess) {
+            error(accessError ?: "保管庫フォルダーにアクセスできません。")
             return
         }
         if (busy || stopped || session != null) return
@@ -379,6 +380,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
         val generation = epoch.get()
         val uri = selectedTreeUri
         val documentId = selectedRootId
+        val localPath = localRoot
         if (!trackPassword(password, generation)) return
         try {
             io.execute {
@@ -386,9 +388,19 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
             var opened: VaultSession? = null
             try {
                 if (epoch.get() != generation) throw IOException("The vault was locked.")
-                val grantedTree = uri ?: throw IOException("Missing vault folder permission")
-                val vaultDocumentId = documentId ?: throw IOException("Missing vault document ID")
-                val openedStore = LocalStore(SafDocumentTree(application.contentResolver, grantedTree, vaultDocumentId))
+                val tree = if (localPath != null) {
+                    LocalDocumentTree(localPath.toString())
+                } else {
+                    val grantedTree = uri ?: throw IOException("Missing vault folder permission")
+                    val vaultDocumentId = documentId ?: throw IOException("Missing vault document ID")
+                    SafDocumentTree(application.contentResolver, grantedTree, vaultDocumentId)
+                }
+                val openedStore = try {
+                    LocalStore(tree)
+                } catch (error: Exception) {
+                    tree.close()
+                    throw error
+                }
                 candidate = openedStore
                 synchronized(connectionGate) {
                     if (epoch.get() != generation) throw IOException("The vault was locked.")
@@ -761,52 +773,19 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
                 selectedTreeUri = tree
                 selectedRootId = documentId
             } else {
-                val expected = LocalVaultAccess.expectedTree(path)
-                expectedTreeUri = expected
-                selectedTreeUri = LocalVaultAccess.findGrantedTree(this, expected)
-                selectedRootId = selectedTreeUri?.let(DocumentsContract::getTreeDocumentId)
-                if (selectedTreeUri == null) accessError = "保管庫フォルダーへの読み書きアクセスが必要です。"
+                if (path !is LinuxPath) throw IOException("Unsupported local vault provider.")
+                val absolute = path.toAbsolutePath().normalize()
+                LocalVaultAccess.documentIdForPath(absolute.toString())
+                localRoot = absolute
             }
         } catch (_: Exception) {
             accessError = "この保存場所では安全な保管庫アクセスを利用できません。"
         }
     }
 
-    private fun requestTreeAccess() {
-        if (busy || stopped || session != null) return
-        val expected = expectedTreeUri
-        if (expected == null) {
-            error(accessError ?: "保管庫フォルダーへのアクセスを取得できません。")
-            return
-        }
-        try {
-            startActivityForResult(LocalVaultAccess.pickerIntent(expected), TREE_REQUEST)
-        } catch (_: Exception) {
-            error("保管庫フォルダー選択画面を開けません。")
-        }
-    }
-
     @Deprecated("Deprecated in Android")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == TREE_REQUEST) {
-            if (resultCode != RESULT_OK) return
-            val expected = expectedTreeUri ?: return
-            try {
-                val granted = LocalVaultAccess.acceptGrant(
-                    this, expected, data ?: throw IOException("No folder selected")
-                )
-                selectedTreeUri = granted
-                selectedRootId = DocumentsContract.getTreeDocumentId(granted)
-                accessError = null
-                showLocked()
-                requestUnlock()
-            } catch (_: Exception) {
-                accessError = "保管庫そのものを選択し、読み書きアクセスを許可してください。"
-                showLocked()
-            }
-            return
-        }
         if (requestCode != IMPORT_REQUEST) return
         val uri = if (resultCode == RESULT_OK) data?.data else null
         val destination = importPickerDestination

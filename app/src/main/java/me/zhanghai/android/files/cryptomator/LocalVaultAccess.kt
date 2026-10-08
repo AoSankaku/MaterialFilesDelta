@@ -7,7 +7,7 @@ import android.provider.DocumentsContract
 import java8.nio.file.Path
 import java.io.IOException
 
-/** Obtains a grant for exactly the detected vault before any crypto storage operation. */
+/** Maps shared-storage paths and validates exact SAF grants when document access requires one. */
 object LocalVaultAccess {
     private const val AUTHORITY = "com.android.externalstorage.documents"
     private const val ACCESS_FLAGS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION

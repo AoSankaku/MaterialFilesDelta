@@ -366,6 +366,9 @@ static jobject newFileDescriptor(JNIEnv *env, int fd) {
     }
     jobject javaFileDescriptor = (*env)->NewObject(env, getFileDescriptorClass(env), constructor);
     if (!javaFileDescriptor) {
+        int savedErrno = errno;
+        close(fd);
+        errno = savedErrno;
         return NULL;
     }
     (*env)->SetIntField(env, javaFileDescriptor, getFileDescriptorDescriptorField(env), fd);
@@ -1358,6 +1361,127 @@ Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_open(
         return NULL;
     }
     return newFileDescriptor(env, fd);
+}
+
+JNIEXPORT jobject JNICALL
+Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_openAt(
+        JNIEnv *env, jclass clazz, jobject javaDirFd, jobject javaName, jint javaFlags,
+        jint javaMode) {
+    int dirFd = getFdFromFileDescriptor(env, javaDirFd);
+    char *name = mallocStringFromByteString(env, javaName);
+    int flags = javaFlags;
+    mode_t mode = (mode_t) javaMode;
+    int fd = TEMP_FAILURE_RETRY(openat(dirFd, name, flags, mode));
+    int error = fd == -1 ? errno : 0;
+    free(name);
+    if (error) {
+        errno = error;
+        throwSyscallException(env, "openat");
+        return NULL;
+    }
+    return newFileDescriptor(env, fd);
+}
+
+JNIEXPORT jint JNICALL
+Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_directoryFlag(
+        JNIEnv *env, jclass clazz) {
+    return O_DIRECTORY;
+}
+
+JNIEXPORT void JNICALL
+Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_mkdirAt(
+        JNIEnv *env, jclass clazz, jobject javaDirFd, jobject javaName, jint javaMode) {
+    int dirFd = getFdFromFileDescriptor(env, javaDirFd);
+    char *name = mallocStringFromByteString(env, javaName);
+    mode_t mode = (mode_t) javaMode;
+    int result = TEMP_FAILURE_RETRY(mkdirat(dirFd, name, mode));
+    int error = result == -1 ? errno : 0;
+    free(name);
+    if (error) {
+        errno = error;
+        throwSyscallException(env, "mkdirat");
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_unlinkAt(
+        JNIEnv *env, jclass clazz, jobject javaDirFd, jobject javaName, jint javaFlags) {
+    int dirFd = getFdFromFileDescriptor(env, javaDirFd);
+    char *name = mallocStringFromByteString(env, javaName);
+    int flags = javaFlags;
+    int result = TEMP_FAILURE_RETRY(unlinkat(dirFd, name, flags));
+    int error = result == -1 ? errno : 0;
+    free(name);
+    if (error) {
+        errno = error;
+        throwSyscallException(env, "unlinkat");
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_renameAtNoReplace(
+        JNIEnv *env, jclass clazz, jobject javaOldDirFd, jobject javaOldName,
+        jobject javaNewDirFd, jobject javaNewName) {
+    int oldDirFd = getFdFromFileDescriptor(env, javaOldDirFd);
+    char *oldName = mallocStringFromByteString(env, javaOldName);
+    int newDirFd = getFdFromFileDescriptor(env, javaNewDirFd);
+    char *newName = mallocStringFromByteString(env, javaNewName);
+    int error;
+#ifdef SYS_renameat2
+    long result = TEMP_FAILURE_RETRY(syscall(SYS_renameat2, oldDirFd, oldName,
+                                             newDirFd, newName, 1U));
+    error = result == -1 ? errno : 0;
+#else
+    error = ENOSYS;
+#endif
+    free(oldName);
+    free(newName);
+    if (error) {
+        errno = error;
+        throwSyscallException(env, "renameat2");
+    }
+}
+
+JNIEXPORT jlong JNICALL
+Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_opendirAt(
+        JNIEnv *env, jclass clazz, jobject javaDirFd) {
+    int dirFd = getFdFromFileDescriptor(env, javaDirFd);
+    // openat(".") creates a new open-file description and therefore an independent directory
+    // offset; dup() would make concurrent enumerations interfere with one another.
+    int fd = TEMP_FAILURE_RETRY(openat(dirFd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (fd == -1) {
+        int error = errno;
+        errno = error;
+        throwSyscallException(env, "openat");
+        return (jlong) NULL;
+    }
+    DIR *dir = TEMP_FAILURE_RETRY_N(fdopendir(fd));
+    if (!dir) {
+        int error = errno;
+        close(fd);
+        errno = error;
+        throwSyscallException(env, "fdopendir");
+        return (jlong) NULL;
+    }
+    return (jlong) dir;
+}
+
+JNIEXPORT jobject JNICALL
+Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_fstatat(
+        JNIEnv *env, jclass clazz, jobject javaDirFd, jobject javaName, jint javaFlags) {
+    int dirFd = getFdFromFileDescriptor(env, javaDirFd);
+    char *name = mallocStringFromByteString(env, javaName);
+    int flags = javaFlags;
+    struct stat64 stat = {};
+    int result = TEMP_FAILURE_RETRY(fstatat64(dirFd, name, &stat, flags));
+    int error = result == -1 ? errno : 0;
+    free(name);
+    if (error) {
+        errno = error;
+        throwSyscallException(env, "fstatat64");
+        return NULL;
+    }
+    return newStructStat(env, &stat);
 }
 
 JNIEXPORT jlong JNICALL

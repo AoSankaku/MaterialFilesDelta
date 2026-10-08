@@ -3,9 +3,7 @@
  */
 package me.zhanghai.android.files.cryptomator
 
-import android.app.Activity
 import android.app.Dialog
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +13,6 @@ import android.os.Parcelable
 import android.provider.DocumentsContract
 import android.text.InputType
 import android.view.WindowManager
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -28,6 +25,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.provider.document.documentTreeUri
 import me.zhanghai.android.files.provider.document.documentUri
 import me.zhanghai.android.files.provider.document.isDocumentPath
+import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
@@ -50,30 +48,11 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     private var busy = false
     private var tree: Uri? = null
     private var rootId: String? = null
-    private var expectedTree: Uri? = null
+    private var localRoot: Path? = null
+    private val hasStorageAccess: Boolean
+        get() = localRoot != null || (tree != null && rootId != null)
     private lateinit var password: TextInputEditText
     private lateinit var input: TextInputLayout
-
-    private val grantLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) {
-            dismiss()
-            return@registerForActivityResult
-        }
-        try {
-            tree = LocalVaultAccess.acceptGrant(
-                requireContext(), checkNotNull(expectedTree), result.data ?: Intent()
-            )
-            rootId = DocumentsContract.getTreeDocumentId(tree)
-            input.error = null
-            password.isEnabled = true
-            password.requestFocus()
-            updateButtons()
-        } catch (_: Exception) {
-            input.error = getString(R.string.cryptomator_grant_exact_root)
-        }
-    }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         input = TextInputLayout(requireContext()).apply {
@@ -95,7 +74,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         } catch (_: Exception) {
             input.error = getString(R.string.cryptomator_access_unavailable)
         }
-        password.isEnabled = tree != null
+        password.isEnabled = hasStorageAccess
         return MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.cryptomator_unlock)
             .setView(input)
@@ -106,11 +85,10 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                 if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(true)
                 setOnShowListener {
                     getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        if (tree == null) expectedTree?.let { grantLauncher.launch(LocalVaultAccess.pickerIntent(it)) }
-                        else unlock()
+                        if (hasStorageAccess) unlock()
                     }
                     updateButtons()
-                    if (tree != null) password.requestFocus()
+                    if (hasStorageAccess) password.requestFocus()
                 }
             }
     }
@@ -125,18 +103,18 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             tree = grantedTree
             rootId = DocumentsContract.getDocumentId(root.documentUri)
         } else {
-            val expected = LocalVaultAccess.expectedTree(root)
-            expectedTree = expected
-            tree = LocalVaultAccess.findGrantedTree(requireContext(), expected)
-            rootId = tree?.let(DocumentsContract::getTreeDocumentId)
+            check(root is LinuxPath)
+            val absolute = root.toAbsolutePath().normalize()
+            LocalVaultAccess.documentIdForPath(absolute.toString())
+            localRoot = absolute
         }
     }
 
     private fun updateButtons() {
         val shown = dialog as? AlertDialog ?: return
         shown.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
-            setText(if (tree == null) R.string.cryptomator_grant_access else R.string.cryptomator_unlock_action)
-            isEnabled = !busy && (tree != null || expectedTree != null)
+            setText(R.string.cryptomator_unlock_action)
+            isEnabled = !busy && hasStorageAccess
         }
         shown.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = !busy
         isCancelable = !busy
@@ -155,8 +133,9 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         val owner = CryptomatorSessions.get(requireActivity().application)
         // This snapshot belongs to this unlock. Later settings changes affect future sessions.
         val timeout = AutoLockSettings(context).seconds()
-        val selectedTree = checkNotNull(tree)
-        val selectedId = checkNotNull(rootId)
+        val selectedTree = tree
+        val selectedId = rootId
+        val selectedLocalRoot = localRoot
         val epoch = synchronized(gate) { secret = chars; generation }
         busy = true
         password.isEnabled = false
@@ -167,7 +146,17 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             var store: LocalStore? = null
             var session: VaultSession? = null
             try {
-                store = LocalStore(SafDocumentTree(context.contentResolver, selectedTree, selectedId))
+                val storage = if (selectedLocalRoot != null) {
+                    LocalDocumentTree(selectedLocalRoot.toString())
+                } else {
+                    SafDocumentTree(context.contentResolver, checkNotNull(selectedTree), checkNotNull(selectedId))
+                }
+                store = try {
+                    LocalStore(storage)
+                } catch (error: Exception) {
+                    storage.close()
+                    throw error
+                }
                 synchronized(gate) {
                     if (generation != epoch) throw IOException("Unlock canceled")
                     candidateStore = store

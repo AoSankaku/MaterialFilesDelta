@@ -40,7 +40,7 @@ public final class SafVaultOperationTest extends InstrumentationTestCase {
         Uri expected = LocalVaultAccess.expectedTree(parentPath);
         char[] password = "native-test-password-123".toCharArray();
         try {
-            Intent launch = CryptomatorCreateActivity.createIntent(context, parentPath)
+            Intent launch = VaultGrantTestActivity.createIntent(context, parentPath)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             wizard = getInstrumentation().startActivitySync(launch);
             Bundle status = new Bundle();

@@ -177,6 +177,31 @@ object Syscall {
     @Throws(SyscallException::class)
     external fun open(path: ByteString, flags: Int, mode: Int): FileDescriptor
 
+    /** Opens one name relative to an already-open directory descriptor. */
+    @Throws(SyscallException::class)
+    external fun openAt(dirFd: FileDescriptor, name: ByteString, flags: Int, mode: Int): FileDescriptor
+
+    /** Returns the platform ABI's O_DIRECTORY value for composing openat() flags. */
+    external fun directoryFlag(): Int
+
+    @Throws(SyscallException::class)
+    external fun mkdirAt(dirFd: FileDescriptor, name: ByteString, mode: Int)
+
+    @Throws(SyscallException::class)
+    external fun unlinkAt(dirFd: FileDescriptor, name: ByteString, flags: Int)
+
+    /** Atomically renames a child and refuses to replace any existing destination. */
+    @Throws(SyscallException::class)
+    external fun renameAtNoReplace(oldDirFd: FileDescriptor, oldName: ByteString,
+                                   newDirFd: FileDescriptor, newName: ByteString)
+
+    /** Opens a fresh directory description for enumeration, with an independent offset. */
+    @Throws(SyscallException::class)
+    external fun opendirAt(dirFd: FileDescriptor): Long
+
+    @Throws(SyscallException::class)
+    external fun fstatat(dirFd: FileDescriptor, name: ByteString, flags: Int): StructStat
+
     @Throws(SyscallException::class)
     external fun opendir(path: ByteString): Long
 

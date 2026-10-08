@@ -21,7 +21,7 @@ import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
-/** A SAF-backed store. The tree adapter exposes document IDs, never filesystem paths. */
+/** A scoped local store. The tree adapter exposes opaque IDs, never unrestricted filesystem paths. */
 public final class LocalStore implements RemoteStore {
     private static final int MAX_LIST_ENTRIES = 10_000;
     private static final int MAX_CIPHERTEXT_BYTES = 17 * 1024 * 1024;
@@ -46,7 +46,7 @@ public final class LocalStore implements RemoteStore {
         }
     }
 
-    /** Minimal, Android-free surface implemented by the Storage Access Framework adapter. */
+    /** Minimal, Android-free surface implemented by scoped local and document-provider adapters. */
     public interface DocumentTree extends AutoCloseable {
         String rootId();
         List<Document> children(String id) throws IOException;
@@ -304,7 +304,7 @@ public final class LocalStore implements RemoteStore {
             if (closed) return;
             closed = true;
         }
-        // Do not wait for a mutation lock: SAF adapters use close to cancel blocked provider I/O.
+        // Do not wait for a mutation lock: adapters use close to cancel active I/O.
         try { tree.close(); } catch (RuntimeException ignored) { /* close remains idempotent */ }
     }
 

@@ -6,7 +6,6 @@ package me.zhanghai.android.files.cryptomator
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -42,7 +41,6 @@ import org.deltavault.core.LocalStore
 class CryptomatorCreateActivity : AppActivity() {
     companion object {
         private const val EXTRA_CONVERT = "cryptomator.create.convert"
-        private const val TREE_REQUEST = 701
 
         @JvmStatic
         fun createIntent(context: Context, parent: Path): Intent =
@@ -61,11 +59,11 @@ class CryptomatorCreateActivity : AppActivity() {
         /** Accepts either the parent used for creation or the source directory used for conversion. */
         @JvmStatic
         fun isSupported(path: Path): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || path !is LinuxPath) return false
             return try {
                 val absolute = path.toAbsolutePath().normalize()
                 // Reject unsupported mounts without querying their provider during list loading.
-                LocalVaultAccess.expectedTree(absolute)
+                LocalVaultAccess.documentIdForPath(absolute.toString())
                 if (!isRealLocalDirectory(absolute) || CryptomatorVault.findContainingVault(absolute) != null ||
                     CryptomatorVault.isVaultRoot(absolute)) return false
                 val parent = absolute.parent ?: return false
@@ -103,7 +101,6 @@ class CryptomatorCreateActivity : AppActivity() {
     private var operation: VaultTreeTransaction.Control? = null
     private var sourcePath: Path? = null
     private var parentPath: Path? = null
-    private var parentGrant: Uri? = null
     private var converting = false
     private var resumed = false
     private var busy = false
@@ -137,8 +134,7 @@ class CryptomatorCreateActivity : AppActivity() {
         } else {
             parentPath = target.toAbsolutePath().normalize()
         }
-        showStatus(getString(R.string.cryptomator_parent_grant_required))
-        acquireParentGrant()
+        showForm()
     }
 
     override fun onResume() {
@@ -152,7 +148,7 @@ class CryptomatorCreateActivity : AppActivity() {
     }
 
     override fun onStop() {
-        // The picker is launched before any password is entered. Later backgrounding cancels I/O.
+        // Backgrounding cancels I/O and clears passwords.
         operation?.cancel()
         clearPasswordInputs()
         super.onStop()
@@ -167,52 +163,6 @@ class CryptomatorCreateActivity : AppActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         // Keep vault names, passwords, and operation state out of saved instance state.
-    }
-
-    @Deprecated("Deprecated in Android")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != TREE_REQUEST) return
-        if (resultCode != RESULT_OK || data == null) {
-            finish()
-            return
-        }
-        try {
-            val parent = parentPath ?: throw IOException("Missing parent folder.")
-            val expected = LocalVaultAccess.expectedTree(parent)
-            parentGrant = LocalVaultAccess.acceptGrant(applicationContext, expected, data)
-            verifyParentGrant(parentGrant!!, parent)
-            showForm()
-        } catch (e: Exception) {
-            finishWithMessage(R.string.cryptomator_operation_failed)
-        }
-    }
-
-    private fun acquireParentGrant() {
-        val parent = parentPath ?: return finish()
-        try {
-            val expected = LocalVaultAccess.expectedTree(parent)
-            val existing = LocalVaultAccess.findGrantedTree(applicationContext, expected)
-            if (existing != null) {
-                verifyParentGrant(existing, parent)
-                parentGrant = existing
-                showForm()
-                return
-            }
-            startActivityForResult(LocalVaultAccess.pickerIntent(expected), TREE_REQUEST)
-        } catch (_: Exception) {
-            finishWithMessage(R.string.cryptomator_parent_grant_required)
-        }
-    }
-
-    private fun verifyParentGrant(uri: Uri, parent: Path) {
-        val parentId = LocalVaultAccess.documentIdForPath(parent.toAbsolutePath().normalize().toString())
-        val tree = SafDocumentTree(applicationContext.contentResolver, uri, parentId)
-        try {
-            tree.children(parentId) // Also requires a writable/create-capable SAF folder.
-        } finally {
-            tree.close()
-        }
     }
 
     private fun showForm() {
@@ -339,11 +289,6 @@ class CryptomatorCreateActivity : AppActivity() {
             Arrays.fill(password, '\u0000')
             return
         }
-        val grant = parentGrant ?: run {
-            Arrays.fill(password, '\u0000')
-            showStatus(getString(R.string.cryptomator_parent_grant_required))
-            return
-        }
         val control = VaultTreeTransaction.Control { stage ->
             val resource = when (stage) {
                 1 -> R.string.cryptomator_operation_encrypting
@@ -357,16 +302,15 @@ class CryptomatorCreateActivity : AppActivity() {
         operation = control
         setBusy(true)
         main.post { if (!isDestroyed) statusView?.setText(R.string.cryptomator_operation_preparing) }
-        val appContext = applicationContext
         val convertPath = sourcePath
         val targetPath = parent
         worker.execute {
             try {
                 val result = if (converting) {
                     val source = convertPath ?: throw IOException("Missing source folder.")
-                    runConversion(appContext, grant, targetPath, source, password, control)
+                    runConversion(targetPath, source, password, control)
                 } else {
-                    runCreation(appContext, grant, targetPath, name!!, password, control)
+                    runCreation(targetPath, name!!, password, control)
                 }
                 main.post {
                     if (isDestroyed) {
@@ -407,42 +351,37 @@ class CryptomatorCreateActivity : AppActivity() {
     }
 
     private fun runCreation(
-        context: Context,
-        grant: Uri,
         parent: Path,
         name: String,
         password: CharArray,
         control: VaultTreeTransaction.Control,
     ): VaultTreeTransaction.Result {
-        val parentId = LocalVaultAccess.documentIdForPath(parent.toAbsolutePath().normalize().toString())
-        val parentTree = SafDocumentTree(context.contentResolver, grant, parentId)
+        val parentTree = LocalDocumentTree(parent.toAbsolutePath().normalize().toString())
         control.track(parentTree)
         return VaultTreeTransaction.create(parentTree, name, password, control) { rootId ->
-            SafDocumentTree(context.contentResolver, grant, rootId)
+            parentTree.scope(rootId, true)
         }
     }
 
     private fun runConversion(
-        context: Context,
-        grant: Uri,
         parent: Path,
         sourcePath: Path,
         password: CharArray,
         control: VaultTreeTransaction.Control,
     ): VaultTreeTransaction.Result {
-        val parentId = LocalVaultAccess.documentIdForPath(parent.toAbsolutePath().normalize().toString())
-        val sourceId = LocalVaultAccess.documentIdForPath(sourcePath.toAbsolutePath().normalize().toString())
-        val parentTree = SafDocumentTree(context.contentResolver, grant, parentId)
+        val parentTree = LocalDocumentTree(parent.toAbsolutePath().normalize().toString())
         control.track(parentTree)
-        var sourceTree: SafDocumentTree? = null
+        var sourceTree: LocalDocumentTree? = null
         var transferred = false
         try {
-            val source = parentTree.children(parentId).singleOrNull { it.id == sourceId }
+            val source = parentTree.children(parentTree.rootId()).singleOrNull {
+                it.name == sourcePath.fileName.toString()
+            }
                 ?: throw IOException("The source folder is no longer available.")
             if (!source.directory || source.name != sourcePath.fileName.toString()) {
                 throw IOException("The source folder identity changed.")
             }
-            val scopedSourceTree = SafDocumentTree(context.contentResolver, grant, sourceId, false, sourcePath)
+            val scopedSourceTree = parentTree.scope(source.id, false)
             sourceTree = scopedSourceTree
             control.track(scopedSourceTree)
             transferred = true
@@ -452,10 +391,8 @@ class CryptomatorCreateActivity : AppActivity() {
                 source,
                 password,
                 control,
-                scopedTree = { rootId -> SafDocumentTree(context.contentResolver, grant, rootId) },
-                backupSourceTree = { rootId, backupName ->
-                    SafDocumentTree(context.contentResolver, grant, rootId, false, parent.resolve(backupName))
-                },
+                scopedTree = { rootId -> parentTree.scope(rootId, true) },
+                backupSourceTree = { rootId, _ -> parentTree.scope(rootId, false) },
             )
         } finally {
             if (!transferred) {

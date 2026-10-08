@@ -44,6 +44,7 @@ class FilePaneGestureLayoutTest {
             .getDeclaredField("application").apply { isAccessible = true }
             .set(null, RuntimeEnvironment.getApplication())
         activityController = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        activityController.get().setTheme(me.zhanghai.android.files.R.style.Theme_MaterialFiles)
     }
 
     @After
@@ -113,6 +114,7 @@ class FilePaneGestureLayoutTest {
     }
 
     @Test
+    @Config(qualifiers = "night")
     fun newPaneHintFollowsBoundaryDragAndDisappearsWhenGestureIsCancelled() {
         val layout = newGestureLayout()
         layout.addView(View(layout.context), ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))

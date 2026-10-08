@@ -54,6 +54,12 @@
             android:title="@string/settings_file_list_animation_title"
             android:defaultValue="@bool/pref_default_value_file_list_animation" />
 
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_file_list_use_storage_names"
+            android:title="@string/settings_file_list_use_storage_names_title"
+            android:summary="@string/settings_file_list_use_storage_names_summary"
+            android:defaultValue="@bool/pref_default_value_file_list_use_storage_names" />
+
         <rikka.preference.SimpleMenuPreference
             android:key="@string/pref_key_file_name_ellipsize"
             android:title="@string/settings_file_name_ellipsize_title"

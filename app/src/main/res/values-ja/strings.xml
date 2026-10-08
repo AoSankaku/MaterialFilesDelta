@@ -625,6 +625,8 @@
     </string-array>
     <string name="settings_black_night_mode">夜間モードで黒を使用</string>
     <string name="settings_file_list_animation_title">ファイル一覧のアニメーション</string>
+    <string name="settings_file_list_use_storage_names_title">ストレージ名を表示</string>
+    <string name="settings_file_list_use_storage_names_summary">上部の見出しに「0」やIDの代わりに「Internal Storage」やSDカードの名前を表示します。</string>
     <string name="settings_file_name_ellipsize_title">長いファイル名の表示方法</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>先頭を省略</item>

@@ -107,6 +107,7 @@ import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.storage.StorageVolumeListLiveData
 import me.zhanghai.android.files.terminal.Terminal
 import me.zhanghai.android.files.terminal.TerminalSettings
 import me.zhanghai.android.files.ui.AppBarLayoutExpandHackListener
@@ -561,6 +562,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         viewModel.selectedFilesLiveData.observe(viewLifecycleOwner) { onSelectedFilesChanged(it) }
         viewModel.pasteStateLiveData.observe(viewLifecycleOwner) { onPasteStateChanged(it) }
         Settings.FILE_NAME_ELLIPSIZE.observe(viewLifecycleOwner) { onFileNameEllipsizeChanged(it) }
+        Settings.FILE_LIST_USE_STORAGE_NAMES.observe(viewLifecycleOwner) { refreshPaneTitle() }
+        StorageVolumeListLiveData.observe(viewLifecycleOwner) { refreshPaneTitle() }
         me.zhanghai.android.files.settings.FileDateTimeSettings.DATE_FORMAT.observe(viewLifecycleOwner) {
             adapter.notifyItemRangeChanged(0, adapter.itemCount)
         }
@@ -838,6 +841,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         (requireActivity() as FileListActivity).onPanePathChanged(this, path)
         updateOverlayToolbar()
         updateBottomToolbar()
+    }
+
+    private fun refreshPaneTitle() {
+        (requireActivity() as FileListActivity).onPanePathChanged(this, currentPath)
     }
 
     private fun onSearchViewExpandedChanged(expanded: Boolean) {
@@ -2085,7 +2092,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override val isShowingRecentFiles: Boolean get() = viewModel.isShowingRecentFiles
 
     val paneDisplayTitle: String get() = if (isShowingRecentFiles)
-        getString(R.string.navigation_recent_files) else currentPath.name
+        getString(R.string.navigation_recent_files) else currentPath.getStorageDisplayName(requireContext())
 
     val paneDisplayPath: String get() = if (isShowingRecentFiles) "" else currentPath.toUserFriendlyString()
 

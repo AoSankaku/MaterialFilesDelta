@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import me.zhanghai.android.files.R
@@ -17,6 +18,7 @@ internal object SyncNotifications {
     const val FOREGROUND_ID = 0x73790001
     private const val JOB_PROGRESS_ID = 0x73790002
     private const val ATTENTION_ID = 0x73790003
+    private const val BYTE_PROGRESS_MAX = 1000
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -34,23 +36,52 @@ internal object SyncNotifications {
         }
     }
 
-    fun progress(context: Context, record: SyncRecord? = null): Notification =
-        NotificationCompat.Builder(context, PROGRESS_CHANNEL)
+    fun progress(context: Context, record: SyncRecord? = null): Notification {
+        val totalBytes = record?.takeIf { it.status == SyncStatus.SYNCING }?.totalBytes ?: 0
+        val bytes = (record?.bytes ?: 0).coerceIn(0, totalBytes.coerceAtLeast(0))
+        // Scale Long byte counts to the notification's Int range without overflowing.
+        val byteProgress = if (totalBytes > 0) {
+            (bytes.toDouble() / totalBytes * BYTE_PROGRESS_MAX).toInt()
+                .coerceIn(0, if (bytes < totalBytes) BYTE_PROGRESS_MAX - 1 else BYTE_PROGRESS_MAX)
+        } else null
+        val text = when {
+            record?.status != SyncStatus.SYNCING -> if (record?.status == SyncStatus.SCANNING && record.bytes > 0) {
+                context.getString(R.string.sync_notification_scanning_bytes,
+                    Formatter.formatFileSize(context, record.bytes))
+            } else context.getString(R.string.sync_notification_scanning)
+            byteProgress != null -> context.getString(R.string.sync_notification_transferring_progress,
+                byteProgress / 10, Formatter.formatFileSize(context, bytes),
+                Formatter.formatFileSize(context, totalBytes))
+            record.total > 0 -> context.getString(R.string.sync_notification_copying_progress,
+                record.completed, record.total)
+            else -> context.getString(R.string.sync_notification_copying)
+        }
+        return NotificationCompat.Builder(context, PROGRESS_CHANNEL)
             .setSmallIcon(R.drawable.notification_icon)
             .setContentTitle(record?.task?.name ?: context.getString(R.string.sync_title))
-            .setContentText(when {
-                record?.status != SyncStatus.SYNCING -> context.getString(R.string.sync_notification_scanning)
-                record.total > 0 -> context.getString(R.string.sync_notification_copying_progress,
-                    record.completed, record.total)
-                else -> context.getString(R.string.sync_notification_copying)
-            })
+            .setContentText(text)
+            .apply {
+                if (byteProgress != null && record != null && record.total > 0) {
+                    val operations = context.getString(R.string.sync_notification_copying_progress,
+                        record.completed, record.total)
+                    setStyle(NotificationCompat.BigTextStyle().bigText("$text\n$operations"))
+                }
+            }
             .setContentIntent(open(context))
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setProgress(record?.total ?: 0, record?.completed ?: 0, record == null || record.total == 0)
+            .apply {
+                when {
+                    byteProgress != null -> setProgress(BYTE_PROGRESS_MAX, byteProgress, false)
+                    record?.status == SyncStatus.SYNCING && record.total > 0 ->
+                        setProgress(record.total, record.completed, false)
+                    else -> setProgress(0, 0, true)
+                }
+            }
             .build()
+    }
 
     fun backgroundProgress(context: Context, record: SyncRecord?) {
         record ?: return

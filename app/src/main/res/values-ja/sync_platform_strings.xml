@@ -4,8 +4,10 @@
     <string name="sync_progress_channel">フォルダー同期の進捗</string>
     <string name="sync_attention_channel">フォルダー同期の警告</string>
     <string name="sync_notification_scanning">両方のフォルダーを確認中…</string>
+    <string name="sync_notification_scanning_bytes">両方のフォルダーを確認中… %1$s確認済み</string>
     <string name="sync_notification_copying">ファイルを同期中…</string>
     <string name="sync_notification_copying_progress">同期中… %1$d / %2$d件完了</string>
+    <string name="sync_notification_transferring_progress">転送中… %1$d%%・%2$s / %3$s</string>
     <string name="sync_notification_deletions">同期を一時停止しました。大量削除の内容を確認してください。</string>
     <string name="sync_notification_conflict">同期を一時停止しました。両側で変更されたファイルを確認してください。</string>
     <string name="sync_notification_error">同期が停止しました。接続とフォルダーのアクセス権を確認してください。</string>

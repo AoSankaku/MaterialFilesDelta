@@ -31,6 +31,15 @@ and [foreground service time limits](https://developer.android.com/develop/backg
 
 ## Progress, logs and safety
 
+Both manual and scheduled runs show progress in a notification. During transfers,
+the notification shows transferred/total bytes, a transfer percentage and a
+byte-based progress bar, including progress within a single large file. Expand
+the notification to see completed/total operations. Runs with only empty files,
+directory creation or deletion use operation counts and an operation-based bar.
+Folder checking shows bytes checked in the current folder with an indeterminate
+bar, since its total is not known yet. The final folder check still runs after
+transfer reaches 100%; the progress notification disappears when the run ends.
+
 Tasks show state, completed/total operations, transferred bytes, last run time,
 and whether logging is enabled. Scanning is indeterminate until both snapshots
 are complete. Content hashing detects changes without relying on server clocks;

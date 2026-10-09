@@ -674,7 +674,8 @@ class ArchiveFileJob(
     private val archiveFile: Path,
     private val format: Int,
     private val filter: Int,
-    private val password: String?
+    private val password: String?,
+    private val compressionLevel: Int = ArchiveWriter.DEFAULT_COMPRESSION_LEVEL
 ) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
@@ -689,7 +690,7 @@ class ArchiveFileJob(
         var successful = false
         try {
             channel.use {
-                ArchiveWriter(channel, format, filter, password).use { writer ->
+                ArchiveWriter(channel, format, filter, password, compressionLevel).use { writer ->
                     val transferInfo = TransferInfo(scanInfo, archiveFile)
                     for (source in sources) {
                         val target = getTargetFileName(source)
@@ -726,7 +727,7 @@ class ArchiveFileJob(
                 attributes: BasicFileAttributes
             ): FileVisitResult {
                 val directoryInTarget = target.resolveForeign(source.relativize(directory))
-                archive(directory, writer, directoryInTarget, archiveFile, transferInfo)
+                archive(directory, attributes, writer, directoryInTarget, archiveFile, transferInfo)
                 throwIfInterrupted()
                 return FileVisitResult.CONTINUE
             }
@@ -734,7 +735,7 @@ class ArchiveFileJob(
             @Throws(IOException::class)
             override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
                 val fileInTarget = target.resolveForeign(source.relativize(file))
-                archive(file, writer, fileInTarget, archiveFile, transferInfo)
+                archive(file, attributes, writer, fileInTarget, archiveFile, transferInfo)
                 throwIfInterrupted()
                 return FileVisitResult.CONTINUE
             }
@@ -751,6 +752,7 @@ class ArchiveFileJob(
 @Throws(IOException::class)
 private fun FileJob.archive(
     file: Path,
+    attributes: BasicFileAttributes,
     writer: ArchiveWriter,
     entryName: Path,
     archiveFile: Path,
@@ -758,10 +760,13 @@ private fun FileJob.archive(
 ) {
     try {
         postArchiveNotification(transferInfo, file)
-        writer.write(file, entryName, PROGRESS_INTERVAL_MILLIS) {
-            transferInfo.addToTransferredSize(it)
-            postArchiveNotification(transferInfo, file)
-        }
+        writer.write(
+            file, entryName, PROGRESS_INTERVAL_MILLIS,
+            {
+                transferInfo.addToTransferredSize(it)
+                postArchiveNotification(transferInfo, file)
+            }, attributes
+        )
         transferInfo.incrementTransferredFileCount()
         postArchiveNotification(transferInfo, file)
     } catch (e: InterruptedIOException) {

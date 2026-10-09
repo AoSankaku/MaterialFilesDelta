@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Commons Compress 7z metadata uses java.nio.file.attribute.FileTime (Android O). -->
+    <integer name="create_archive_type_seven_z_visibility">@integer/visibility_visible</integer>
+</resources>

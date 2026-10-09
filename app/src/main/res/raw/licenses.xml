@@ -321,4 +321,22 @@
         <copyright>Copyright 2010 The Android Open Source Project</copyright>
         <license>BSD 2-Clause License</license>
     </notice>
+    <notice>
+        <name>Apache Commons Compress</name>
+        <url>https://commons.apache.org/proper/commons-compress/</url>
+        <copyright>Copyright The Apache Software Foundation</copyright>
+        <license>Apache Software License 2.0</license>
+    </notice>
+    <notice>
+        <name>Apache Commons IO</name>
+        <url>https://commons.apache.org/proper/commons-io/</url>
+        <copyright>Copyright The Apache Software Foundation</copyright>
+        <license>Apache Software License 2.0</license>
+    </notice>
+    <notice>
+        <name>XZ for Java</name>
+        <url>https://tukaani.org/xz/java.html</url>
+        <copyright>Copyright The XZ for Java authors and contributors</copyright>
+        <license>BSD Zero Clause License</license>
+    </notice>
 </notices>

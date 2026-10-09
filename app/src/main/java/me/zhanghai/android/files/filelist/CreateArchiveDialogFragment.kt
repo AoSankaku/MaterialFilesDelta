@@ -6,11 +6,13 @@
 package me.zhanghai.android.files.filelist
 
 import android.app.Dialog
+import android.content.DialogInterface
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.EditText
 import android.widget.RadioGroup
+import android.widget.Spinner
 import androidx.annotation.StringRes
 import androidx.core.view.isGone
 import androidx.fragment.app.Fragment
@@ -27,6 +29,7 @@ import me.zhanghai.android.files.util.setTextWithSelection
 import me.zhanghai.android.files.util.show
 import me.zhanghai.android.files.util.takeIfNotEmpty
 import me.zhanghai.android.libarchive.Archive
+import me.zhanghai.android.files.provider.archive.archiver.ArchiveWriter
 
 class CreateArchiveDialogFragment : FileNameDialogFragment() {
     private val args by args<Args>()
@@ -41,6 +44,7 @@ class CreateArchiveDialogFragment : FileNameDialogFragment() {
         val dialog = super.onCreateDialog(savedInstanceState)
 
         if (savedInstanceState == null) {
+            binding.compressionLevelSpinner.setSelection(ArchiveWriter.DEFAULT_COMPRESSION_LEVEL)
             val files = args.files
             var name: String? = null
             if (files.size == 1) {
@@ -77,8 +81,8 @@ class CreateArchiveDialogFragment : FileNameDialogFragment() {
 
     private val isPasswordSupported: Boolean
         get() = when (val checkedId = binding.typeGroup.checkedRadioButtonId) {
-            R.id.zipRadio -> true
-            R.id.tarXzRadio, R.id.sevenZRadio -> false
+            R.id.zipRadio, R.id.sevenZRadio -> true
+            R.id.tarXzRadio -> false
             else -> throw AssertionError(checkedId)
         }
 
@@ -98,7 +102,15 @@ class CreateArchiveDialogFragment : FileNameDialogFragment() {
         } else {
             null
         }
-        listener.archive(args.files, name, format, filter, password)
+        listener.archive(
+            args.files, name, format, filter, password,
+            binding.compressionLevelSpinner.selectedItemPosition
+        )
+    }
+
+    override fun onDismiss(dialog: DialogInterface) {
+        binding.passwordEdit.text?.clear()
+        super.onDismiss(dialog)
     }
 
     companion object {
@@ -115,6 +127,7 @@ class CreateArchiveDialogFragment : FileNameDialogFragment() {
         nameLayout: TextInputLayout,
         nameEdit: EditText,
         val typeGroup: RadioGroup,
+        val compressionLevelSpinner: Spinner,
         val passwordLayout: TextInputLayout,
         val passwordEdit: TextInputEditText
     ) : NameDialogFragment.Binding(root, nameLayout, nameEdit) {
@@ -125,6 +138,7 @@ class CreateArchiveDialogFragment : FileNameDialogFragment() {
                 val nameBinding = NameDialogNameIncludeBinding.bind(bindingRoot)
                 return Binding(
                     bindingRoot, nameBinding.nameLayout, nameBinding.nameEdit, binding.typeGroup,
+                    binding.compressionLevelSpinner,
                     binding.passwordLayout, binding.passwordEdit
                 )
             }
@@ -132,6 +146,9 @@ class CreateArchiveDialogFragment : FileNameDialogFragment() {
     }
 
     interface Listener : FileNameDialogFragment.Listener {
-        fun archive(files: FileItemSet, name: String, format: Int, filter: Int, password: String?)
+        fun archive(
+            files: FileItemSet, name: String, format: Int, filter: Int, password: String?,
+            compressionLevel: Int
+        )
     }
 }

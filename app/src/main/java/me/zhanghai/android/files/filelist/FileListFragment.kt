@@ -1430,7 +1430,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun showCreateArchiveDialog(files: FileItemSet) {
         if (!requireOrdinaryDirectory()) return
-        if (!allowVaultOperation(files.map { it.path } + currentPath)) return
+        if (!allowVaultOperation(files.map { it.path } + listOf(currentPath))) return
         CreateArchiveDialogFragment.show(files, this)
     }
 
@@ -1439,13 +1439,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         name: String,
         format: Int,
         filter: Int,
-        password: String?
+        password: String?,
+        compressionLevel: Int
     ) {
-        if (!allowVaultOperation(files.map { it.path } + currentPath)) return
+        if (!allowVaultOperation(files.map { it.path } + listOf(currentPath))) return
         if (!requireOrdinaryDirectory()) return
         val archiveFile = viewModel.currentPath.resolve(name)
         FileJobService.archive(
-            makePathListForJob(files), archiveFile, format, filter, password, requireContext()
+            makePathListForJob(files), archiveFile, format, filter, password, requireContext(),
+            compressionLevel
         )
         viewModel.selectFiles(files, false)
     }

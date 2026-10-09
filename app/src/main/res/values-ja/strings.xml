@@ -234,6 +234,20 @@
     <string name="file_create_archive_type_tar_xz">.tar.xz</string>
     <string name="file_create_archive_type_7z">.7z</string>
     <string name="file_create_archive_password">パスワード (オプション)</string>
+    <string name="file_create_archive_compression_level">圧縮レベル（高いほど時間がかかります）</string>
+    <string name="file_create_archive_encryption">AES-256で暗号化します。ファイル名は暗号化されません。</string>
+    <string-array name="file_create_archive_compression_levels">
+        <item>0 — 最低</item>
+        <item>1 — 最速</item>
+        <item>2</item>
+        <item>3</item>
+        <item>4</item>
+        <item>5</item>
+        <item>6 — 標準</item>
+        <item>7</item>
+        <item>8</item>
+        <item>9 — 最高</item>
+    </string-array>
     <string name="file_add_bookmark_success">ブックマークが追加されました</string>
     <string name="file_create_file_title">新しいファイル</string>
     <string name="file_create_directory_title">新しいフォルダ</string>

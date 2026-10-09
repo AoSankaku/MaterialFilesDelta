@@ -23,6 +23,7 @@ import static org.junit.Assert.*;
 public class LicensesDialogNoticesTest {
     @Test public void allBundledNoticesParseAndResolveTheBundledAgplText() throws Exception {
         LicenseResolver.registerLicense(new GnuAfferoGeneralPublicLicense30());
+        LicenseResolver.registerLicense(new ZeroClauseBsdLicense());
         Notices notices;
         try (InputStream input = RuntimeEnvironment.getApplication().getResources().openRawResource(R.raw.licenses)) {
             notices = NoticesXmlParser.parse(input);

@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.provider.archive.archiver
 
+import android.system.OsConstants
 import java8.nio.channels.SeekableByteChannel
 import java8.nio.charset.StandardCharsets
 import java8.nio.file.attribute.FileTime
@@ -18,24 +19,47 @@ import me.zhanghai.android.libarchive.ArchiveEntry
 import me.zhanghai.android.libarchive.ArchiveException
 import java.io.Closeable
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
 
-class WriteArchive @Throws(ArchiveException::class) constructor(
+class WriteArchive @Throws(IOException::class) constructor(
     channel: SeekableByteChannel,
     format: Int,
     filter: Int,
-    password: String?
+    password: String?,
+    compressionLevel: Int
 ) : Closeable {
     private val archive = Archive.writeNew()
 
     init {
+        require(
+            compressionLevel in ArchiveWriter.MIN_COMPRESSION_LEVEL..
+                ArchiveWriter.MAX_COMPRESSION_LEVEL
+        )
         var successful = false
+        var failure: IOException? = null
         try {
             Archive.writeSetBytesPerBlock(archive, DEFAULT_BUFFER_SIZE)
             Archive.writeSetBytesInLastBlock(archive, 1)
             Archive.writeSetFormat(archive, format)
             Archive.writeAddFilter(archive, filter)
+            if (format == Archive.FORMAT_ZIP) {
+                if (compressionLevel == ArchiveWriter.MIN_COMPRESSION_LEVEL) {
+                    Archive.writeZipSetCompressionStore(archive)
+                } else {
+                    Archive.writeSetFormatOption(
+                        archive, "zip".toByteArray(), "compression-level".toByteArray(),
+                        compressionLevel.toString().toByteArray()
+                    )
+                }
+            }
+            if (filter == Archive.FILTER_XZ) {
+                Archive.writeSetFilterOption(
+                    archive, "xz".toByteArray(), "compression-level".toByteArray(),
+                    compressionLevel.toString().toByteArray()
+                )
+            }
             if (password != null) {
                 require(format == Archive.FORMAT_ZIP)
                 Archive.writeSetPassphrase(archive, password.toByteArray())
@@ -45,28 +69,46 @@ class WriteArchive @Throws(ArchiveException::class) constructor(
                     archive, null, "encryption".toByteArray(), "aes256".toByteArray()
                 )
             }
-            Archive.writeOpen(
-                archive, null, null, { _, _, buffer -> channel.write(buffer) }, null
-            )
+            writeArchiveCall {
+                Archive.writeOpen(
+                    archive, null, null, { _, _, buffer ->
+                        try {
+                            writeByteBufferFully(buffer) { channel.write(it) }
+                        } catch (e: IOException) {
+                            throw e.toArchiveException("SeekableByteChannel.write")
+                        }
+                    }, null
+                )
+            }
             successful = true
+        } catch (e: IOException) {
+            failure = e
+            throw e
         } finally {
             if (!successful) {
-                close()
+                try {
+                    close()
+                } catch (closeException: IOException) {
+                    val failure = failure
+                    if (failure == null) {
+                        throw closeException
+                    }
+                    failure.addSuppressed(closeException)
+                }
             }
         }
     }
 
-    @Throws(ArchiveException::class)
+    @Throws(IOException::class)
     fun writeEntry(entry: Entry) {
-        Archive.writeHeader(archive, entry.entry)
+        writeArchiveCall { Archive.writeHeader(archive, entry.entry) }
     }
 
-    @Throws(ArchiveException::class)
     fun newDataOutputStream(): OutputStream = DataOutputStream()
 
-    @Throws(ArchiveException::class)
+    @Throws(IOException::class)
     override fun close() {
-        Archive.writeFree(archive)
+        writeArchiveCall { Archive.writeFree(archive) }
     }
 
     inner class Entry(
@@ -139,15 +181,68 @@ class WriteArchive @Throws(ArchiveException::class) constructor(
         override fun write(b: Int) {
             oneByteBuffer.clear()
             oneByteBuffer.put(b.toByte())
-            Archive.writeData(archive, oneByteBuffer)
+            oneByteBuffer.flip()
+            writeByteBufferFully(oneByteBuffer) {
+                writeArchiveCall { Archive.writeData(archive, it) }
+            }
         }
 
         @Throws(IOException::class)
         override fun write(b: ByteArray, off: Int, len: Int) {
-            val buffer = ByteBuffer.wrap(b, off, len)
-            while (buffer.hasRemaining()) {
-                Archive.writeData(archive, buffer)
+            writeByteArrayFully(b, off, len) {
+                writeArchiveCall { Archive.writeData(archive, it) }
             }
         }
     }
+
+    @Throws(IOException::class)
+    private fun writeArchiveCall(call: () -> Unit) {
+        try {
+            call()
+        } catch (e: ArchiveException) {
+            throw e.toWriteIOException()
+        }
+    }
+
+    private fun IOException.toArchiveException(message: String): ArchiveException =
+        when (this) {
+            is InterruptedIOException -> ArchiveException(OsConstants.EINTR, message, this)
+            else -> ArchiveException(Archive.ERRNO_FATAL, message, this)
+        }
+}
+
+internal fun ArchiveException.toWriteIOException(): IOException =
+    if (code == OsConstants.EINTR) {
+        val cause = cause
+        if (cause is InterruptedIOException) {
+            cause
+        } else {
+            InterruptedIOException(message).apply { initCause(cause ?: this@toWriteIOException) }
+        }
+    } else {
+        this
+    }
+
+@Throws(IOException::class)
+internal fun writeByteBufferFully(buffer: ByteBuffer, write: (ByteBuffer) -> Unit) {
+    while (buffer.hasRemaining()) {
+        if (Thread.interrupted()) {
+            throw InterruptedIOException()
+        }
+        val position = buffer.position()
+        write(buffer)
+        if (buffer.position() <= position) {
+            throw IOException("Archive write made no progress")
+        }
+    }
+}
+
+@Throws(IOException::class)
+internal fun writeByteArrayFully(
+    bytes: ByteArray,
+    offset: Int,
+    length: Int,
+    write: (ByteBuffer) -> Unit
+) {
+    writeByteBufferFully(ByteBuffer.wrap(bytes, offset, length), write)
 }

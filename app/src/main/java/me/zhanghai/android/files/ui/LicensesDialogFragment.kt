@@ -31,6 +31,7 @@ class LicensesDialogFragment : AppCompatDialogFragment() {
             savedInstanceState.getState<State>().notices
         } else {
             LicenseResolver.registerLicense(GnuAfferoGeneralPublicLicense30())
+            LicenseResolver.registerLicense(ZeroClauseBsdLicense())
             NoticesXmlParser.parse(resources.openRawResource(R.raw.licenses))
                 .apply { addNotice(LicensesDialog.LICENSES_DIALOG_NOTICE) }
         }

@@ -66,6 +66,25 @@
                     android:visibility="@integer/create_archive_type_seven_z_visibility" />
             </me.zhanghai.android.files.filelist.CreateArchiveTypeRadioGroup>
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="?dialogPreferredPadding"
+                android:layout_marginEnd="?dialogPreferredPadding"
+                android:layout_marginTop="8dp"
+                android:labelFor="@id/compressionLevelSpinner"
+                android:text="@string/file_create_archive_compression_level"
+                android:textAppearance="?textAppearanceBody2" />
+
+            <androidx.appcompat.widget.AppCompatSpinner
+                android:id="@+id/compressionLevelSpinner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:layout_marginStart="?dialogPreferredPadding"
+                android:layout_marginEnd="?dialogPreferredPadding"
+                android:entries="@array/file_create_archive_compression_levels" />
+
             <com.google.android.material.textfield.TextInputLayout
                 android:id="@+id/passwordLayout"
                 android:layout_width="match_parent"
@@ -74,12 +93,15 @@
                 android:layout_marginEnd="?dialogPreferredPadding"
                 android:layout_marginTop="4dp"
                 android:hint="@string/file_create_archive_password"
-                app:passwordToggleEnabled="true">
+                app:helperText="@string/file_create_archive_encryption"
+                app:endIconMode="password_toggle">
 
                 <com.google.android.material.textfield.TextInputEditText
                     android:id="@+id/passwordEdit"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:saveEnabled="false"
+                    android:importantForAutofill="no"
                     android:inputType="textPassword" />
             </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>

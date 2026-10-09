@@ -5,11 +5,15 @@
 
 package me.zhanghai.android.files.provider.archive.archiver
 
+import android.os.Build
 import androidx.preference.PreferenceManager
+import java.io.IOException
+import java.nio.ByteBuffer
 import java8.nio.channels.SeekableByteChannel
 import java8.nio.charset.StandardCharsets
 import java8.nio.file.Path
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.provider.archive.ArchivePasswordRequiredException
 import me.zhanghai.android.files.provider.common.DelegateForceableSeekableByteChannel
 import me.zhanghai.android.files.provider.common.DelegateInputStream
 import me.zhanghai.android.files.provider.common.DelegateNonForceableSeekableByteChannel
@@ -23,7 +27,6 @@ import me.zhanghai.android.files.provider.root.rootContext
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.valueCompat
 import java.io.Closeable
-import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.nio.charset.Charset
@@ -113,14 +116,12 @@ object ArchiveReader {
                 if (currentEntry.name != entry.name) {
                     continue
                 }
+                val inputStream = archive.newDataInputStream()
+                val closeableInputStream = CloseableInputStream(inputStream, closeable)
                 successful = true
-                break
+                return closeableInputStream
             }
-            if (successful) {
-                CloseableInputStream(archive.newDataInputStream(), closeable)
-            } else {
-                null
-            }
+            null
         } finally {
             if (!successful) {
                 closeable.close()
@@ -132,13 +133,14 @@ object ArchiveReader {
     private fun openArchive(
         file: Path,
         passwords: List<String>
-    ): Pair<ReadArchive, ArchiveCloseable> {
+    ): Pair<ArchiveSession, ArchiveCloseable> {
         val volumes = RarArchiveVolumes.resolve(file)
         if (volumes.size > 1) {
             val archive = ReadArchive(volumes, passwords)
-            return archive to ArchiveCloseable(archive)
+            val session = LibarchiveSession(archive)
+            return session to ArchiveCloseable(session)
         }
-        val channel = try {
+        var channelToClose = try {
             CacheSizeSeekableByteChannel(file.newByteChannel())
         } catch (e: InterruptedIOException) {
             throw e
@@ -146,15 +148,49 @@ object ArchiveReader {
             e.printStackTrace()
             null
         }
-        if (channel != null) {
+        if (channelToClose != null) {
             var successful = false
             try {
-                val archive = ReadArchive(channel, passwords)
-                successful = true
-                return archive to ArchiveCloseable(archive, channel)
+                val initialChannel = channelToClose
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    initialChannel.isSevenZArchive()
+                ) {
+                    val sevenZArchive = try {
+                        SevenZArchiveReader(file, initialChannel, passwords)
+                    } catch (e: ArchivePasswordRequiredException) {
+                        throw e
+                    } catch (e: InterruptedIOException) {
+                        throw e
+                    } catch (_: IOException) {
+                        initialChannel.close()
+                        channelToClose = null
+                        channelToClose = openSeekableChannel(file)
+                        null
+                    }
+                    if (sevenZArchive != null && sevenZArchive.hasEncryptedEntries) {
+                        val session = SevenZSession(sevenZArchive)
+                        channelToClose = null
+                        successful = true
+                        return session to ArchiveCloseable(session)
+                    }
+                    if (sevenZArchive != null) {
+                        sevenZArchive.close()
+                        channelToClose = null
+                    }
+                    if (channelToClose == null) {
+                        channelToClose = openSeekableChannel(file)
+                    }
+                }
+                val archiveChannel = channelToClose
+                if (archiveChannel != null) {
+                    val archive = ReadArchive(archiveChannel, passwords)
+                    val session = LibarchiveSession(archive)
+                    successful = true
+                    return session to ArchiveCloseable(session, archiveChannel)
+                }
             } finally {
                 if (!successful) {
-                    channel.close()
+                    channelToClose?.close()
                 }
             }
         }
@@ -162,13 +198,49 @@ object ArchiveReader {
         var successful = false
         try {
             val archive = ReadArchive(inputStream, passwords)
+            val session = LibarchiveSession(archive)
             successful = true
-            return archive to ArchiveCloseable(archive, inputStream)
+            return session to ArchiveCloseable(session, inputStream)
         } finally {
             if (!successful) {
                 inputStream.close()
             }
         }
+    }
+
+    private fun SeekableByteChannel.isSevenZArchive(): Boolean {
+        val originalPosition = position()
+        var exception: IOException? = null
+        try {
+            position(0)
+            val signature = ByteBuffer.allocate(SevenZArchiveReader.SIGNATURE_SIZE)
+            while (signature.hasRemaining()) {
+                val bytesRead = read(signature)
+                if (bytesRead <= 0) break
+            }
+            return SevenZArchiveReader.matches(signature.array(), signature.position())
+        } catch (e: IOException) {
+            exception = e
+            throw e
+        } finally {
+            try {
+                position(originalPosition)
+            } catch (e: IOException) {
+                if (exception == null) {
+                    throw e
+                }
+                exception.addSuppressed(e)
+            }
+        }
+    }
+
+    private fun openSeekableChannel(file: Path): SeekableByteChannel? = try {
+        CacheSizeSeekableByteChannel(file.newByteChannel())
+    } catch (e: InterruptedIOException) {
+        throw e
+    } catch (e: Exception) {
+        e.printStackTrace()
+        null
     }
 
     // size() may be called repeatedly for ZIP and 7Z, so make it cached to improve performance.
@@ -215,7 +287,7 @@ object ArchiveReader {
             }
 
     private class ArchiveCloseable(
-        private val archive: ReadArchive,
+        private val archive: ArchiveSession,
         private val closeable: Closeable? = null
     ) : Closeable {
         override fun close() {
@@ -234,9 +306,71 @@ object ArchiveReader {
     ) : DelegateInputStream(inputStream) {
         @Throws(IOException::class)
         override fun close() {
-            super.close()
-
-            closeable.close()
+            var exception: IOException? = null
+            try {
+                super.close()
+            } catch (e: IOException) {
+                exception = e
+            }
+            try {
+                closeable.close()
+            } catch (e: IOException) {
+                if (exception == null) {
+                    exception = e
+                } else {
+                    exception.addSuppressed(e)
+                }
+            }
+            exception?.let { throw it }
         }
     }
+
+    private interface ArchiveSession : Closeable {
+        fun readEntry(charset: Charset): ReadArchive.Entry?
+
+        fun newDataInputStream(): InputStream
+    }
+
+    private class LibarchiveSession(private val archive: ReadArchive) : ArchiveSession {
+        override fun readEntry(charset: Charset): ReadArchive.Entry? = archive.readEntry(charset)
+
+        override fun newDataInputStream(): InputStream = archive.newDataInputStream()
+
+        override fun close() = archive.close()
+    }
+
+    private class SevenZSession(private val archive: SevenZArchiveReader) : ArchiveSession {
+        override fun readEntry(charset: Charset): ReadArchive.Entry? {
+            val entry = archive.readEntry() ?: return null
+            val isDirectory = entry.isDirectory
+            val lastModifiedTime = if (entry.hasLastModifiedDate) {
+                java8.nio.file.attribute.FileTime.fromMillis(entry.lastModifiedDate.time)
+            } else {
+                null
+            }
+            val lastAccessTime = if (entry.hasAccessDate) {
+                java8.nio.file.attribute.FileTime.fromMillis(entry.accessDate.time)
+            } else {
+                null
+            }
+            val creationTime = if (entry.hasCreationDate) {
+                java8.nio.file.attribute.FileTime.fromMillis(entry.creationDate.time)
+            } else {
+                null
+            }
+            return ReadArchive.Entry(
+                entry.name, archive.isCurrentEntryEncrypted, lastModifiedTime, lastAccessTime,
+                creationTime,
+                if (isDirectory) PosixFileType.DIRECTORY else PosixFileType.REGULAR_FILE,
+                entry.size, null, null,
+                if (isDirectory) PosixFileMode.DIRECTORY_DEFAULT else PosixFileMode.FILE_DEFAULT,
+                null
+            )
+        }
+
+        override fun newDataInputStream(): InputStream = archive.newDataInputStream()
+
+        override fun close() = archive.close()
+    }
+
 }

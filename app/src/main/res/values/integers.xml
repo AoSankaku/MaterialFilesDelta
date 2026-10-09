@@ -18,6 +18,6 @@
 
     <integer name="file_pane_transition_duration">320</integer>
 
-    <!-- SevenZOutputFile requires SeekableByteChannel which requires Android N. -->
+    <!-- Commons Compress 7z metadata uses java.nio.file.attribute.FileTime (Android O). -->
     <integer name="create_archive_type_seven_z_visibility">@integer/visibility_gone</integer>
 </resources>

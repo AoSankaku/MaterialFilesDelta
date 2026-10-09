@@ -14,7 +14,8 @@ import java8.nio.file.Path
 import java8.nio.file.SimpleFileVisitor
 import java8.nio.file.attribute.BasicFileAttributes
 
-data class DirectoryContents(val fileCount: Long, val size: Long)
+/** Recursive file totals and the number of immediate child directories. */
+data class DirectoryContents(val fileCount: Long, val size: Long, val directoryCount: Long = 0)
 
 @WorkerThread
 fun Path.readDirectoryContents(): DirectoryContents {
@@ -23,9 +24,11 @@ fun Path.readDirectoryContents(): DirectoryContents {
 
     var fileCount = 0L
     var size = 0L
+    var directoryCount = 0L
     val visitor = object : SimpleFileVisitor<Path>() {
         override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
             checkNotInterrupted()
+            if (dir.parent == this@readDirectoryContents) directoryCount++
             return if (CryptomatorVault.isVaultRoot(dir)) FileVisitResult.SKIP_SUBTREE
                 else FileVisitResult.CONTINUE
         }
@@ -50,11 +53,15 @@ fun Path.readDirectoryContents(): DirectoryContents {
     Files.newDirectoryStream(this).use { directoryStream ->
         for (child in directoryStream) {
             checkNotInterrupted()
-            if (!CryptomatorVault.isVaultRoot(child)) Files.walkFileTree(child, visitor)
+            if (CryptomatorVault.isVaultRoot(child)) {
+                directoryCount++
+            } else {
+                Files.walkFileTree(child, visitor)
+            }
         }
     }
     checkNotInterrupted()
-    return DirectoryContents(fileCount, size)
+    return DirectoryContents(fileCount, size, directoryCount)
 }
 
 private fun checkNotInterrupted() {

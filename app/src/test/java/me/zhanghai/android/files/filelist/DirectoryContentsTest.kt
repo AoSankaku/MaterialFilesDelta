@@ -46,7 +46,29 @@ class DirectoryContentsTest {
         fileSystem.setChildren(nestedDirectory, nestedFile, emptyFile, deeplyNestedDirectory)
         fileSystem.setChildren(deeplyNestedDirectory, deeplyNestedFile)
 
-        assertEquals(DirectoryContents(4, 11), root.readDirectoryContents())
+        assertEquals(DirectoryContents(4, 11, 1), root.readDirectoryContents())
+    }
+
+    @Test
+    fun countsOnlyImmediateFoldersIncludingEmptyFolders() {
+        val fileSystem = DirectoryContentsTestFileSystem()
+        val root = fileSystem.directory("root")
+        val emptyDirectory = fileSystem.directory("empty")
+        val nestedDirectory = fileSystem.directory("nested")
+        val deeplyNestedDirectory = fileSystem.directory("deeply-nested")
+        fileSystem.setChildren(root, emptyDirectory, nestedDirectory)
+        fileSystem.setChildren(nestedDirectory, deeplyNestedDirectory)
+
+        assertEquals(DirectoryContents(0, 0, 2), root.readDirectoryContents())
+    }
+
+    @Test
+    fun fileOnlyDirectoryHasNoFolders() {
+        val fileSystem = DirectoryContentsTestFileSystem()
+        val root = fileSystem.directory("root")
+        fileSystem.setChildren(root, fileSystem.file("file", size = 5))
+
+        assertEquals(DirectoryContents(1, 5, 0), root.readDirectoryContents())
     }
 
     @Test
@@ -60,7 +82,7 @@ class DirectoryContentsTest {
         fs.setChildren(root, ordinary, vault)
         fs.setChildren(vault, marker, ciphertext)
 
-        assertEquals(DirectoryContents(1, 7), root.readDirectoryContents())
+        assertEquals(DirectoryContents(1, 7, 1), root.readDirectoryContents())
         assertFalse(fs.openedDirectories.contains(vault))
         assertEquals(DirectoryContents(0, 0), vault.readDirectoryContents())
         assertFalse(fs.openedDirectories.contains(vault))
@@ -79,7 +101,7 @@ class DirectoryContentsTest {
         // If the walker followed the link back to the root, this entry would be counted again.
         fileSystem.setChildren(cycleLink, unreachableFile)
 
-        assertEquals(DirectoryContents(2, 12), root.readDirectoryContents())
+        assertEquals(DirectoryContents(2, 12, 1), root.readDirectoryContents())
         assertFalse(fileSystem.openedDirectories.contains(cycleLink))
     }
 
@@ -93,7 +115,7 @@ class DirectoryContentsTest {
         fileSystem.setChildren(rootLink, targetFile, targetDirectory)
         fileSystem.setChildren(targetDirectory, nestedFile)
 
-        assertEquals(DirectoryContents(2, 13), rootLink.readDirectoryContents())
+        assertEquals(DirectoryContents(2, 13, 1), rootLink.readDirectoryContents())
         assertTrue(fileSystem.openedDirectories.contains(rootLink))
     }
 
@@ -204,6 +226,7 @@ internal class DirectoryContentsTestFileSystem {
 
     fun setChildren(directory: Path, vararg children: Path) {
         this.children[directory] = children.toList()
+        children.forEach { Mockito.`when`(it.parent).thenReturn(directory) }
     }
 
     fun failOpeningDirectory(directory: Path, exception: IOException) {

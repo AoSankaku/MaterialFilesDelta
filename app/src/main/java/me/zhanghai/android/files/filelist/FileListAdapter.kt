@@ -589,11 +589,22 @@ class FileListAdapter(
             val contents = state.value
             if (contents != null) {
                 val size = contents.size.asFileSize().formatHumanReadable(context)
-                val count = context.getQuantityString(
+                val fileCount = context.getQuantityString(
                     R.plurals.file_list_subtitle_file_count_format,
                     contents.fileCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
                     contents.fileCount
                 )
+                val count = if (contents.directoryCount > 0) {
+                    val directoryCount = context.getQuantityString(
+                        R.plurals.file_list_subtitle_directory_count_format,
+                        contents.directoryCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                        contents.directoryCount
+                    )
+                    directoryCount + context.getString(R.string.file_list_subtitle_separator) +
+                        fileCount
+                } else {
+                    fileCount
+                }
                 val contentsSeparator = if (holder.directoryThumbnailImage != null) "\n" else separator
                 "$size$contentsSeparator$count\n$lastModificationTime"
             } else {

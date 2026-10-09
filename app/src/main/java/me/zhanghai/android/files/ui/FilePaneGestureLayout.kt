@@ -9,21 +9,18 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
-import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.annotation.AttrRes
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
-import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import me.zhanghai.android.files.databinding.FilePaneSwipeHintBinding
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.getColorByAttr
 import me.zhanghai.android.files.util.valueCompat
@@ -75,38 +72,21 @@ class FilePaneGestureLayout @JvmOverloads constructor(
     private var settleAnimator: ValueAnimator? = null
     private var swipeStartTranslationX = 0f
     private var hasSettledCurrentGesture = false
-    private var newPaneHint: TextView? = null
+    private var newPaneHint: FilePaneSwipeHintBinding? = null
 
     override fun onFinishInflate() {
         super.onFinishInflate()
         if (newPaneHint == null) {
-            newPaneHint = TextView(context).apply {
+            newPaneHint = FilePaneSwipeHintBinding.inflate(
+                LayoutInflater.from(context), this, false
+            ).apply {
                 val density = resources.displayMetrics.density
                 val surfaceColor =
                     context.getColorByAttr(com.google.android.material.R.attr.colorSurface)
                 val primaryColor = context.getColorByAttr(androidx.appcompat.R.attr.colorPrimary)
                 val onSurfaceColor =
                     context.getColorByAttr(com.google.android.material.R.attr.colorOnSurface)
-                gravity = Gravity.CENTER_VERTICAL
-                textSize = 14f
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(onSurfaceColor)
-                val icon = ContextCompat.getDrawable(
-                    context, me.zhanghai.android.files.R.drawable.add_icon_white_24dp
-                )!!.mutate().apply {
-                    val size = (20 * density).toInt()
-                    setBounds(0, 0, size, size)
-                    DrawableCompat.setTint(this, onSurfaceColor)
-                }
-                setCompoundDrawablesRelative(icon, null, null, null)
-                compoundDrawablePadding = (8 * density).toInt()
-                setPadding(
-                    (16 * density).toInt(), (12 * density).toInt(),
-                    (16 * density).toInt(), (12 * density).toInt()
-                )
-                background = (ContextCompat.getDrawable(
-                    context, me.zhanghai.android.files.R.drawable.file_pane_swipe_hint_background
-                )!!.mutate() as GradientDrawable).apply {
+                root.background = (root.background.mutate() as GradientDrawable).apply {
                     // Keep the fill opaque and the outline visible even on dark and black themes.
                     setColor(ColorUtils.blendARGB(surfaceColor, primaryColor, 0.16f))
                     setStroke(
@@ -114,16 +94,8 @@ class FilePaneGestureLayout @JvmOverloads constructor(
                         ColorUtils.blendARGB(surfaceColor, onSurfaceColor, 0.32f)
                     )
                 }
-                elevation = 4 * density
-                visibility = GONE
-                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                addView(root)
             }
-            addView(newPaneHint, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                marginEnd = (16 * resources.displayMetrics.density).toInt()
-            })
         }
     }
 
@@ -250,14 +222,15 @@ class FilePaneGestureLayout @JvmOverloads constructor(
 
     /** Shows the right-edge New pane affordance while a leftward boundary swipe is in progress. */
     fun setNewPanePreview(distanceX: Float, label: String) {
-        val hint = newPaneHint ?: return
+        val binding = newPaneHint ?: return
+        val hint = binding.root
         if (distanceX >= 0f || label.isEmpty()) {
             hint.visibility = GONE
             hint.translationX = 0f
             hint.alpha = 1f
             return
         }
-        hint.text = label
+        binding.labelText.text = label
         hint.visibility = VISIBLE
         hint.translationX = distanceX.coerceAtLeast(-width.toFloat())
         hint.alpha = (kotlin.math.abs(distanceX) / swipeGesture.minimumSwipeDistance).coerceIn(0f, 1f)

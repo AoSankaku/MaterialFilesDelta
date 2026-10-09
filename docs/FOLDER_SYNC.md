@@ -1,6 +1,6 @@
 # Folder sync
 
-Open **Settings → Folder sync** and add a task. Select two folders using the
+Open **Folder sync** from the navigation drawer and add a task. Select two folders using the
 normal folder browser. Local folders, saved WebDAV/Nextcloud and SFTP connections
 can be combined, including two local folders. Other remote providers, archives,
 detected Cryptomator vaults, symlinks and overlapping folders are excluded.
@@ -16,10 +16,26 @@ detected Cryptomator vaults, symlinks and overlapping folders are excluded.
   modification pause the task for manual resolution. No clock-based winner is
   selected. Renames are represented as a copy and deletion.
 
+The overview shows a compact task list and counts for successful, failed,
+attention-required and active tasks. Tap a task to view its folders, status,
+progress, last run and settings. **Add sync task** opens a separate form.
+Task details contain manual sync, pause/resume, conflict and deletion review,
+logging and removal actions. Notification and battery/background settings are
+available as full-width buttons in the overview's global settings section.
+
 **Sync now** starts a user-initiated run with a visible notification. Background
-sync is optional and initially disabled. Enable **Allow background sync** and
-permit both sync notification channels to schedule it. Individual tasks can also
-be paused or disabled. Disabling background use cancels scheduled work.
+sync is optional and initially disabled. Permit both sync notification channels
+to schedule it. Each task's background sync and mobile-data policy can follow
+the global default, explicitly enable the option, or explicitly disable it.
+Selecting **Use global setting** clears that task's override. Changing a default
+only affects tasks that inherit it; an explicit background-on task can run while
+the global default is off. Disabling effective background use cancels scheduled
+work for the affected task, while manual sync remains available.
+
+The mobile-data restriction applies to remote two-way synchronization, including
+manual runs. One-way and entirely local tasks are exempt. Individual tasks can
+also be paused or disabled; changing an override does not resolve a conflict,
+approve deletion, or resume a paused task.
 
 The scheduler checks due tasks every 15 minutes; tasks can use longer intervals.
 Android may delay or interrupt work because of battery restrictions, Doze,

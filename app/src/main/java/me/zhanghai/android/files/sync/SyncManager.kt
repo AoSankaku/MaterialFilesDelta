@@ -34,6 +34,8 @@ object SyncManager {
     private val runs = mutableMapOf<String, Run>()
     private val mutableRecords = MutableStateFlow<List<SyncRecord>>(emptyList())
     val records: StateFlow<List<SyncRecord>> = mutableRecords
+    private val mutableSettings = MutableStateFlow(SyncSettings())
+    val settings: StateFlow<SyncSettings> = mutableSettings
     private var initialized = false
     internal val isInitialized: Boolean get() = synchronized(lock) { initialized }
 
@@ -44,12 +46,23 @@ object SyncManager {
     fun setBlockMobileTwoWay(enabled: Boolean) {
         synchronized(lock) {
             repository.blockMobileTwoWay = enabled
-            if (enabled) runs.values.forEach { run ->
-                repository.get(run.id)?.let { record ->
-                    if (SyncNetworkPolicy.blocked(application, record.task, true)) run.blockMobileData()
+            publishSettingsLocked()
+            runs.values.forEach { run ->
+                currentTaskLocked(run.id)?.let { task ->
+                    if (SyncNetworkPolicy.blocked(application, task, repository.blockMobileTwoWay)) run.blockMobileData()
                 }
             }
         }
+    }
+
+    fun setTaskBlockMobileTwoWayOverride(id: String, value: Boolean?): Boolean = synchronized(lock) {
+        val record = currentRecordLocked(id) ?: return@synchronized false
+        mutateLocked(id) { it.copy(task = it.task.copy(blockMobileTwoWayOverride = value)) }
+        val task = currentTaskLocked(id) ?: return@synchronized false
+        if (SyncNetworkPolicy.blocked(application, task, repository.blockMobileTwoWay)) {
+            runs[id]?.blockMobileData()
+        }
+        true
     }
 
     fun setBandwidthLimitMbps(limit: Int) {
@@ -62,8 +75,11 @@ object SyncManager {
             if (initialized) return
             val hasConfiguration = File(application.noBackupFilesDir, "folder-sync.db").isFile
             if (hasConfiguration) {
+                publishSettingsLocked()
                 repository.recoverInterrupted()
                 publishLocked()
+            } else {
+                mutableSettings.value = SyncSettings()
             }
             SyncNotifications.createChannels(application)
             if (hasConfiguration) {
@@ -74,7 +90,10 @@ object SyncManager {
     }
 
     fun refresh() {
-        synchronized(lock) { publishLocked() }
+        synchronized(lock) {
+            publishLocked()
+            publishSettingsLocked()
+        }
     }
 
     fun addTask(
@@ -106,6 +125,27 @@ object SyncManager {
             }
         }
         reschedule(application)
+    }
+
+    fun setTaskBackgroundOverride(context: Context, id: String, value: Boolean?): Boolean {
+        val oldOverride: Boolean?
+        val effectiveBackground: Boolean
+        synchronized(lock) {
+            val record = currentRecordLocked(id) ?: return false
+            val task = record.task.copy(backgroundEnabledOverride = value)
+            effectiveBackground = task.isBackgroundEnabled(repository.backgroundEnabled)
+            if (effectiveBackground && !notificationsAllowed(context)) return false
+            oldOverride = record.task.backgroundEnabledOverride
+            mutateLocked(id) { it.copy(task = task) }
+            if (!effectiveBackground) runs[id]?.takeIf { !it.manual }?.cancel(retryAllowed = true)
+        }
+        if (!reschedule(context) && effectiveBackground) {
+            synchronized(lock) {
+                mutateLocked(id) { it.copy(task = it.task.copy(backgroundEnabledOverride = oldOverride)) }
+            }
+            return false
+        }
+        return true
     }
 
     fun setLogging(id: String, enabled: Boolean) {
@@ -142,17 +182,29 @@ object SyncManager {
         if (enabled && !notificationsAllowed(context)) return false
         synchronized(lock) {
             repository.backgroundEnabled = enabled
-            if (!enabled) runs.values.filter { !it.manual }.forEach { it.cancel(retryAllowed = true) }
+            publishSettingsLocked()
+            if (!enabled) runs.values.filter { !it.manual }.forEach { run ->
+                currentTaskLocked(run.id)?.let { task ->
+                    if (SyncSchedulePolicy.shouldCancelScheduledRun(task, enabled)) run.cancel(retryAllowed = true)
+                }
+            }
         }
         if (!reschedule(context) && enabled) {
-            synchronized(lock) { repository.backgroundEnabled = false }
+            synchronized(lock) {
+                repository.backgroundEnabled = false
+                publishSettingsLocked()
+            }
             return false
         }
         return true
     }
 
-    fun reschedule(context: Context) = SyncScheduler.reschedule(context,
-        backgroundEnabled && notificationsAllowed(context) && records.value.any { it.task.enabled })
+    fun reschedule(context: Context): Boolean = synchronized(lock) {
+        val shouldSchedule = notificationsAllowed(context) && repository.list().any {
+            it.task.enabled && it.task.isBackgroundEnabled(repository.backgroundEnabled)
+        }
+        SyncScheduler.reschedule(context, shouldSchedule)
+    }
 
     fun startNow(context: Context, id: String, approvedFingerprint: String? = null) {
         require(notificationsAllowed(context)) { "Notifications are required for synchronization" }
@@ -169,8 +221,10 @@ object SyncManager {
         enqueue(id, true, approval, onFinished)
 
     internal fun runScheduled(onFinished: () -> Unit): List<String> {
-        if (!backgroundEnabled || !notificationsAllowed(application)) return emptyList()
-        val due = SyncSchedulePolicy.dueTasks(records.value, System.currentTimeMillis())
+        if (!notificationsAllowed(application)) return emptyList()
+        val due = synchronized(lock) {
+            SyncSchedulePolicy.dueTasks(repository.list(), System.currentTimeMillis(), repository.backgroundEnabled)
+        }
         return due.mapNotNull { if (enqueue(it.task.id, false, null, onFinished)) it.task.id else null }
     }
 
@@ -186,7 +240,7 @@ object SyncManager {
         synchronized(lock) {
             if (id in runs) return false
             val record = repository.get(id) ?: return false
-            if (!manual && (!repository.backgroundEnabled || !record.task.enabled ||
+            if (!manual && (!record.task.isBackgroundEnabled(repository.backgroundEnabled) || !record.task.enabled ||
                     record.status !in setOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR))) return false
             if (record.status == SyncStatus.DELETION_REVIEW && approval == null) return false
             if (approval != null && approval != record.pendingPlanFingerprint) return false
@@ -215,8 +269,10 @@ object SyncManager {
         val callbacks = object : SyncCallbacks {
             override fun checkCancelled() {
                 if (run.cancelled.get() || Thread.currentThread().isInterrupted) throw InterruptedIOException()
-                if (!notificationsAllowed(application) || (!run.manual && !backgroundEnabled)) throw InterruptedIOException()
-                if (run.mobileDataBlocked || SyncNetworkPolicy.blocked(application, record.task, blockMobileTwoWay)) {
+                val currentTask = currentTask(run.id) ?: record.task
+                if (!notificationsAllowed(application) ||
+                    (!run.manual && !currentTask.isBackgroundEnabled(backgroundEnabled))) throw InterruptedIOException()
+                if (run.mobileDataBlocked || SyncNetworkPolicy.blocked(application, currentTask, blockMobileTwoWay)) {
                     run.mobileDataBlocked = true
                     throw InterruptedIOException()
                 }
@@ -251,8 +307,9 @@ object SyncManager {
             if (record.task.mode == SyncMode.TWO_WAY && SyncNetworkPolicy.usesRemoteStorage(record.task)) {
                 networkWatch = SyncNetworkPolicy.watch(application) {
                     synchronized(lock) {
-                        if (runs[run.id] === run && run.runnerThread != null &&
-                            SyncNetworkPolicy.blocked(application, record.task, repository.blockMobileTwoWay)) {
+                        val currentTask = currentTaskLocked(run.id)
+                        if (runs[run.id] === run && run.runnerThread != null && currentTask != null &&
+                            SyncNetworkPolicy.blocked(application, currentTask, repository.blockMobileTwoWay)) {
                             run.blockMobileData()
                         }
                     }
@@ -329,6 +386,12 @@ object SyncManager {
         publishLocked()
     }
     private fun publishLocked() { mutableRecords.value = repository.list() }
+    private fun publishSettingsLocked() {
+        mutableSettings.value = SyncSettings(repository.backgroundEnabled, repository.blockMobileTwoWay)
+    }
+    private fun currentTask(id: String): SyncTask? = synchronized(lock) { currentTaskLocked(id) }
+    private fun currentTaskLocked(id: String): SyncTask? = currentRecordLocked(id)?.task
+    private fun currentRecordLocked(id: String): SyncRecord? = mutableRecords.value.find { it.task.id == id }
     private fun logLocked(id: String, event: String, path: String = "") {
         if (repository.list().find { it.task.id == id }?.task?.logEnabled == true) repository.appendLog(id, event, path)
     }

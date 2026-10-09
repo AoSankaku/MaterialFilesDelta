@@ -1,6 +1,8 @@
 package me.zhanghai.android.files.sync
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SyncSchedulePolicyTest {
@@ -21,6 +23,32 @@ class SyncSchedulePolicyTest {
             record("retry", status = SyncStatus.ERROR))
         assertEquals(listOf("retry", "due"),
             SyncSchedulePolicy.dueTasks(records, 1_000_000).map { it.task.id })
+    }
+
+    @Test fun backgroundOverridesResolveAgainstGlobalDefaultForDueTasks() {
+        val records = listOf(
+            record("inherit"),
+            record("explicit_on").copy(task = record("explicit_on").task.copy(backgroundEnabledOverride = true)),
+            record("explicit_off").copy(task = record("explicit_off").task.copy(backgroundEnabledOverride = false)),
+            record("disabled", enabled = false).copy(
+                task = record("disabled", enabled = false).task.copy(backgroundEnabledOverride = true)),
+            record("paused", status = SyncStatus.PAUSED).copy(
+                task = record("paused", status = SyncStatus.PAUSED).task.copy(backgroundEnabledOverride = true))
+        )
+
+        assertEquals(listOf("explicit_on"),
+            SyncSchedulePolicy.dueTasks(records, 1_000_000, backgroundEnabled = false).map { it.task.id })
+        assertEquals(listOf("inherit", "explicit_on"),
+            SyncSchedulePolicy.dueTasks(records, 1_000_000, backgroundEnabled = true).map { it.task.id })
+    }
+
+    @Test fun scheduledCancellationUsesTheResolvedTaskSetting() {
+        assertFalse(SyncSchedulePolicy.shouldCancelScheduledRun(
+            SyncTask("on", "on", "left", "right", SyncMode.TWO_WAY, backgroundEnabledOverride = true), false))
+        assertTrue(SyncSchedulePolicy.shouldCancelScheduledRun(
+            SyncTask("off", "off", "left", "right", SyncMode.TWO_WAY, backgroundEnabledOverride = false), true))
+        assertTrue(SyncSchedulePolicy.shouldCancelScheduledRun(
+            SyncTask("inherit", "inherit", "left", "right", SyncMode.TWO_WAY), false))
     }
 
     private fun record(id: String, lastRun: Long = 0, interval: Int = 15,

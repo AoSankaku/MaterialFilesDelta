@@ -16,7 +16,6 @@ import androidx.annotation.StringRes
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.about.AboutActivity
 import me.zhanghai.android.files.compat.getDescriptionCompat
 import me.zhanghai.android.files.compat.isPrimaryCompat
 import me.zhanghai.android.files.compat.pathCompat
@@ -32,6 +31,7 @@ import me.zhanghai.android.files.storage.FileSystemRoot
 import me.zhanghai.android.files.storage.Storage
 import me.zhanghai.android.files.storage.isVisibleInNavigation
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
+import me.zhanghai.android.files.sync.SyncActivity
 import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.isMounted
 import me.zhanghai.android.files.util.putArgs
@@ -382,6 +382,10 @@ private val menuItems: List<NavigationItem>
     @Size(5)
     get() = listOf(
         IntentMenuItem(
+            R.drawable.sync_icon_white_24dp, R.string.sync_title,
+            SyncActivity::class.createIntent()
+        ),
+        IntentMenuItem(
             R.drawable.delete_icon_control_normal_24dp, R.string.trash_title,
             me.zhanghai.android.files.trash.TrashActivity::class.createIntent()
         ),
@@ -396,10 +400,6 @@ private val menuItems: List<NavigationItem>
         IntentMenuItem(
             R.drawable.settings_icon_white_24dp, R.string.navigation_settings,
             SettingsActivity::class.createIntent()
-        ),
-        IntentMenuItem(
-            R.drawable.about_icon_white_24dp, R.string.navigation_about,
-            AboutActivity::class.createIntent()
         )
     )
 

@@ -14,6 +14,7 @@ object NavigationItemListLiveData : MediatorLiveData<List<NavigationItem?>>() {
         // Initialize value before we have any active observer.
         loadValue()
         addSource(Settings.STORAGES) { loadValue() }
+        addSource(Settings.ROOT_STORAGE_VISIBILITY_OVERRIDDEN) { loadValue() }
         addSource(StorageVolumeListLiveData) { loadValue() }
         addSource(StandardDirectoriesLiveData) { loadValue() }
         addSource(Settings.BOOKMARK_DIRECTORIES) { loadValue() }

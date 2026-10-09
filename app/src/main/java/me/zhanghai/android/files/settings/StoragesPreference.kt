@@ -17,6 +17,8 @@ import androidx.preference.PreferenceViewHolder
 import me.zhanghai.android.files.compat.ListFormatterCompat
 import me.zhanghai.android.files.storage.Storage
 import me.zhanghai.android.files.storage.StorageListActivity
+import me.zhanghai.android.files.storage.isVisibleInNavigation
+import me.zhanghai.android.files.util.valueCompat
 import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.startActivitySafe
 
@@ -24,6 +26,9 @@ class StoragesPreference : Preference {
     private var emptySummary = summary
 
     private val observer = Observer<List<Storage>> { onStorageListChanged(it) }
+    private val rootVisibilityObserver = Observer<Boolean> {
+        onStorageListChanged(Settings.STORAGES.valueCompat)
+    }
 
     constructor(context: Context) : super(context)
 
@@ -48,17 +53,19 @@ class StoragesPreference : Preference {
         super.onAttached()
 
         Settings.STORAGES.observeForever(observer)
+        Settings.ROOT_STORAGE_VISIBILITY_OVERRIDDEN.observeForever(rootVisibilityObserver)
     }
 
     override fun onDetached() {
         super.onDetached()
 
         Settings.STORAGES.removeObserver(observer)
+        Settings.ROOT_STORAGE_VISIBILITY_OVERRIDDEN.removeObserver(rootVisibilityObserver)
     }
 
     private fun onStorageListChanged(storages: List<Storage>) {
         val context = context
-        val names = storages.filter { it.isVisible }.map { it.getName(context) }
+        val names = storages.filter { it.isVisibleInNavigation() }.map { it.getName(context) }
         val summary = if (names.isNotEmpty()) ListFormatterCompat.format(names) else emptySummary
         setSummary(summary)
     }

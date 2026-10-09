@@ -45,7 +45,7 @@ class EditDeviceStorageDialogFragment : AppCompatDialogFragment() {
             .setPositiveButton(android.R.string.ok) { _, _ -> save() }
             .setNegativeButton(android.R.string.cancel) { dialog, _ -> dialog.cancel() }
             .setNeutralButton(
-                if (deviceStorage.isVisible) R.string.hide else R.string.show
+                if (deviceStorage.isVisibleInNavigation()) R.string.hide else R.string.show
             ) { _, _ -> toggleVisibility() }
             .create()
             .apply {
@@ -62,8 +62,13 @@ class EditDeviceStorageDialogFragment : AppCompatDialogFragment() {
     }
 
     private fun toggleVisibility() {
-        val deviceStorage = args.deviceStorage.let { it.copy_(isVisible = !it.isVisible) }
-        Storages.replace(deviceStorage)
+        val deviceStorage = args.deviceStorage
+        val isVisible = !deviceStorage.isVisibleInNavigation()
+        if (deviceStorage is FileSystemRoot) {
+            Storages.setFileSystemRootVisibility(deviceStorage, isVisible)
+        } else {
+            Storages.replace(deviceStorage.copy_(isVisible = isVisible))
+        }
         finish()
     }
 

@@ -19,6 +19,7 @@ import com.h6ah4i.android.widget.advrecyclerview.draggable.RecyclerViewDragDropM
 import com.h6ah4i.android.widget.advrecyclerview.utils.WrapperAdapterUtils
 import me.zhanghai.android.files.databinding.StorageListFragmentBinding
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.util.valueCompat
 import me.zhanghai.android.files.ui.ScrollingViewOnApplyWindowInsetsListener
 import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.fadeToVisibilityUnsafe
@@ -68,6 +69,9 @@ class StorageListFragment : Fragment(), StorageListAdapter.Listener {
         binding.fab.setOnClickListener { onAddStorage() }
 
         Settings.STORAGES.observe(viewLifecycleOwner) { onStorageListChanged(it) }
+        Settings.ROOT_STORAGE_VISIBILITY_OVERRIDDEN.observe(viewLifecycleOwner) {
+            onStorageListChanged(Settings.STORAGES.valueCompat)
+        }
     }
 
     override fun onPause() {

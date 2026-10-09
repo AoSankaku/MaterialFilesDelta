@@ -30,6 +30,7 @@ import me.zhanghai.android.files.settings.StandardDirectoryListActivity
 import me.zhanghai.android.files.storage.AddStorageDialogActivity
 import me.zhanghai.android.files.storage.FileSystemRoot
 import me.zhanghai.android.files.storage.Storage
+import me.zhanghai.android.files.storage.isVisibleInNavigation
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
 import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.isMounted
@@ -66,7 +67,7 @@ val navigationItems: List<NavigationItem?>
 private val storageItems: List<NavigationItem>
     @Size(min = 0)
     get() =
-        Settings.STORAGES.valueCompat.filter { it.isVisible }.map {
+        Settings.STORAGES.valueCompat.filter { it.isVisibleInNavigation() }.map {
             if (it.path != null) PathStorageItem(it) else IntentStorageItem(it)
         }
 

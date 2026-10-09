@@ -11,6 +11,18 @@ import me.zhanghai.android.files.util.removeFirst
 import me.zhanghai.android.files.util.valueCompat
 
 object Storages {
+    fun setFileSystemRootVisibility(storage: FileSystemRoot, isVisible: Boolean) {
+        val oldStorages = Settings.STORAGES.valueCompat
+        val rootIndex = oldStorages.indexOfFirst { it.id == storage.id }
+        check(rootIndex != -1)
+        val root = oldStorages[rootIndex] as FileSystemRoot
+        val storages = oldStorages.toMutableList().apply {
+            this[rootIndex] = root.copy(isVisible = isVisible)
+        }
+        Settings.STORAGES.putValue(storages)
+        Settings.ROOT_STORAGE_VISIBILITY_OVERRIDDEN.putValue(true)
+    }
+
     fun addOrReplace(storage: Storage) {
         val oldStorages = Settings.STORAGES.valueCompat
         ensureNoDuplicateWebDavAccount(storage, oldStorages)

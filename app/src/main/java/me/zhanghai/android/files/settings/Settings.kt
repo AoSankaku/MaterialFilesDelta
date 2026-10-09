@@ -33,6 +33,12 @@ object Settings {
             { value -> value is List<*> && value.all { it is Storage } }
         )
 
+    val ROOT_STORAGE_VISIBILITY_OVERRIDDEN: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_root_storage_visibility_overridden,
+            R.bool.pref_default_value_root_storage_visibility_overridden
+        )
+
     val FILE_LIST_DEFAULT_DIRECTORY: SettingLiveData<Path> =
         ParcelValueSettingLiveData(
             R.string.pref_key_file_list_default_directory,

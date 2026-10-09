@@ -47,89 +47,59 @@
                 android:paddingStart="@dimen/screen_edge_margin"
                 android:paddingTop="@dimen/screen_edge_margin"
                 android:paddingEnd="@dimen/screen_edge_margin"
-                android:paddingBottom="@dimen/screen_edge_margin_minus_16dp">
+                android:paddingBottom="@dimen/screen_edge_margin">
 
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="@dimen/screen_edge_margin">
+                    android:layout_marginBottom="20dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
                         android:padding="16dp">
 
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/backgroundSwitch"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/sync_background_title" />
-
-                        <TextView
-                            android:id="@+id/backgroundHelpText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="@string/sync_background_help"
-                            android:textAppearance="?textAppearanceBodyMedium" />
-
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/blockMobileTwoWaySwitch"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:text="@string/sync_block_mobile_two_way_title" />
-
-                        <TextView
-                            android:id="@+id/blockMobileTwoWayHelpText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="@string/sync_block_mobile_two_way_help"
-                            android:textAppearance="?textAppearanceBodyMedium" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:text="@string/sync_bandwidth_limit_title"
-                            android:textAppearance="?textAppearanceBodyMedium" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/bandwidthLimitButton"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/sync_bandwidth_limit_summary_default" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/sync_bandwidth_limit_help"
-                            android:textAppearance="?textAppearanceBodySmall" />
+                        <ImageView
+                            android:id="@+id/summaryIcon"
+                            android:layout_width="40dp"
+                            android:layout_height="40dp"
+                            android:importantForAccessibility="yes"
+                            android:contentDescription="@string/sync_summary_idle"
+                            app:srcCompat="@drawable/sync_status_idle_24" />
 
                         <LinearLayout
-                            android:layout_width="match_parent"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:orientation="horizontal">
+                            android:layout_marginStart="16dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/notificationSettingsButton"
-                                style="@style/Widget.MaterialComponents.Button.TextButton"
-                                android:layout_width="wrap_content"
+                            <TextView
+                                android:id="@+id/summaryTitle"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="@string/sync_notification_settings" />
+                                android:text="@string/sync_summary_idle"
+                                android:textAppearance="?textAppearanceTitleMedium" />
 
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/batterySettingsButton"
-                                style="@style/Widget.MaterialComponents.Button.TextButton"
-                                android:layout_width="wrap_content"
+                            <TextView
+                                android:id="@+id/summaryCounts"
+                                android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="@string/sync_battery_settings" />
+                                android:layout_marginTop="4dp"
+                                android:text="@string/sync_summary_counts_default"
+                                android:textAppearance="?textAppearanceBodySmall" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="4dp"
+                    android:text="@string/sync_tasks_heading"
+                    android:textAppearance="?textAppearanceTitleMedium" />
 
                 <TextView
                     android:id="@+id/introText"
@@ -143,154 +113,11 @@
                     android:id="@+id/addTaskButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/sync_add_task" />
-
-                <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/taskFormCard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:visibility="gone">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="16dp">
-
-                        <TextView
-                            android:id="@+id/formTitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/sync_add_task"
-                            android:textAppearance="?textAppearanceTitleMedium" />
-
-                        <com.google.android.material.textfield.TextInputLayout
-                            android:id="@+id/taskNameLayout"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:hint="@string/sync_task_name">
-
-                            <com.google.android.material.textfield.TextInputEditText
-                                android:id="@+id/taskNameEdit"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:inputType="textCapSentences" />
-                        </com.google.android.material.textfield.TextInputLayout>
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/leftPathButton"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:text="@string/sync_choose_left" />
-
-                        <TextView
-                            android:id="@+id/leftPathText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:paddingStart="8dp"
-                            android:paddingEnd="8dp"
-                            android:text="@string/sync_folder_not_selected"
-                            android:textAppearance="?textAppearanceBodySmall" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/rightPathButton"
-                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:text="@string/sync_choose_right" />
-
-                        <TextView
-                            android:id="@+id/rightPathText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:paddingStart="8dp"
-                            android:paddingEnd="8dp"
-                            android:text="@string/sync_folder_not_selected"
-                            android:textAppearance="?textAppearanceBodySmall" />
-
-                        <RadioGroup
-                            android:id="@+id/modeGroup"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:orientation="vertical">
-
-                            <RadioButton
-                                android:id="@+id/oneWayRadio"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:checked="true"
-                                android:text="@string/sync_mode_one_way" />
-
-                            <RadioButton
-                                android:id="@+id/twoWayRadio"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:text="@string/sync_mode_two_way" />
-                        </RadioGroup>
-
-                        <TextView
-                            android:id="@+id/modeHelpText"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:paddingStart="8dp"
-                            android:paddingEnd="8dp"
-                            android:text="@string/sync_mode_one_way_help"
-                            android:textAppearance="?textAppearanceBodySmall" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:text="@string/sync_interval_title"
-                            android:textAppearance="?textAppearanceBodyMedium" />
-
-                        <Spinner
-                            android:id="@+id/intervalSpinner"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:entries="@array/sync_interval_entries" />
-
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/logSwitch"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:checked="true"
-                            android:text="@string/sync_logging_title" />
-
-                        <TextView
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:text="@string/sync_logging_help"
-                            android:textAppearance="?textAppearanceBodySmall" />
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:gravity="end"
-                            android:orientation="horizontal">
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/cancelFormButton"
-                                style="@style/Widget.MaterialComponents.Button.TextButton"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@android:string/cancel" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/saveTaskButton"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/sync_save_task" />
-                        </LinearLayout>
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
+                    android:minHeight="52dp"
+                    android:text="@string/sync_add_task"
+                    app:icon="@drawable/sync_add_24"
+                    app:iconGravity="textStart"
+                    app:iconPadding="8dp" />
 
                 <TextView
                     android:id="@+id/emptyText"
@@ -307,6 +134,103 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="20dp"
+                    android:layout_marginBottom="20dp"
+                    android:background="?colorControlHighlight" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/sync_global_settings_heading"
+                    android:textAppearance="?textAppearanceTitleMedium" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/sync_global_settings_help"
+                    android:textAppearance="?textAppearanceBodySmall" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/backgroundSwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/sync_background_title" />
+
+                <TextView
+                    android:id="@+id/backgroundHelpText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/sync_background_help"
+                    android:textAppearance="?textAppearanceBodySmall" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/blockMobileTwoWaySwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/sync_block_mobile_two_way_title" />
+
+                <TextView
+                    android:id="@+id/blockMobileTwoWayHelpText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/sync_block_mobile_two_way_help"
+                    android:textAppearance="?textAppearanceBodySmall" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/sync_bandwidth_limit_title"
+                    android:textAppearance="?textAppearanceBodyMedium" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/bandwidthLimitButton"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/sync_bandwidth_limit_summary_default" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/sync_bandwidth_limit_help"
+                    android:textAppearance="?textAppearanceBodySmall" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/notificationSettingsButton"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
+                    android:text="@string/sync_notification_settings"
+                    app:icon="@drawable/sync_notification_24"
+                    app:iconGravity="textStart"
+                    app:iconPadding="8dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/batterySettingsButton"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="56dp"
+                    android:text="@string/sync_battery_settings"
+                    app:icon="@drawable/sync_battery_24"
+                    app:iconGravity="textStart"
+                    app:iconPadding="8dp" />
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
     </me.zhanghai.android.files.ui.CoordinatorScrollingLinearLayout>

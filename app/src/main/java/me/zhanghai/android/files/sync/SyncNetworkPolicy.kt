@@ -23,7 +23,7 @@ internal object SyncNetworkPolicy {
     }
 
     fun blocked(context: Context, task: SyncTask, enabled: Boolean): Boolean {
-        if (!enabled || task.mode != SyncMode.TWO_WAY || !usesRemoteStorage(task)) return false
+        if (!task.isMobileTwoWayBlocked(enabled) || task.mode != SyncMode.TWO_WAY || !usesRemoteStorage(task)) return false
         val manager = context.getSystemService(ConnectivityManager::class.java)
         val capabilities = manager.activeNetwork?.let(manager::getNetworkCapabilities)
         return mobileNetwork(capabilities, manager.isActiveNetworkMetered)

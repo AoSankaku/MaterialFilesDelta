@@ -28,7 +28,13 @@ class SyncNetworkPolicyTest {
         val cellular = capabilities(NetworkCapabilities.TRANSPORT_CELLULAR)
         `when`(manager.getNetworkCapabilities(network)).thenReturn(cellular)
         assertTrue(SyncNetworkPolicy.blocked(context, remote, true))
+        assertFalse(SyncNetworkPolicy.blocked(context,
+            remote.copy(blockMobileTwoWayOverride = false), true))
+        assertTrue(SyncNetworkPolicy.blocked(context,
+            remote.copy(blockMobileTwoWayOverride = true), false))
         assertFalse(SyncNetworkPolicy.blocked(context, remote.copy(mode = SyncMode.ONE_WAY), true))
+        assertFalse(SyncNetworkPolicy.blocked(context,
+            remote.copy(mode = SyncMode.ONE_WAY, blockMobileTwoWayOverride = true), false))
         assertFalse(SyncNetworkPolicy.blocked(context, remote.copy(rightUri = "content://folders/right"), true))
         assertFalse(SyncNetworkPolicy.blocked(context, remote, false))
     }

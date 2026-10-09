@@ -10,6 +10,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
+import org.json.JSONObject
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -98,12 +99,78 @@ class SyncRepositoryTest {
     }
 
     @Test fun taskConfigurationUpdateDoesNotEraseHistory() {
-        repository.insert(SyncRecord(task))
+        val pendingReview = SyncRecord(task, status = SyncStatus.DELETION_REVIEW, completed = 3, total = 7,
+            bytes = 10, totalBytes = 20, lastRunMillis = 1234, detail = "pending_approval",
+            pendingDeletes = listOf("RIGHT: old.txt"), pendingPlanFingerprint = "plan", initialized = true)
+        repository.insert(pendingReview)
         val baseline = mapOf("a" to SyncEntry(false, 3, "abc"))
         repository.checkpoint(task.id, emptyMap(), baseline)
-        repository.update(repository.list().single().copy(task = task.copy(logEnabled = false, enabled = false)))
-        assertEquals(baseline, repository.get(task.id)!!.baseline)
-        assertFalse(repository.get(task.id)!!.task.logEnabled)
+        repository.appendLog(task.id, "STARTED")
+        repository.update(repository.list().single().copy(task = task.copy(logEnabled = false, enabled = false,
+            backgroundEnabledOverride = true, blockMobileTwoWayOverride = false)))
+        val updated = repository.get(task.id)!!
+        assertEquals(baseline, updated.baseline)
+        assertFalse(updated.task.logEnabled)
+        assertFalse(updated.task.enabled)
+        assertEquals(SyncStatus.DELETION_REVIEW, updated.status)
+        assertEquals(3, updated.completed)
+        assertEquals(7, updated.total)
+        assertEquals(10, updated.bytes)
+        assertEquals(20, updated.totalBytes)
+        assertEquals(1234, updated.lastRunMillis)
+        assertEquals("pending_approval", updated.detail)
+        assertEquals(listOf("RIGHT: old.txt"), updated.pendingDeletes)
+        assertEquals("plan", updated.pendingPlanFingerprint)
+        assertTrue(updated.initialized)
+        assertEquals("STARTED", repository.logs(task.id).single().event)
+    }
+
+    @Test fun taskOverridesPersistExplicitValuesAndResetToInheritance() {
+        repository.insert(SyncRecord(task.copy(backgroundEnabledOverride = true, blockMobileTwoWayOverride = false)))
+        val secondTask = task.copy(id = "second", backgroundEnabledOverride = false, blockMobileTwoWayOverride = true)
+        repository.insert(SyncRecord(secondTask))
+
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(true, repository.get(task.id)!!.task.backgroundEnabledOverride)
+        assertEquals(false, repository.get(task.id)!!.task.blockMobileTwoWayOverride)
+        assertEquals(false, repository.get(secondTask.id)!!.task.backgroundEnabledOverride)
+        assertEquals(true, repository.get(secondTask.id)!!.task.blockMobileTwoWayOverride)
+
+        repository.get(task.id)!!.let { record ->
+            repository.update(record.copy(task = record.task.copy(
+                backgroundEnabledOverride = null, blockMobileTwoWayOverride = null)))
+        }
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertNull(repository.get(task.id)!!.task.backgroundEnabledOverride)
+        assertNull(repository.get(task.id)!!.task.blockMobileTwoWayOverride)
+    }
+
+    @Test fun legacyTaskConfigurationWithoutOverrideKeysInheritsGlobalSettings() {
+        repository.insert(SyncRecord(task))
+        repository.close()
+        val database = SQLiteDatabase.openDatabase(
+            File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db").path,
+            null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            val config = database.rawQuery("SELECT config FROM tasks WHERE id=?", arrayOf(task.id)).use {
+                assertTrue(it.moveToFirst())
+                it.getString(0)
+            }
+            assertFalse(JSONObject(config).has("backgroundEnabledOverride"))
+            assertFalse(JSONObject(config).has("blockMobileTwoWayOverride"))
+            val explicitNullOverrides = JSONObject(config)
+                .put("backgroundEnabledOverride", JSONObject.NULL)
+                .put("blockMobileTwoWayOverride", JSONObject.NULL)
+            database.execSQL("UPDATE tasks SET config=? WHERE id=?", arrayOf(explicitNullOverrides.toString(), task.id))
+        } finally {
+            database.close()
+        }
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        val decoded = repository.get(task.id)!!.task
+        assertNull(decoded.backgroundEnabledOverride)
+        assertNull(decoded.blockMobileTwoWayOverride)
     }
 
     @Test fun logsAreBoundedPerTaskAndCanBeCleared() {

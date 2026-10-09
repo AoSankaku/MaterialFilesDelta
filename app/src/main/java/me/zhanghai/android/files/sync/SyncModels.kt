@@ -32,7 +32,18 @@ data class SyncTask(
     val mode: SyncMode,
     val enabled: Boolean = true,
     val intervalMinutes: Int = 15,
-    val logEnabled: Boolean = true
+    val logEnabled: Boolean = true,
+    val backgroundEnabledOverride: Boolean? = null,
+    val blockMobileTwoWayOverride: Boolean? = null
+) {
+    fun isBackgroundEnabled(global: Boolean): Boolean = backgroundEnabledOverride ?: global
+
+    fun isMobileTwoWayBlocked(global: Boolean): Boolean = blockMobileTwoWayOverride ?: global
+}
+
+data class SyncSettings(
+    val backgroundEnabled: Boolean = false,
+    val blockMobileTwoWay: Boolean = true
 )
 
 data class SyncRecord(

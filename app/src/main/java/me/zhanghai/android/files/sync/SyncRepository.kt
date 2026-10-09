@@ -153,6 +153,8 @@ internal class SyncRepository(context: Context) {
         put("left", task.leftUri); put("right", task.rightUri)
         put("mode", task.mode.name); put("enabled", task.enabled)
         put("interval", task.intervalMinutes); put("logs", task.logEnabled)
+        task.backgroundEnabledOverride?.let { put("backgroundEnabledOverride", it) }
+        task.blockMobileTwoWayOverride?.let { put("blockMobileTwoWayOverride", it) }
     }
 
     private fun encodeState(record: SyncRecord) = JSONObject().apply {
@@ -166,7 +168,8 @@ internal class SyncRepository(context: Context) {
     private fun decodeRecord(config: String, state: String): SyncRecord {
         val task = JSONObject(config).let {
             SyncTask(it.getString("id"), it.getString("name"), it.getString("left"), it.getString("right"),
-                SyncMode.valueOf(it.getString("mode")), it.getBoolean("enabled"), it.getInt("interval"), it.getBoolean("logs"))
+                SyncMode.valueOf(it.getString("mode")), it.getBoolean("enabled"), it.getInt("interval"), it.getBoolean("logs"),
+                it.optNullableBoolean("backgroundEnabledOverride"), it.optNullableBoolean("blockMobileTwoWayOverride"))
         }
         return JSONObject(state).let {
             val deletes = it.getJSONArray("deletes")
@@ -186,6 +189,9 @@ internal class SyncRepository(context: Context) {
     private fun decodeEntry(json: JSONObject) = SyncEntry(
         json.getBoolean("directory"), json.getLong("size"), json.getString("digest")
     )
+
+    private fun JSONObject.optNullableBoolean(name: String): Boolean? =
+        if (!has(name) || isNull(name)) null else getBoolean(name)
 
     private companion object {
         const val OPTION_BACKGROUND = "background"

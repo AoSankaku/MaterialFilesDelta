@@ -11,11 +11,15 @@ import android.content.Intent
 import java.net.URI
 import java8.nio.file.Path
 import java8.nio.file.Paths
+import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.BuildConfig
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.provider.archive.ArchiveFileSystemProvider
+import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.util.extraPath
+import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.viewer.image.ImageViewerActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -33,6 +37,9 @@ class OpenFileIntentTest {
     @Before
     fun installPathProvider() {
         TestFileSystemProvider.install()
+        if (FileSystemProvider.installedProviders().none { it.scheme == "archive" }) {
+            FileSystemProvider.installProvider(ArchiveFileSystemProvider)
+        }
     }
 
     @Test
@@ -58,6 +65,36 @@ class OpenFileIntentTest {
         assertEquals(archiveImages.map { it.toUri() }, imageUris)
         assertEquals(2, ImageViewerActivity.positionFrom(intent))
         assertTrue(imageUris.all { it.scheme == "archive" })
+    }
+
+    @Test
+    fun preservesJapaneseArchiveVideoPagesInViewerIntent() {
+        val archiveRoot = Paths.get("/tmp/動画集 100%+#.zip").createArchiveRootPath()
+        val archiveVideos = listOf("動画 100%+#.mp4", "フ\u3099ァイル🎬.webm").map {
+            archiveRoot.resolve("日本語フォルダー").resolve(it)
+        }
+        val intent = Intent().apply {
+            extraPath = archiveVideos[1]
+            ImageViewerActivity.putExtras(this, archiveVideos, 1, listOf("video/mp4", "video/webm"))
+        }
+
+        assertEquals(archiveVideos, intent.extraPathList)
+        assertEquals(archiveVideos[1], intent.extraPath)
+        assertEquals(1, ImageViewerActivity.positionFrom(intent))
+        assertEquals(listOf("video/mp4", "video/webm"), ImageViewerActivity.mimeTypesFrom(intent))
+    }
+
+    @Test
+    fun preservesExtractedJapaneseVideoPathInViewIntent() {
+        val extractedVideo = Paths.get("/tmp/open_cache/動画 100%+#🎬.mp4")
+
+        val intent = createOpenFileIntent(extractedVideo, MimeType("video/mp4"), null)
+
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals("video/mp4", intent.type)
+        assertEquals(extractedVideo, intent.extraPath)
+        assertEquals(listOf(extractedVideo), intent.extraPathList)
+        assertEquals(extractedVideo.fileName, intent.extraPath!!.fileName)
     }
 
     private fun path(uri: String): Path = Mockito.mock(Path::class.java).apply {

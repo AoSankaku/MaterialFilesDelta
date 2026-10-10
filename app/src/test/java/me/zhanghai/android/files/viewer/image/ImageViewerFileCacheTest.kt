@@ -90,32 +90,13 @@ class ImageViewerFileCacheTest {
 
     @Test
     fun supportsJapaneseAndSpecialCharactersInCachedImageNames() {
-        val (root, cacheDirectory) = createCacheDirectory()
-        try {
-            val archiveRoot = Paths.get("/tmp/写真集 100%+#.zip").createArchiveRootPath()
-            val fileNames = listOf(
-                "ファイル.png", "フ\u3099ァイル.png", "写真 100%+#.png", "画像%20.png", "画像🖼️.png"
-            )
-            val opened = mutableListOf<Path>()
-            val cache = ImageViewerFileCache(File(cacheDirectory, "画像 cache")) { path ->
-                opened.add(path)
-                ByteArrayInputStream(path.fileName.toString().toByteArray(Charsets.UTF_8))
-            }
+        assertCachedMediaNames("png")
+    }
 
-            for (fileName in fileNames) {
-                val source = archiveRoot.resolve("日本語フォルダー").resolve(fileName)
-
-                val copied = runBlocking { cache.resolve(source) }
-
-                assertEquals(fileName, copied.toFile().name)
-                assertEquals(fileName, copied.fileName.toString())
-                assertArrayEquals(fileName.toByteArray(Charsets.UTF_8), copied.toFile().readBytes())
-                assertEquals(copied, Paths.get(copied.toUri()))
-                assertSame(copied, runBlocking { cache.resolve(source) })
-            }
-            assertEquals(fileNames.size, opened.size)
-        } finally {
-            root.deleteRecursively()
+    @Test
+    fun supportsJapaneseAndSpecialCharactersInCachedVideoNames() {
+        for (extension in listOf("mp4", "webm")) {
+            assertCachedMediaNames(extension)
         }
     }
 
@@ -249,6 +230,36 @@ class ImageViewerFileCacheTest {
             val sourceDirectory = cacheDirectory.listFiles()!!.single()
             assertFalse(sourceDirectory.listFiles()!!.any { it.name.endsWith(".tmp") })
             assertFalse(File(sourceDirectory, "blocked.png").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    private fun assertCachedMediaNames(extension: String) {
+        val (root, cacheDirectory) = createCacheDirectory()
+        try {
+            val archiveRoot = Paths.get("/tmp/メディア集 100%+#.zip").createArchiveRootPath()
+            val fileNames = listOf(
+                "ファイル", "フ\u3099ァイル", "映像 100%+#", "メディア%20", "メディア🖼️"
+            ).map { "$it.$extension" }
+            val opened = mutableListOf<Path>()
+            val cache = ImageViewerFileCache(File(cacheDirectory, "メディア cache")) { path ->
+                opened.add(path)
+                ByteArrayInputStream(path.fileName.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            for (fileName in fileNames) {
+                val source = archiveRoot.resolve("日本語フォルダー").resolve(fileName)
+
+                val copied = runBlocking { cache.resolve(source) }
+
+                assertEquals(fileName, copied.toFile().name)
+                assertEquals(fileName, copied.fileName.toString())
+                assertArrayEquals(fileName.toByteArray(Charsets.UTF_8), copied.toFile().readBytes())
+                assertEquals(copied, Paths.get(copied.toUri()))
+                assertSame(copied, runBlocking { cache.resolve(source) })
+            }
+            assertEquals(fileNames.size, opened.size)
         } finally {
             root.deleteRecursively()
         }

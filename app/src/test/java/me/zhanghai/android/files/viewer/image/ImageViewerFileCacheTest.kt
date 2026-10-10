@@ -89,6 +89,37 @@ class ImageViewerFileCacheTest {
     }
 
     @Test
+    fun supportsJapaneseAndSpecialCharactersInCachedImageNames() {
+        val (root, cacheDirectory) = createCacheDirectory()
+        try {
+            val archiveRoot = Paths.get("/tmp/写真集 100%+#.zip").createArchiveRootPath()
+            val fileNames = listOf(
+                "ファイル.png", "フ\u3099ァイル.png", "写真 100%+#.png", "画像%20.png", "画像🖼️.png"
+            )
+            val opened = mutableListOf<Path>()
+            val cache = ImageViewerFileCache(File(cacheDirectory, "画像 cache")) { path ->
+                opened.add(path)
+                ByteArrayInputStream(path.fileName.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            for (fileName in fileNames) {
+                val source = archiveRoot.resolve("日本語フォルダー").resolve(fileName)
+
+                val copied = runBlocking { cache.resolve(source) }
+
+                assertEquals(fileName, copied.toFile().name)
+                assertEquals(fileName, copied.fileName.toString())
+                assertArrayEquals(fileName.toByteArray(Charsets.UTF_8), copied.toFile().readBytes())
+                assertEquals(copied, Paths.get(copied.toUri()))
+                assertSame(copied, runBlocking { cache.resolve(source) })
+            }
+            assertEquals(fileNames.size, opened.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun failedCopyLeavesNoPartialFileAndCanBeRetried() {
         val (root, cacheDirectory) = createCacheDirectory()
         try {

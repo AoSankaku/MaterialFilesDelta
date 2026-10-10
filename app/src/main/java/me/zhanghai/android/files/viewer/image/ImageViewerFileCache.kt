@@ -74,7 +74,9 @@ internal class ImageViewerFileCache(
             } catch (e: ErrnoException) {
                 throw IOException(e)
             }
-            return Paths.get(target.toURI())
+            // Use the decoded path: File.toURI() can leave Unicode unescaped, while the provider's
+            // URI decoder requires ASCII. Avoid toASCIIString(), which normalizes Unicode names.
+            return Paths.get(target.toURI().path)
         } finally {
             if (temporary.exists()) {
                 temporary.delete()

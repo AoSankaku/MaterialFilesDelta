@@ -3,6 +3,9 @@
     <string name="recovery_title">起動時の復旧</string>
     <string name="recovery_summary">Material Filesを起動できませんでした。保存した閲覧状態で再試行するか、現在の閲覧状態をリセットして再試行できます。ファイル自体は変更されません。</string>
     <string name="recovery_diagnostic_title">技術情報</string>
+    <string name="recovery_copy_error">エラーをコピー</string>
+    <string name="recovery_error_copied">エラーをコピーしました</string>
+    <string name="recovery_copy_error_failed">エラーをコピーできませんでした。もう一度お試しください。</string>
     <string name="recovery_retry">再試行</string>
     <string name="recovery_reset_browsing_state">閲覧状態をリセットして再試行</string>
     <string name="recovery_waiting">前回のアプリセッションを終了しています…</string>

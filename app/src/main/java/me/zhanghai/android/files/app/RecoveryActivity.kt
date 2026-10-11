@@ -7,6 +7,8 @@ package me.zhanghai.android.files.app
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -18,6 +20,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -58,6 +61,10 @@ class RecoveryActivity : Activity() {
                 textSize = 16f
                 setPadding(0, dp(20), 0, dp(4))
             }, matchWidthWrapHeight())
+            content.addView(Button(this).apply {
+                text = getString(R.string.recovery_copy_error)
+                setOnClickListener { copyFailure(failure) }
+            }, matchWidthWrapHeight())
             content.addView(TextView(this).apply {
                 text = failure
                 setTextIsSelectable(true)
@@ -82,6 +89,19 @@ class RecoveryActivity : Activity() {
         }
         content.addView(resetButton, matchWidthWrapHeight())
         return ScrollView(this).apply { addView(content) }
+    }
+
+    private fun copyFailure(failure: String) {
+        val message = try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText(getString(R.string.recovery_diagnostic_title), failure)
+            )
+            R.string.recovery_error_copied
+        } catch (_: RuntimeException) {
+            R.string.recovery_copy_error_failed
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
     private fun restart(resetBrowsingState: Boolean) {

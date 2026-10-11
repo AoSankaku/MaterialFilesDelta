@@ -3,6 +3,9 @@
     <string name="recovery_title">Startup recovery</string>
     <string name="recovery_summary">Material Files could not finish starting. You can retry with your saved browsing state, or reset the current browsing state and try again. Your files are not changed.</string>
     <string name="recovery_diagnostic_title">Technical details</string>
+    <string name="recovery_copy_error">Copy error</string>
+    <string name="recovery_error_copied">Error copied</string>
+    <string name="recovery_copy_error_failed">Could not copy error. Please try again.</string>
     <string name="recovery_retry">Retry</string>
     <string name="recovery_reset_browsing_state">Reset browsing state and retry</string>
     <string name="recovery_waiting">Closing the previous app session…</string>

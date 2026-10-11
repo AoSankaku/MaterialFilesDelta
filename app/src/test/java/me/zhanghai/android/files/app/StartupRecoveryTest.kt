@@ -4,14 +4,18 @@ package me.zhanghai.android.files.app
 
 import android.app.Activity
 import android.app.Application
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
+import android.widget.Button
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.filelist.OpenFileActivity
 import me.zhanghai.android.files.storage.EditNextcloudActivity
@@ -33,6 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
@@ -310,9 +315,43 @@ class StartupRecoveryTest {
 
     @Test
     fun recoveryActivityIsAFrameworkActivityAndCanRenderWithoutTheAppProvider() {
+        RecoveryStore(RuntimeEnvironment.getApplication()).clearFailure()
         assertEquals(Activity::class.java, RecoveryActivity::class.java.superclass)
         Robolectric.buildActivity(RecoveryActivity::class.java).setup().use { controller ->
             assertNotNull(controller.get().window)
+            assertNull(findCopyErrorButton(controller.get()))
+        }
+    }
+
+    @Test
+    fun recoveryCopyErrorCopiesTheSavedDiagnosticWithoutChangingRecoveryState() {
+        val application = RuntimeEnvironment.getApplication()
+        val store = RecoveryStore(application)
+        val failure = IllegalStateException("/private/user/file", IOExceptionLike())
+        failure.stackTrace = arrayOf(StackTraceElement("example.Safe", "start", "Safe.kt", 12))
+        store.recordFailure("uncaught-exception", failure)
+        val diagnostic = checkNotNull(store.readFailure())
+        try {
+            Robolectric.buildActivity(RecoveryActivity::class.java).setup().use { controller ->
+                val activity = controller.get()
+                checkNotNull(findCopyErrorButton(activity)).performClick()
+
+                val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = checkNotNull(clipboard.primaryClip)
+                assertEquals(1, clip.itemCount)
+                assertEquals(diagnostic, clip.getItemAt(0).text.toString())
+                assertTrue(clip.description.hasMimeType("text/plain"))
+                assertTrue(diagnostic.contains("IllegalStateException"))
+                assertTrue(diagnostic.contains("IOExceptionLike"))
+                assertTrue(diagnostic.contains("example.Safe.start(Safe.kt:12)"))
+                assertFalse(diagnostic.contains("/private/user/file"))
+                assertEquals(activity.getString(R.string.recovery_error_copied),
+                    ShadowToast.getTextOfLatestToast())
+                assertEquals(diagnostic, store.readFailure())
+                assertFalse(activity.isFinishing)
+            }
+        } finally {
+            store.clearFailure()
         }
     }
 
@@ -362,6 +401,14 @@ class StartupRecoveryTest {
                 }
             }
         }
+    }
+
+    private fun findCopyErrorButton(activity: RecoveryActivity): Button? {
+        val views = ArrayList<View>()
+        activity.window.decorView.findViewsWithText(
+            views, activity.getString(R.string.recovery_copy_error), View.FIND_VIEWS_WITH_TEXT
+        )
+        return views.filterIsInstance<Button>().singleOrNull()
     }
 
     private inline fun <T> withRecoveryGate(block: () -> T): T {

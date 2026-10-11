@@ -37,6 +37,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.appcompat.view.menu.MenuBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -332,6 +333,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onDestroyView() {
+        dismissViewSortMenu()
         isFileListInitialized = false
         invalidatePendingPickRequest()
         debouncedSearchRunnable.cancel()
@@ -616,6 +618,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onStop() {
+        dismissViewSortMenu()
         exitOnBackPressedCallback.reset()
         super.onStop()
     }
@@ -624,9 +627,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
         super.onCreateOptionsMenu(menu, inflater)
 
-        menuBinding = MenuBinding.inflate(menu, inflater)
+        dismissViewSortMenu()
+        val popupContext = ContextThemeWrapper(binding.toolbar.context, binding.toolbar.popupTheme)
+        menuBinding = MenuBinding.inflate(menu, inflater, popupContext)
         (menu as? MenuBuilder)?.setOptionalIconsVisible(true)
-        menuBinding.viewSortItem.subMenu!!.setGroupDividerEnabledCompat(true)
+        menuBinding.viewSortMenu.setGroupDividerEnabledCompat(true)
         if (isFileListInitialized) setUpSearchView()
     }
 
@@ -718,6 +723,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         !Settings.FILE_LIST_PERSISTENT_DRAWER_OPEN.valueCompat
                     )
                 }
+                true
+            }
+            R.id.action_view_sort -> {
+                showViewSortMenu()
                 true
             }
             R.id.action_view_list -> {
@@ -1025,7 +1034,34 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         menuBinding.sortDirectoriesFirstItem.isChecked = sortOptions.isDirectoriesFirst
         menuBinding.viewSortPathSpecificItem.isChecked = viewModel.isViewSortPathSpecific
         menuBinding.viewSortPathSpecificItem.isVisible = !isShowingRecentFiles && !currentPath.isCryptomatorPath
-        menuBinding.viewSortItem.subMenu!!.setGroupVisible(R.id.group_sort, !isShowingRecentFiles)
+        menuBinding.viewSortMenu.setGroupVisible(R.id.group_sort, !isShowingRecentFiles)
+        viewSortPopup?.refresh()
+    }
+
+    private var viewSortPopup: FileViewSortPopup? = null
+
+    private fun showViewSortMenu() {
+        dismissViewSortMenu()
+        val popup = FileViewSortPopup(
+            menuBinding.viewSortMenu.context, binding.toolbar, menuBinding.viewSortMenu,
+            ::onOptionsItemSelected
+        )
+        viewSortPopup = popup
+        popup.setOnDismissListener {
+            if (viewSortPopup === popup) viewSortPopup = null
+        }
+        // Let the overflow menu close before transferring focus to the sort menu.
+        binding.toolbar.post {
+            if (viewSortPopup === popup &&
+                viewLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                popup.show()
+            }
+        }
+    }
+
+    private fun dismissViewSortMenu() {
+        viewSortPopup?.dismiss()
+        viewSortPopup = null
     }
 
     private fun navigateUp() {
@@ -2486,6 +2522,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val menu: Menu,
         val searchItem: MenuItem,
         val viewSortItem: MenuItem,
+        val viewSortMenu: MenuBuilder,
         val viewListItem: MenuItem,
         val viewGridItem: MenuItem,
         val sortByNameItem: MenuItem,
@@ -2499,18 +2536,21 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val showHiddenFilesItem: MenuItem
     ) {
         companion object {
-            fun inflate(menu: Menu, inflater: MenuInflater): MenuBinding {
+            fun inflate(menu: Menu, inflater: MenuInflater, popupContext: Context): MenuBinding {
                 inflater.inflate(R.menu.file_list, menu)
+                val viewSortMenu = MenuBuilder(popupContext)
+                inflater.inflate(R.menu.file_list_view_sort, viewSortMenu)
                 return MenuBinding(
                     menu, menu.findItem(R.id.action_search), menu.findItem(R.id.action_view_sort),
-                    menu.findItem(R.id.action_view_list), menu.findItem(R.id.action_view_grid),
-                    menu.findItem(R.id.action_sort_by_name),
-                    menu.findItem(R.id.action_sort_by_type),
-                    menu.findItem(R.id.action_sort_by_size),
-                    menu.findItem(R.id.action_sort_by_last_modified),
-                    menu.findItem(R.id.action_sort_order_ascending),
-                    menu.findItem(R.id.action_sort_directories_first),
-                    menu.findItem(R.id.action_view_sort_path_specific),
+                    viewSortMenu,
+                    viewSortMenu.findItem(R.id.action_view_list), viewSortMenu.findItem(R.id.action_view_grid),
+                    viewSortMenu.findItem(R.id.action_sort_by_name),
+                    viewSortMenu.findItem(R.id.action_sort_by_type),
+                    viewSortMenu.findItem(R.id.action_sort_by_size),
+                    viewSortMenu.findItem(R.id.action_sort_by_last_modified),
+                    viewSortMenu.findItem(R.id.action_sort_order_ascending),
+                    viewSortMenu.findItem(R.id.action_sort_directories_first),
+                    viewSortMenu.findItem(R.id.action_view_sort_path_specific),
                     menu.findItem(R.id.action_select_all),
                     menu.findItem(R.id.action_show_hidden_files)
                 )

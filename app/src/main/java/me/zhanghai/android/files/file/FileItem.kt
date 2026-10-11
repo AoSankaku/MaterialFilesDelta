@@ -57,7 +57,8 @@ fun Path.loadFileItem(): FileItem {
     val isHidden = isHidden
     if (!attributes.isSymbolicLink) {
         val mimeType = AndroidFileTypeDetector.getMimeType(this, attributes).asMimeType()
-        val isCryptomatorVault = attributes.isDirectory && CryptomatorVault.isVaultRoot(this)
+        val isCryptomatorVault = attributes.isDirectory &&
+            CryptomatorVault.isVaultRoot(this, attributes)
         val canEncrypt = attributes.isDirectory && !isCryptomatorVault &&
             CryptomatorCreateActivity.isSupported(this) &&
             parent?.let { CryptomatorCreateActivity.isSupported(it) } == true

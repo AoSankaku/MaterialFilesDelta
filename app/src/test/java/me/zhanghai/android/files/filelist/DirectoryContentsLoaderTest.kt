@@ -38,6 +38,65 @@ import org.mockito.Mockito.`when`
 
 class DirectoryContentsLoaderTest {
     @Test
+    fun queuedSiblingsShareAncestorChecksAndRefreshDiscardsThem(): Unit = runBlocking {
+        val fs = DirectoryContentsTestFileSystem()
+        val parent = fs.directory("parent")
+        val left = fs.directory("left")
+        val right = fs.directory("right")
+        fs.setChildren(parent, left, right)
+        fs.setChildren(left, fs.file("left-file", 5))
+        fs.setChildren(right, fs.file("right-file", 7))
+        var parentReads = 0
+        fs.beforeReadAttributes = { if (it == parent) parentReads++ }
+        val changes = Channel<Path>(Channel.UNLIMITED)
+        val loader = DirectoryContentsLoader(this) { changes.trySend(it) }
+        try {
+            loader.setVisiblePaths(setOf(left, right))
+            loader.load(left)
+            loader.load(right)
+            withTimeout(5000) { repeat(2) { changes.receive() } }
+
+            assertEquals(1, parentReads)
+            assertEquals(Success(DirectoryContents(1, 5)), loader.load(left))
+            assertEquals(Success(DirectoryContents(1, 7)), loader.load(right))
+
+            fs.setChildren(parent, left, right, fs.file("vault.cryptomator", 20))
+            loader.clear()
+            loader.load(left)
+            withTimeout(5000) { changes.receive() }
+
+            assertEquals(2, parentReads)
+            assertEquals(Success(DirectoryContents(0, 0)), loader.load(left))
+        } finally {
+            loader.clear()
+        }
+    }
+
+    @Test
+    fun idleBatchDiscardsAncestorChecksBeforeLaterWork(): Unit = runBlocking {
+        val fs = DirectoryContentsTestFileSystem()
+        val parent = fs.directory("parent")
+        val first = fs.directory("first")
+        val later = fs.directory("later")
+        fs.setChildren(parent, first, later)
+        fs.setChildren(later, fs.file("file", 5))
+        val changes = Channel<Path>(Channel.UNLIMITED)
+        val loader = DirectoryContentsLoader(this) { changes.trySend(it) }
+        try {
+            loader.load(first)
+            withTimeout(5000) { changes.receive() }
+            yield()
+            fs.setChildren(parent, first, later, fs.file("vault.cryptomator", 20))
+            loader.load(later)
+            withTimeout(5000) { changes.receive() }
+
+            assertEquals(Success(DirectoryContents(0, 0)), loader.load(later))
+        } finally {
+            loader.clear()
+        }
+    }
+
+    @Test
     fun onlyVisibleDirectoriesScanAfterScrollingStops(): Unit = runBlocking {
         val (visible, visibleProvider) = emptyDirectory()
         val (offscreen, offscreenProvider) = emptyDirectory()

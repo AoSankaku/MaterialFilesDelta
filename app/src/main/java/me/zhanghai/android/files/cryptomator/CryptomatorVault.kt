@@ -18,10 +18,19 @@ import java.io.IOException
 object CryptomatorVault {
     private val markers = listOf("vault.cryptomator", "masterkey.cryptomator")
 
-    fun isVaultRoot(path: Path): Boolean {
+    fun isVaultRoot(path: Path): Boolean = isVaultRootWithAttributes(path, null)
+
+    internal fun isVaultRoot(path: Path, attributes: BasicFileAttributes): Boolean =
+        isVaultRootWithAttributes(path, attributes)
+
+    private fun isVaultRootWithAttributes(
+        path: Path, knownAttributes: BasicFileAttributes?
+    ): Boolean {
         if (path.isCryptomatorPath) return false
         try {
-            val attributes = path.readAttributes(BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+            val attributes = knownAttributes ?: path.readAttributes(
+                BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+            )
             if (attributes.isSymbolicLink) {
                 val target = resolveRealPath(path)
                 return target != path && isVaultRoot(target)
@@ -46,7 +55,9 @@ object CryptomatorVault {
     }
 
     /** Prevent shortcuts and manually entered ciphertext subpaths from opening the raw tree. */
-    fun findContainingVault(path: Path): Path? {
+    fun findContainingVault(path: Path): Path? = findContainingVault(path) { isVaultRoot(it) }
+
+    internal fun findContainingVault(path: Path, isVaultRoot: (Path) -> Boolean): Path? {
         if (path.isCryptomatorPath) return null
         val resolved = try {
             resolveRealPath(path)

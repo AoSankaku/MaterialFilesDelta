@@ -8,6 +8,7 @@ package me.zhanghai.android.files.filelist
 import java.io.IOException
 import java.io.InterruptedIOException
 import java8.nio.file.DirectoryStream
+import java8.nio.file.DirectoryIteratorException
 import java8.nio.file.FileSystem
 import java8.nio.file.Path
 import java8.nio.file.spi.FileSystemProvider
@@ -69,6 +70,115 @@ class DirectoryContentsTest {
         fileSystem.setChildren(root, fileSystem.file("file", size = 5))
 
         assertEquals(DirectoryContents(1, 5, 0), root.readDirectoryContents())
+    }
+
+    @Test
+    fun countsFilesInsideHiddenOnlyFolders() {
+        val fs = DirectoryContentsTestFileSystem()
+        val root = fs.directory("root")
+        val hidden = fs.directory(".hidden")
+        val nestedHidden = fs.directory(".nested")
+        fs.setChildren(root, hidden)
+        fs.setChildren(hidden, fs.file(".hidden-file", size = 7), nestedHidden)
+        fs.setChildren(nestedHidden, fs.file("nested-file", size = 11))
+
+        assertEquals(DirectoryContents(2, 18, 1), root.readDirectoryContents())
+    }
+
+    @Test
+    fun includesHiddenFilesAndFoldersAlongsideVisibleContents() {
+        val fs = DirectoryContentsTestFileSystem()
+        val root = fs.directory("root")
+        val hidden = fs.directory(".hidden")
+        val visible = fs.directory("visible")
+        fs.setChildren(root, fs.file(".nomedia", size = 2), hidden, visible)
+        fs.setChildren(hidden, fs.file("hidden-content", size = 5))
+        fs.setChildren(visible, fs.file("visible-content", size = 13))
+
+        assertEquals(DirectoryContents(3, 20, 2), root.readDirectoryContents())
+    }
+
+    @Test
+    fun emptyHiddenFolderHasKnownZeroSize() {
+        val fs = DirectoryContentsTestFileSystem()
+        val root = fs.directory("root")
+        fs.setChildren(root, fs.directory(".empty"))
+
+        assertEquals(DirectoryContents(0, 0, 1), root.readDirectoryContents())
+    }
+
+    @Test
+    fun readsListedEntryAttributesOnlyOnce() {
+        val fs = DirectoryContentsTestFileSystem()
+        val root = fs.directory("root")
+        val hidden = fs.directory(".hidden")
+        val file = fs.file("file", 7)
+        fs.setChildren(root, hidden)
+        fs.setChildren(hidden, file)
+        val reads = mutableMapOf<Path, Int>()
+        fs.beforeReadAttributes = { path ->
+            if (path == hidden || path == file) {
+                val count = reads.getOrDefault(path, 0) + 1
+                reads[path] = count
+                if (count > 1) throw IOException("Listed metadata cannot be fetched again")
+            }
+        }
+
+        assertEquals(DirectoryContents(1, 7, 1), root.readDirectoryContents())
+        assertEquals(mapOf(hidden to 1, file to 1), reads)
+    }
+
+    @Test
+    fun closesAllStreamsAndUnwrapsIterationFailure() {
+        val fs = DirectoryContentsTestFileSystem()
+        val root = fs.directory("root")
+        val nested = fs.directory("nested")
+        fs.setChildren(root, nested)
+        val failure = IOException("Cannot list nested contents")
+        val closeFailure = IOException("Cannot close root stream")
+        fs.failIteratingDirectory(nested, failure)
+        fs.failClosingDirectory(root, closeFailure)
+
+        try {
+            root.readDirectoryContents()
+            throw AssertionError("Expected iteration failure")
+        } catch (exception: IOException) {
+            assertSame(failure, exception)
+            assertEquals(listOf(closeFailure), exception.suppressed.toList())
+        }
+        assertEquals(listOf(nested, root), fs.closedDirectories)
+    }
+
+    @Test
+    fun interruptionClosesTheJustOpenedStream() {
+        val fs = DirectoryContentsTestFileSystem()
+        val root = fs.directory("root")
+        fs.afterOpenDirectory = { Thread.currentThread().interrupt() }
+        try {
+            try {
+                root.readDirectoryContents()
+                throw AssertionError("Expected interruption")
+            } catch (_: InterruptedIOException) {
+                assertEquals(listOf(root), fs.closedDirectories)
+            }
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun immediateSymbolicVaultAliasIsCountedAsAFolderAndNeverOpened() {
+        val fs = DirectoryContentsTestFileSystem()
+        val root = fs.directory("root")
+        val alias = fs.symbolicLink("alias", 9)
+        val vault = fs.directory("vault")
+        fs.setChildren(root, alias)
+        fs.setChildren(vault, fs.file("vault.cryptomator", 20), fs.file("ciphertext", 100))
+        Mockito.doReturn(vault).`when`(alias).toRealPath()
+
+        assertEquals(DirectoryContents(0, 0, 1), root.readDirectoryContents())
+        assertFalse(fs.openedDirectories.contains(alias))
+        assertFalse(fs.openedDirectories.contains(vault))
     }
 
     @Test
@@ -201,7 +311,10 @@ internal class DirectoryContentsTestFileSystem {
     private val children = mutableMapOf<Path, List<Path>>()
     private val resolvedPaths = mutableMapOf<Pair<Path, String>, Path>()
     private val directoryFailures = mutableMapOf<Path, IOException>()
+    private val iterationFailures = mutableMapOf<Path, IOException>()
+    private val closeFailures = mutableMapOf<Path, IOException>()
     val openedDirectories = mutableListOf<Path>()
+    val closedDirectories = mutableListOf<Path>()
     var beforeReadAttributes: ((Path) -> Unit)? = null
     var afterOpenDirectory: ((Path) -> Unit)? = null
 
@@ -233,6 +346,14 @@ internal class DirectoryContentsTestFileSystem {
         directoryFailures[directory] = exception
     }
 
+    fun failIteratingDirectory(directory: Path, exception: IOException) {
+        iterationFailures[directory] = exception
+    }
+
+    fun failClosingDirectory(directory: Path, exception: IOException) {
+        closeFailures[directory] = exception
+    }
+
     private fun path(name: String, fileAttributes: BasicFileAttributes): Path =
         Mockito.mock(Path::class.java).also { path ->
             Mockito.`when`(path.fileSystem).thenReturn(fileSystem)
@@ -258,7 +379,10 @@ internal class DirectoryContentsTestFileSystem {
                 openedDirectories.add(directory)
                 directoryFailures[directory]?.let { throw it }
                 afterOpenDirectory?.invoke(directory)
-                TestDirectoryStream(children[directory].orEmpty())
+                TestDirectoryStream(children[directory].orEmpty(), iterationFailures[directory]) {
+                    closedDirectories.add(directory)
+                    closeFailures[directory]?.let { throw it }
+                }
             }
             "readAttributes" -> {
                 val path = invocation.getArgument<Path>(0)
@@ -268,10 +392,25 @@ internal class DirectoryContentsTestFileSystem {
             else -> Mockito.RETURNS_DEFAULTS.answer(invocation)
         }
 
-    private class TestDirectoryStream(private val paths: List<Path>) : DirectoryStream<Path> {
-        override fun iterator(): MutableIterator<Path> = paths.toMutableList().iterator()
+    private class TestDirectoryStream(
+        private val paths: List<Path>,
+        private val failure: IOException?,
+        private val onClose: () -> Unit
+    ) : DirectoryStream<Path> {
+        override fun iterator(): MutableIterator<Path> = object : MutableIterator<Path> {
+            private val delegate = paths.toMutableList().iterator()
 
-        override fun close() = Unit
+            override fun hasNext(): Boolean {
+                failure?.let { throw DirectoryIteratorException(it) }
+                return delegate.hasNext()
+            }
+
+            override fun next(): Path = delegate.next()
+
+            override fun remove() = delegate.remove()
+        }
+
+        override fun close() = onClose()
     }
 
     private class TestAttributes(

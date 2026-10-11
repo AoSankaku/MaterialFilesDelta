@@ -32,6 +32,7 @@ class DirectoryContentsLoader(
     private var paused = false
     private var runningPath: Path? = null
     private var worker: Job? = null
+    private var directoryContentsReader: DirectoryContentsReader? = null
 
     fun load(path: Path): Stateful<DirectoryContents> {
         val entry = entries.getOrPut(path) { Entry() }
@@ -53,15 +54,25 @@ class DirectoryContentsLoader(
     }
 
     private fun schedule() {
-        if (paused || worker != null || !scope.isActive) return
+        if (paused || worker != null) return
+        if (!scope.isActive) {
+            directoryContentsReader = null
+            return
+        }
         val (path, entry) = entries.entries.firstOrNull {
             it.value.state is Loading && (visiblePaths == null || it.key in visiblePaths!!)
-        } ?: return
+        } ?: run {
+            directoryContentsReader = null
+            return
+        }
+        val reader = directoryContentsReader ?: DirectoryContentsReader().also {
+            directoryContentsReader = it
+        }
         runningPath = path
         val nextWorker = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val state = try {
-                    Success(runInterruptible(Dispatchers.IO) { path.readDirectoryContents() })
+                    Success(runInterruptible(Dispatchers.IO) { reader.read(path) })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -87,6 +98,7 @@ class DirectoryContentsLoader(
         worker?.cancel()
         worker = null
         runningPath = null
+        directoryContentsReader = null
     }
 
     private fun trimCache() {

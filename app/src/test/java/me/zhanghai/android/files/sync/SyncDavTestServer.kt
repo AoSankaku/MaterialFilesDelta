@@ -45,6 +45,9 @@ internal class SyncDavTestServer : AutoCloseable {
     val leftPath: Path = fileSystem.getPath("/left")
     val rightPath: Path = fileSystem.getPath("/right")
     val forbiddenPaths = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    val requests = java.util.Collections.synchronizedList(mutableListOf<Request>())
+
+    data class Request(val method: String, val path: String, val depth: String?)
 
     init {
         httpServer.executor = executor
@@ -87,6 +90,7 @@ internal class SyncDavTestServer : AutoCloseable {
     private fun handle(exchange: HttpExchange) {
         try {
             val requestPath = exchange.requestURI.path
+            requests += Request(exchange.requestMethod, requestPath, exchange.requestHeaders.getFirst("Depth"))
             if (forbiddenPaths.any { requestPath == it || requestPath.startsWith("$it/") }) {
                 respond(exchange, 403)
                 return

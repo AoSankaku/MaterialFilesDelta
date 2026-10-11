@@ -258,7 +258,7 @@ class FileListActivity : AppActivity() {
     private fun updatePaneHeader() {
         val pane = paneStates.getValue(panes.selectedId)
         fragment?.setPaneTitle(
-            pane.title,
+            getString(R.string.file_pane_title_format, panes.selectedIndex + 1, pane.title),
             pane.path
         )
     }

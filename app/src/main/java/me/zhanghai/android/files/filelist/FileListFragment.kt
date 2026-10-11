@@ -50,6 +50,7 @@ import androidx.core.view.updatePaddingRelative
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.commit
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -62,6 +63,7 @@ import kotlin.math.roundToInt
 import kotlinx.parcelize.Parcelize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -227,6 +229,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private lateinit var adapter: FileListAdapter
     private var initialPanePath: Path? = null
     private var isFileListInitialized = false
+    private var pendingPickRequest: PendingPickRequest? = null
+    private var pendingPickJob: Job? = null
+    private var pickRequestGeneration = 0L
 
     internal val isPaneInitialized: Boolean
         get() = isFileListInitialized
@@ -326,6 +331,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun onDestroyView() {
         isFileListInitialized = false
+        invalidatePendingPickRequest()
         debouncedSearchRunnable.cancel()
         if (this::layoutManager.isInitialized && viewModel.hasTrail) {
             viewModel.saveScrollState(layoutManager.onSaveInstanceState())
@@ -832,6 +838,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        pendingPickRequest?.takeIf { it.currentPath != path }?.let {
+            invalidatePendingPickRequest(it)
+        }
         exitOnBackPressedCallback.reset()
         currentVaultRoot = null
         binding.root.isSaveFromParentEnabled = !path.isCryptomatorPath
@@ -1152,6 +1161,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onPickOptionsChanged(pickOptions: PickOptions?) {
+        pendingPickRequest?.takeIf { it.pickOptions !== pickOptions }?.let {
+            invalidatePendingPickRequest(it)
+        }
         val title = if (pickOptions == null) {
             getString(R.string.file_list_title)
         } else {
@@ -1188,28 +1200,87 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun pickPaths(paths: LinkedHashSet<Path>) {
+        invalidatePendingPickRequest()
+        val selectedPaths = LinkedHashSet(paths)
         if (viewModel.fileListStateful !is Success) {
             showToast(R.string.loading)
             return
         }
-        if (currentVaultRoot != null || paths.any { it.isCryptomatorContentPath } ||
-            viewModel.fileListStateful.value?.any { it.path in paths && it.isCryptomatorVault } == true) {
+        if (currentVaultRoot != null || selectedPaths.any { it.isCryptomatorContentPath } ||
+            viewModel.fileListStateful.value?.any {
+                it.path in selectedPaths && it.isCryptomatorVault
+            } == true) {
             showToast(R.string.cryptomator_vault_not_pickable)
             return
         }
-        val pickOptions = viewModel.pickOptions!!
-        if (!pickOptions.readOnly && paths.any { it.isRawVaultCiphertextPath }) {
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.raw_vault_warning_title)
-                .setMessage(R.string.raw_vault_warning_message)
-                .setPositiveButton(R.string.raw_vault_continue) { _, _ ->
-                    completePickPaths(paths, pickOptions)
-                }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
+        val pickOptions = viewModel.pickOptions ?: return
+        if (pickOptions.readOnly) {
+            completePickPaths(selectedPaths, pickOptions)
             return
         }
-        completePickPaths(paths, pickOptions)
+        val request = PendingPickRequest(
+            ++pickRequestGeneration, selectedPaths, pickOptions, currentPath, viewLifecycleOwner
+        )
+        pendingPickRequest = request
+        pendingPickJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val containsRawVaultPath = hasRawVaultCiphertextPath(request.paths)
+                if (!isPendingPickRequestCurrent(request)) return@launch
+                if (containsRawVaultPath) {
+                    showRawVaultPickWarning(request)
+                } else {
+                    completePendingPick(request)
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                if (isPendingPickRequestCurrent(request)) {
+                    invalidatePendingPickRequest(request)
+                    showToast(R.string.file_list_pick_validation_failed)
+                }
+            } finally {
+                if (pendingPickRequest === request) pendingPickJob = null
+            }
+        }
+    }
+
+    private fun showRawVaultPickWarning(request: PendingPickRequest) {
+        if (!isPendingPickRequestCurrent(request)) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.raw_vault_warning_title)
+            .setMessage(R.string.raw_vault_warning_message)
+            .setPositiveButton(R.string.raw_vault_continue) { _, _ ->
+                completePendingPick(request)
+            }
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                invalidatePendingPickRequest(request)
+            }
+            .setOnCancelListener { invalidatePendingPickRequest(request) }
+            .show()
+    }
+
+    private fun completePendingPick(request: PendingPickRequest) {
+        if (!isPendingPickRequestCurrent(request)) return
+        pendingPickRequest = null
+        pendingPickJob = null
+        completePickPaths(request.paths, request.pickOptions)
+    }
+
+    private fun isPendingPickRequestCurrent(request: PendingPickRequest): Boolean {
+        if (pendingPickRequest !== request || request.generation != pickRequestGeneration ||
+            request.viewLifecycleOwner.lifecycle.currentState == Lifecycle.State.DESTROYED ||
+            !isAdded) return false
+        val activity = activity ?: return false
+        return !activity.isFinishing && viewModel.pickOptions === request.pickOptions &&
+            currentPath == request.currentPath
+    }
+
+    private fun invalidatePendingPickRequest(request: PendingPickRequest? = null) {
+        if (request != null && pendingPickRequest !== request) return
+        ++pickRequestGeneration
+        pendingPickRequest = null
+        pendingPickJob?.cancel()
+        pendingPickJob = null
     }
 
     private fun completePickPaths(paths: LinkedHashSet<Path>, pickOptions: PickOptions) {
@@ -2296,6 +2367,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
         private const val IMAGE_VIEWER_ACTIVITY_PATH_LIST_SIZE_MAX = 1000
     }
+
+    private data class PendingPickRequest(
+        val generation: Long,
+        val paths: LinkedHashSet<Path>,
+        val pickOptions: PickOptions,
+        val currentPath: Path,
+        val viewLifecycleOwner: LifecycleOwner
+    )
 
     private class RequestAllFilesAccessContract : ActivityResultContract<Unit, Boolean>() {
         @RequiresApi(Build.VERSION_CODES.R)

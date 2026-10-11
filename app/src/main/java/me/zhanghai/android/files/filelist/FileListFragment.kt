@@ -35,6 +35,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.view.menu.MenuBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -231,6 +232,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private var isFileListInitialized = false
     private var pendingPickRequest: PendingPickRequest? = null
     private var pendingPickJob: Job? = null
+    private var pickValidationDialog: AlertDialog? = null
     private var pickRequestGeneration = 0L
 
     internal val isPaneInitialized: Boolean
@@ -1222,10 +1224,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             ++pickRequestGeneration, selectedPaths, pickOptions, currentPath, viewLifecycleOwner
         )
         pendingPickRequest = request
+        showPickValidationProgress(request)
         pendingPickJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val containsRawVaultPath = hasRawVaultCiphertextPath(request.paths)
                 if (!isPendingPickRequestCurrent(request)) return@launch
+                dismissPickValidationProgress()
                 if (containsRawVaultPath) {
                     showRawVaultPickWarning(request)
                 } else {
@@ -1239,9 +1243,27 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     showToast(R.string.file_list_pick_validation_failed)
                 }
             } finally {
-                if (pendingPickRequest === request) pendingPickJob = null
+                if (pendingPickRequest === request) {
+                    pendingPickJob = null
+                    dismissPickValidationProgress()
+                }
             }
         }
+    }
+
+    private fun showPickValidationProgress(request: PendingPickRequest) {
+        pickValidationDialog = MaterialAlertDialogBuilder(requireContext())
+            .setView(R.layout.file_list_pick_validation_progress)
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                invalidatePendingPickRequest(request)
+            }
+            .setOnCancelListener { invalidatePendingPickRequest(request) }
+            .show()
+    }
+
+    private fun dismissPickValidationProgress() {
+        pickValidationDialog?.dismiss()
+        pickValidationDialog = null
     }
 
     private fun showRawVaultPickWarning(request: PendingPickRequest) {
@@ -1261,6 +1283,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun completePendingPick(request: PendingPickRequest) {
         if (!isPendingPickRequestCurrent(request)) return
+        dismissPickValidationProgress()
         pendingPickRequest = null
         pendingPickJob = null
         completePickPaths(request.paths, request.pickOptions)
@@ -1281,6 +1304,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         pendingPickRequest = null
         pendingPickJob?.cancel()
         pendingPickJob = null
+        dismissPickValidationProgress()
     }
 
     private fun completePickPaths(paths: LinkedHashSet<Path>, pickOptions: PickOptions) {

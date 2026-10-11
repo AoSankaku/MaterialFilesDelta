@@ -6,6 +6,8 @@ import android.app.Application
 import android.content.Intent
 import android.os.Looper
 import android.os.NetworkOnMainThreadException
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.MutableLiveData
 import java.net.URI
@@ -75,24 +77,44 @@ class FileListPickPathValidationTest {
         val selected = remote.newPath("/nextcloud/Documents", remote.newPath("/nextcloud", null))
         val mainThreadMetadataAccess = AtomicBoolean()
         val metadataAccessed = AtomicBoolean()
+        val validationStarted = CountDownLatch(1)
+        val releaseValidation = CountDownLatch(1)
+        val firstValidation = AtomicBoolean(true)
         remote.stubReadAttributes { path ->
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 mainThreadMetadataAccess.set(true)
                 throw NetworkOnMainThreadException()
             }
             metadataAccessed.set(true)
+            if (path === selected && firstValidation.compareAndSet(true, false)) {
+                validationStarted.countDown()
+                assertTrue(releaseValidation.await(5, TimeUnit.SECONDS))
+            }
             attributes(isDirectory = !path.toString().contains(".cryptomator"))
         }
 
-        withPicker { activity, fragment ->
-            invokePickPaths(fragment, linkedSetOf(selected))
-            awaitMain { activity.isFinishing }
+        try {
+            withPicker { activity, fragment ->
+                invokePickPaths(fragment, linkedSetOf(selected))
+                assertTrue(validationStarted.await(5, TimeUnit.SECONDS))
+                val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+                assertTrue(dialog.isShowing)
+                assertTrue(dialog.findViewById<ProgressBar>(R.id.pickValidationProgress)!!.isIndeterminate)
+                assertEquals(activity.getString(R.string.file_list_pick_validating),
+                    dialog.findViewById<TextView>(R.id.pickValidationStatus)!!.text.toString())
+                assertFalse(activity.isFinishing)
+                releaseValidation.countDown()
+                awaitMain { activity.isFinishing }
 
-            val shadow = shadowOf(activity)
-            assertTrue(mainThreadMetadataAccess.get().not())
-            assertTrue(metadataAccessed.get())
-            assertEquals(android.app.Activity.RESULT_OK, shadow.resultCode)
-            assertEquals(selected.fileProviderUri, shadow.resultIntent!!.data)
+                val shadow = shadowOf(activity)
+                assertTrue(mainThreadMetadataAccess.get().not())
+                assertTrue(metadataAccessed.get())
+                assertFalse(dialog.isShowing)
+                assertEquals(android.app.Activity.RESULT_OK, shadow.resultCode)
+                assertEquals(selected.fileProviderUri, shadow.resultIntent!!.data)
+            }
+        } finally {
+            releaseValidation.countDown()
         }
     }
 
@@ -113,9 +135,15 @@ class FileListPickPathValidationTest {
 
         withPicker { activity, fragment ->
             invokePickPaths(fragment, linkedSetOf(vaultRoot))
-            awaitMain { (ShadowDialog.getLatestDialog() as? AlertDialog)?.isShowing == true }
+            val progressDialog = ShadowDialog.getLatestDialog() as AlertDialog
+            awaitMain {
+                (ShadowDialog.getLatestDialog() as? AlertDialog)?.let {
+                    it.isShowing && it.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.isShown == true
+                } == true
+            }
 
             val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            assertFalse(progressDialog.isShowing)
             assertFalse(activity.isFinishing)
             assertEquals(0, shadowOf(activity).resultCode)
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
@@ -135,6 +163,9 @@ class FileListPickPathValidationTest {
         val newer = remote.newPath("/nextcloud/newer", parent)
         val oldValidationStarted = CountDownLatch(1)
         val firstOldValidation = AtomicBoolean(true)
+        val newValidationStarted = CountDownLatch(1)
+        val releaseNewValidation = CountDownLatch(1)
+        val firstNewValidation = AtomicBoolean(true)
         remote.stubReadAttributes { path ->
             if (path === older && firstOldValidation.compareAndSet(true, false)) {
                 oldValidationStarted.countDown()
@@ -144,18 +175,34 @@ class FileListPickPathValidationTest {
                     throw IOException("Validation cancelled", exception)
                 }
             }
+            if (path === newer && firstNewValidation.compareAndSet(true, false)) {
+                newValidationStarted.countDown()
+                assertTrue(releaseNewValidation.await(5, TimeUnit.SECONDS))
+            }
             attributes(isDirectory = !path.toString().contains(".cryptomator"))
         }
 
-        withPicker { activity, fragment ->
-            invokePickPaths(fragment, linkedSetOf(older))
-            assertTrue(oldValidationStarted.await(5, TimeUnit.SECONDS))
-            invokePickPaths(fragment, linkedSetOf(newer))
-            awaitMain { activity.isFinishing }
+        try {
+            withPicker { activity, fragment ->
+                invokePickPaths(fragment, linkedSetOf(older))
+                assertTrue(oldValidationStarted.await(5, TimeUnit.SECONDS))
+                val oldDialog = ShadowDialog.getLatestDialog() as AlertDialog
+                invokePickPaths(fragment, linkedSetOf(newer))
+                assertTrue(newValidationStarted.await(5, TimeUnit.SECONDS))
+                val newDialog = ShadowDialog.getLatestDialog() as AlertDialog
+                shadowOf(Looper.getMainLooper()).idle()
+                assertFalse(oldDialog.isShowing)
+                assertTrue(newDialog.isShowing)
+                releaseNewValidation.countDown()
+                awaitMain { activity.isFinishing }
 
-            val shadow = shadowOf(activity)
-            assertEquals(android.app.Activity.RESULT_OK, shadow.resultCode)
-            assertEquals(newer.fileProviderUri, shadow.resultIntent!!.data)
+                val shadow = shadowOf(activity)
+                assertFalse(newDialog.isShowing)
+                assertEquals(android.app.Activity.RESULT_OK, shadow.resultCode)
+                assertEquals(newer.fileProviderUri, shadow.resultIntent!!.data)
+            }
+        } finally {
+            releaseNewValidation.countDown()
         }
     }
 
@@ -173,6 +220,7 @@ class FileListPickPathValidationTest {
             }
 
             assertFalse(activity.isFinishing)
+            assertFalse(ShadowDialog.getLatestDialog().isShowing)
             assertEquals(0, shadowOf(activity).resultCode)
             assertEquals(
                 activity.getString(R.string.file_list_pick_validation_failed),
@@ -200,6 +248,78 @@ class FileListPickPathValidationTest {
             assertEquals(selected.fileProviderUri, shadow.resultIntent!!.data)
             assertEquals(0, shadow.resultIntent!!.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             assertFalse(metadataAccessed.get())
+        }
+    }
+
+    @Test
+    fun cancellingProgressInterruptsValidationAndKeepsPickerOpen() {
+        val remote = RemoteFixture()
+        val selected = remote.newPath("/nextcloud/Documents", remote.newPath("/nextcloud", null))
+        val validationStarted = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val firstValidation = AtomicBoolean(true)
+        remote.stubReadAttributes { path ->
+            if (path === selected && firstValidation.compareAndSet(true, false)) {
+                validationStarted.countDown()
+                try {
+                    CountDownLatch(1).await()
+                } catch (exception: InterruptedException) {
+                    interrupted.countDown()
+                    throw IOException("Validation cancelled", exception)
+                }
+            }
+            attributes(isDirectory = !path.toString().contains(".cryptomator"))
+        }
+
+        withPicker { activity, fragment ->
+            invokePickPaths(fragment, linkedSetOf(selected))
+            assertTrue(validationStarted.await(5, TimeUnit.SECONDS))
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick()
+            // AlertDialog dispatches its button callback through the main-thread Handler.
+            awaitMain { !dialog.isShowing }
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse(dialog.isShowing)
+            assertFalse(activity.isFinishing)
+            assertEquals(0, shadowOf(activity).resultCode)
+            invokePickPaths(fragment, linkedSetOf(selected))
+            awaitMain { activity.isFinishing }
+            assertEquals(android.app.Activity.RESULT_OK, shadowOf(activity).resultCode)
+        }
+    }
+
+    @Test
+    fun destroyingPickerViewDismissesProgressAndCancelsValidation() {
+        val remote = RemoteFixture()
+        val selected = remote.newPath("/nextcloud/Documents", remote.newPath("/nextcloud", null))
+        val validationStarted = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val firstValidation = AtomicBoolean(true)
+        remote.stubReadAttributes { path ->
+            if (path === selected && firstValidation.compareAndSet(true, false)) {
+                validationStarted.countDown()
+                try {
+                    CountDownLatch(1).await()
+                } catch (exception: InterruptedException) {
+                    interrupted.countDown()
+                    throw IOException("Validation cancelled", exception)
+                }
+            }
+            attributes(isDirectory = !path.toString().contains(".cryptomator"))
+        }
+
+        withPicker { activity, fragment ->
+            invokePickPaths(fragment, linkedSetOf(selected))
+            assertTrue(validationStarted.await(5, TimeUnit.SECONDS))
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            activity.supportFragmentManager.beginTransaction().remove(fragment).commitNow()
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse(dialog.isShowing)
+            assertEquals(0, shadowOf(activity).resultCode)
         }
     }
 

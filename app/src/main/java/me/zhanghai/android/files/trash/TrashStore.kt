@@ -33,6 +33,7 @@ import me.zhanghai.android.files.compat.isRemovableCompat
 import me.zhanghai.android.files.compat.pathCompat
 import me.zhanghai.android.files.compat.stateCompat
 import me.zhanghai.android.files.provider.common.ByteStringListPath
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.delete
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.provider.common.ByteStringListPathCreator
@@ -305,13 +306,23 @@ internal class TrashStore(
         val payload = payloadPath(eligibility.storageRoot, id)
         try {
             operations.moveToTrash(source, payload)
+            notifyMovedEntry(source, payload)
+            if (path != source) FileChangeNotifications.removed(path)
         } catch (exception: IOException) {
             // A failed move normally leaves the original untouched. Remove the prepared row only
             // when both paths prove that the move did not happen; if inspection fails, retain it.
             try {
-                if (!existsNoFollow(payload) && existsNoFollow(source)) {
+                val payloadExists = existsNoFollow(payload)
+                val sourceExists = existsNoFollow(source)
+                if (!payloadExists && sourceExists) {
                     removeEmptyBucket(bucket)
                     metadata.delete(id)
+                } else {
+                    if (!sourceExists) {
+                        FileChangeNotifications.removed(source)
+                        if (path != source) FileChangeNotifications.removed(path)
+                    }
+                    if (payloadExists) FileChangeNotifications.changed(payload)
                 }
             } catch (cleanupException: IOException) {
                 exception.addSuppressed(cleanupException)
@@ -371,7 +382,22 @@ internal class TrashStore(
         }
         createMissingParents(storageRoot, record.originalPath.parent)
         // Atomic renameat2(RENAME_NOREPLACE): never let a concurrent creation be overwritten.
-        operations.moveToOriginal(payload, record.originalPath)
+        try {
+            operations.moveToOriginal(payload, record.originalPath)
+            notifyMovedEntry(payload, record.originalPath)
+        } catch (exception: IOException) {
+            try {
+                val payloadExists = existsNoFollow(payload)
+                val originalExists = existsNoFollow(record.originalPath)
+                if (!payloadExists) FileChangeNotifications.removed(payload)
+                if (!payloadExists && originalExists) {
+                    FileChangeNotifications.changed(record.originalPath)
+                }
+            } catch (inspectionException: IOException) {
+                exception.addSuppressed(inspectionException)
+            }
+            throw exception
+        }
         removeEmptyBucket(bucket)
         metadata.delete(id)
     }
@@ -558,6 +584,11 @@ internal class TrashStore(
         true
     } catch (_: NoSuchFileException) {
         false
+    }
+
+    private fun notifyMovedEntry(source: Path, target: Path) {
+        FileChangeNotifications.removed(source)
+        FileChangeNotifications.changed(target)
     }
 
     private fun createMissingParents(root: Path, parent: Path) {

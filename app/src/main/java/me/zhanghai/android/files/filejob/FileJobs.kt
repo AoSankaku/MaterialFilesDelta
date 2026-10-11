@@ -71,6 +71,7 @@ import me.zhanghai.android.files.provider.common.createDirectories
 import me.zhanghai.android.files.provider.common.createDirectory
 import me.zhanghai.android.files.provider.common.createFile
 import me.zhanghai.android.files.provider.common.delete
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.deleteIfExists
 import me.zhanghai.android.files.provider.common.exists
 import me.zhanghai.android.files.provider.common.getFileStore
@@ -2430,6 +2431,7 @@ private fun FileJob.write(file: Path, content: ByteArray): Boolean {
                 }
                 postWriteNotification(transferInfo)
             }
+            FileChangeNotifications.changed(file)
         } catch (e: InterruptedIOException) {
             throw e
         } catch (e: IOException) {

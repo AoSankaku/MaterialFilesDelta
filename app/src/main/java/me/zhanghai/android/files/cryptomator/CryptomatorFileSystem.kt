@@ -59,6 +59,7 @@ import me.zhanghai.android.files.provider.common.toAccessModes
 import me.zhanghai.android.files.provider.common.toByteString
 import me.zhanghai.android.files.provider.common.toOpenOptions
 import me.zhanghai.android.files.provider.common.create
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.FileTimeParceler
 import me.zhanghai.android.files.provider.common.decodedPathByteString
 import me.zhanghai.android.files.util.readParcelable
@@ -562,6 +563,7 @@ internal class CryptomatorFileSystem(
     }
 
     fun notifyChanged() {
+        FileChangeNotifications.changed(vaultRoot)
         val snapshot = synchronized(lock) { observables.toList() }
         snapshot.forEach { it.notifyChanged() }
     }

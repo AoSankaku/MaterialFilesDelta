@@ -110,7 +110,7 @@ class FileListAdapter(
 
     private var filePositionMap: Map<Path, Int> = emptyMap()
 
-    private val directoryContentsLoader = DirectoryContentsLoader(scope) { path ->
+    private val directoryContentsLoader = DirectoryContentsLoader(scope, useSharedCache = true) { path ->
         filePositionMap[path]?.let { notifyItemChanged(it, PAYLOAD_DIRECTORY_CONTENTS_CHANGED) }
     }.apply { setVisiblePaths(emptySet()) }
     private val attachedHolders = mutableSetOf<ViewHolder>()
@@ -261,6 +261,10 @@ class FileListAdapter(
     fun invalidateDirectoryContents() {
         directoryContentsLoader.clear()
         notifyItemRangeChanged(0, itemCount, PAYLOAD_DIRECTORY_CONTENTS_CHANGED)
+    }
+
+    fun setDirectoryContentsSharedCacheEnabled(enabled: Boolean) {
+        directoryContentsLoader.setSharedCacheEnabled(enabled)
     }
 
     private fun submitLatestInput(): Job {

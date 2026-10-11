@@ -65,6 +65,19 @@ class BatchRenameTransactionTest {
     }
 
     @Test
+    fun finalNamesWithRenameTemporaryPrefixRemainPublishable() {
+        assertEquals(
+            listOf(".materialfiles-rename-user-name"),
+            batchRenameTargetsToNotify(
+                listOf(
+                    ".materialfiles-rename-random" to true,
+                    ".materialfiles-rename-user-name" to false
+                )
+            )
+        )
+    }
+
+    @Test
     fun failureDuringStagingRestoresEarlierSources() {
         val directory = FakeDirectory("a", "b")
         directory.beforeMove = { source, _ -> if (source == "b") throw IOException("staging failure") }

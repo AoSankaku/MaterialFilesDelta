@@ -15,6 +15,7 @@ import java8.nio.file.OpenOption
 import java8.nio.file.Path
 import java8.nio.file.StandardOpenOption
 import java8.nio.file.attribute.BasicFileAttributes
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.delete
 import me.zhanghai.android.files.provider.common.moveTo
 import me.zhanghai.android.files.provider.common.newDirectoryStream
@@ -209,6 +210,7 @@ object SyncRunner {
                 val parent = target.parent ?: throw StaleSyncPlanException()
                 SyncScanner.validateAncestors(targetRoot, parent, includeLeaf = true)
                 Files.createDirectory(target)
+                FileChangeNotifications.changed(target)
                 verifyEntry(target, operation.expectedSource!!, callbacks)
             }
             SyncOperationKind.COPY -> {
@@ -510,6 +512,8 @@ object SyncRunner {
         ) {
             try {
                 Syscall.renameNoReplace(linuxSource.toByteString(), linuxTarget.toByteString())
+                FileChangeNotifications.removed(source)
+                FileChangeNotifications.changed(target)
             } catch (e: SyscallException) {
                 throw e.toFileSystemException(source.toString(), target.toString())
             }

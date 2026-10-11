@@ -136,3 +136,6 @@ private data class RenameEntry<T>(
     var possibleLocations: List<T> = emptyList(),
     var publishAttempted: Boolean = false
 )
+
+internal fun <T> batchRenameTargetsToNotify(movedTargets: Iterable<Pair<T, Boolean>>): List<T> =
+    movedTargets.asSequence().filterNot { it.second }.map { it.first }.distinct().toList()

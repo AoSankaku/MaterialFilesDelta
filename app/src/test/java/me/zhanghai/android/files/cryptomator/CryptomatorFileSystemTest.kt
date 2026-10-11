@@ -14,14 +14,21 @@ import java.nio.ByteBuffer
 import java.nio.channels.ReadableByteChannel
 import java.nio.charset.StandardCharsets
 import java8.nio.file.LinkOption
+import java8.nio.file.FileSystem
 import java8.nio.file.FileAlreadyExistsException
 import java8.nio.file.FileSystemNotFoundException
 import java8.nio.file.NoSuchFileException
 import java8.nio.file.Path
 import java8.nio.file.StandardCopyOption
 import java8.nio.file.StandardOpenOption
-import me.zhanghai.android.files.provider.common.ProgressCopyOption
+import java8.nio.file.attribute.BasicFileAttributes
+import java8.nio.file.attribute.FileTime
+import java8.nio.file.spi.FileSystemProvider
+import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.ForeignCopyMove
+import me.zhanghai.android.files.provider.common.ProgressCopyOption
+import me.zhanghai.android.files.provider.common.moveTo
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
 import org.deltavault.core.LocalStore
@@ -34,12 +41,71 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
+    @Test
+    fun foreignMoveNotifiesTheRemovedSourceAndPublishedTarget() {
+        TestFileSystemProvider.install()
+        val application = RuntimeEnvironment.getApplication()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }
+            .set(null, application)
+        shadowOf(application).grantPermissions(
+            "me.zhanghai.android.files.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        )
+        val fixture = Fixture()
+        val content = "move content".toByteArray()
+        val sourceProvider = mock(FileSystemProvider::class.java)
+        val sourceFileSystem = mock(FileSystem::class.java).also {
+            `when`(it.provider()).thenReturn(sourceProvider)
+        }
+        val source = mock(Path::class.java).also {
+            `when`(it.fileSystem).thenReturn(sourceFileSystem)
+            `when`(it.toString()).thenReturn("/fixture/move.txt")
+        }
+        val sourceAttributes = mock(BasicFileAttributes::class.java).also {
+            `when`(it.isRegularFile).thenReturn(true)
+            `when`(it.size()).thenReturn(content.size.toLong())
+            `when`(it.lastModifiedTime()).thenReturn(FileTime.fromMillis(0))
+            `when`(it.lastAccessTime()).thenReturn(FileTime.fromMillis(0))
+            `when`(it.creationTime()).thenReturn(FileTime.fromMillis(0))
+        }
+        doReturn(sourceAttributes).`when`(sourceProvider).readAttributes(
+            source, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+        )
+        doReturn(ByteArrayInputStream(content)).`when`(sourceProvider).newInputStream(
+            source, LinkOption.NOFOLLOW_LINKS
+        )
+        val events = mutableListOf<Pair<Path, Boolean>>()
+        val listener: (Path, Boolean) -> Unit = { path, isRemoved -> events += path to isRemoved }
+        try {
+            val root = fixture.mount()
+            val target = root.resolve("moved.txt")
+            FileChangeNotifications.addListener(listener)
+
+            source.moveTo(target)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            verify(sourceProvider).delete(source)
+            assertArrayEquals(content, read(target))
+            assertTrue(events.contains(source to true))
+            assertTrue(events.contains(target to false))
+        } finally {
+            FileChangeNotifications.removeListener(listener)
+            fixture.close()
+        }
+    }
+
     @Test
     fun copiesAndReplacesLargeFilesThroughBothCopyPaths() {
         val fixture = Fixture()

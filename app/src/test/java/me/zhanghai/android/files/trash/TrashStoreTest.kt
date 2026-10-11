@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.trash
 
 import android.os.Parcel
+import android.os.Looper
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -17,6 +18,7 @@ import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.provider.common.ByteString
 import me.zhanghai.android.files.provider.common.ByteStringListPath
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
 import me.zhanghai.android.files.util.use
 import org.junit.Assert.assertArrayEquals
@@ -31,6 +33,7 @@ import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -87,6 +90,63 @@ class TrashStoreTest {
         store.restore(secondEntry.id)
         assertEquals("first", operations.content(first))
         assertEquals("second", operations.content(second))
+    }
+
+    @Test
+    fun nativeTrashMovesNotifyOnlyAfterTheMoveSucceeds() {
+        val file = root.resolve("notify.txt")
+        val aliasPath = path("/sdcard/notify.txt")
+        operations.addFile(file, "contents")
+        operations.failTrashMove = true
+        val events = mutableListOf<Pair<Path, Boolean>>()
+        val listener: (Path, Boolean) -> Unit = { path, isRemoved -> events += path to isRemoved }
+        FileChangeNotifications.addListener(listener)
+        try {
+            assertThrows<IOException> { store.trash(file) }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(events.isEmpty())
+
+            operations.failTrashMove = false
+            val entry = store.trash(aliasPath)
+            store.restore(entry.id)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(
+                listOf(
+                    file to true,
+                    entry.trashedPath to false,
+                    aliasPath to true,
+                    entry.trashedPath to true,
+                    file to false
+                ),
+                events
+            )
+        } finally {
+            FileChangeNotifications.removeListener(listener)
+        }
+    }
+
+    @Test
+    fun failedTrashMoveNotifiesAliasWhenSourceWasActuallyRemoved() {
+        val file = root.resolve("partial-notify.txt")
+        val aliasPath = path("/sdcard/partial-notify.txt")
+        operations.addFile(file, "contents")
+        operations.failTrashMoveAfterMove = true
+        val events = mutableListOf<Pair<Path, Boolean>>()
+        val listener: (Path, Boolean) -> Unit = { path, isRemoved -> events += path to isRemoved }
+        FileChangeNotifications.addListener(listener)
+        try {
+            assertThrows<IOException> { store.trash(aliasPath) }
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val payload = store.list().single().trashedPath
+            assertEquals(
+                listOf(file to true, aliasPath to true, payload to false),
+                events
+            )
+        } finally {
+            FileChangeNotifications.removeListener(listener)
+        }
     }
 
     @Test
@@ -393,6 +453,7 @@ class TrashStoreTest {
 
         private val nodes = linkedMapOf<Path, Node>()
         var failTrashMove = false
+        var failTrashMoveAfterMove = false
         var failRestoreMove = false
         var failDeletePath: Path? = null
         var realPathCalls = 0
@@ -453,6 +514,7 @@ class TrashStoreTest {
         override fun moveToTrash(source: Path, target: Path) {
             if (failTrashMove) throw IOException("move failed")
             move(source, target, replace = false)
+            if (failTrashMoveAfterMove) throw IOException("move failed after mutation")
         }
 
         override fun moveToOriginal(source: Path, target: Path) {

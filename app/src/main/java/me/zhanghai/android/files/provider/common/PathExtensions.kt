@@ -52,29 +52,45 @@ fun Path.copyTo(target: Path, vararg options: CopyOption) {
     } else {
         ForeignCopyMove.copy(this, target, *options)
     }
+    FileChangeNotifications.changed(target)
 }
 
 @Throws(IOException::class)
 fun Path.createDirectory(vararg attributes: FileAttribute<*>): Path =
-    Files.createDirectory(this, *attributes)
+    Files.createDirectory(this, *attributes).also { FileChangeNotifications.changed(it) }
 
 @Throws(IOException::class)
-fun Path.createDirectories(vararg attributes: FileAttribute<*>): Path =
-    Files.createDirectories(this, *attributes)
-
-@Throws(IOException::class)
-fun Path.createFile(vararg attributes: FileAttribute<*>): Path =
+fun Path.createDirectories(vararg attributes: FileAttribute<*>): Path {
+    val missingPaths = generateSequence(this) { it.parent }
+        .takeWhile { !it.exists(LinkOption.NOFOLLOW_LINKS) }
+        .toList()
     try {
+        return Files.createDirectories(this, *attributes).also {
+            missingPaths.asReversed().forEach { path ->
+                if (path.exists(LinkOption.NOFOLLOW_LINKS)) FileChangeNotifications.changed(path)
+            }
+        }
+    } catch (exception: Exception) {
+        // createDirectories() may have created some parents before a later provider call failed.
+        missingPaths.asReversed().forEach { path ->
+            if (path.exists(LinkOption.NOFOLLOW_LINKS)) FileChangeNotifications.changed(path)
+        }
+        throw exception
+    }
+}
+
+@Throws(IOException::class)
+fun Path.createFile(vararg attributes: FileAttribute<*>): Path = try {
         // This uses newByteChannel() under the hood, which may not be supported.
         Files.createFile(this, *attributes)
     } catch (e: UnsupportedOperationException) {
         Files.newOutputStream(this, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).close()
         this
-    }
+    }.also { FileChangeNotifications.changed(it) }
 
 @Throws(IOException::class)
 fun Path.createSymbolicLink(target: Path, vararg attributes: FileAttribute<*>): Path =
-    Files.createSymbolicLink(this, target, *attributes)
+    Files.createSymbolicLink(this, target, *attributes).also { FileChangeNotifications.changed(it) }
 
 @Throws(IOException::class)
 fun Path.createSymbolicLink(target: ByteString, vararg attributes: FileAttribute<*>): Path =
@@ -83,11 +99,12 @@ fun Path.createSymbolicLink(target: ByteString, vararg attributes: FileAttribute
 @Throws(IOException::class)
 fun Path.delete() {
     Files.delete(this)
+    FileChangeNotifications.removed(this)
 }
 
 @Throws(IOException::class)
 fun Path.deleteIfExists() {
-    Files.deleteIfExists(this)
+    if (Files.deleteIfExists(this)) FileChangeNotifications.removed(this)
 }
 
 fun Path.exists(vararg options: LinkOption): Boolean = Files.exists(this, *options)
@@ -113,11 +130,23 @@ fun Path.getOwner(vararg options: LinkOption): UserPrincipal = Files.getOwner(th
 
 @Throws(IOException::class)
 fun Path.moveTo(target: Path, vararg options: CopyOption) {
+    if (this == target) {
+        val provider = provider
+        if (provider == target.provider) {
+            provider.move(this, target, *options)
+        } else {
+            ForeignCopyMove.move(this, target, *options)
+        }
+        return
+    }
     val provider = provider
     if (provider == target.provider) {
         provider.move(this, target, *options)
+        FileChangeNotifications.removed(this)
+        FileChangeNotifications.changed(target)
     } else {
         ForeignCopyMove.move(this, target, *options)
+        FileChangeNotifications.changed(target)
     }
 }
 

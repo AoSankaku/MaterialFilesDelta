@@ -71,6 +71,12 @@
 
     <PreferenceCategory android:title="@string/settings_behavior_title">
 
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_file_list_refresh_on_pane_switch"
+            android:title="@string/settings_file_list_refresh_on_pane_switch_title"
+            android:summary="@string/settings_file_list_refresh_on_pane_switch_summary"
+            android:defaultValue="@bool/pref_default_value_file_list_refresh_on_pane_switch" />
+
         <me.zhanghai.android.files.settings.CryptomatorAutoLockPreference
             android:key="cryptomator_auto_lock"
             android:title="@string/cryptomator_auto_lock_title" />

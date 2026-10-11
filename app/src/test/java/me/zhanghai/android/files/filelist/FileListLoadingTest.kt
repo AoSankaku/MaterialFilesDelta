@@ -6,24 +6,34 @@ import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.Observer
+import java.net.URI
+import java.text.Collator
 import java8.nio.file.DirectoryStream
 import java8.nio.file.FileSystem
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.PathObservable
 import me.zhanghai.android.files.provider.common.PathObservableProvider
 import me.zhanghai.android.files.provider.common.Searchable
+import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.FileSystemRoot
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
 import me.zhanghai.android.files.util.Success
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,6 +70,310 @@ class FileListLoadingTest {
             "me.zhanghai.android.files.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         )
         Settings.STORAGES.putValue(listOf(FileSystemRoot(null, true)))
+        Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(false)
+    }
+
+    @Test
+    fun successfulListIsReusedUntilManualRefresh() {
+        val fixture = Fixture()
+        val readCount = AtomicInteger()
+        fixture.directoryAction = {
+            readCount.incrementAndGet()
+            emptyDirectoryStream()
+        }
+        val firstExecutor = QueuedExecutor()
+        val first = FileListLiveData(fixture.path, null, firstExecutor)
+        firstExecutor.runNext()
+        idleMainLooper()
+        assertTrue(first.value is Success)
+        first.close()
+        firstExecutor.shutdownNow()
+
+        val secondExecutor = QueuedExecutor()
+        val second = FileListLiveData(fixture.path, null, secondExecutor)
+        try {
+            assertTrue(second.value is Success)
+            assertEquals(0, secondExecutor.submittedCount)
+            assertEquals(1, readCount.get())
+
+            second.loadValue()
+            assertTrue(second.value is Loading)
+            secondExecutor.runNext()
+            idleMainLooper()
+
+            assertTrue(second.value is Success)
+            assertEquals(2, readCount.get())
+        } finally {
+            second.close()
+            secondExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun refreshSettingAlwaysLoadsANewSnapshot() {
+        val fixture = Fixture()
+        val readCount = AtomicInteger()
+        fixture.directoryAction = {
+            readCount.incrementAndGet()
+            emptyDirectoryStream()
+        }
+        val firstExecutor = QueuedExecutor()
+        val first = FileListLiveData(fixture.path, null, firstExecutor)
+        try {
+            firstExecutor.runNext()
+            idleMainLooper()
+            assertTrue(first.value is Success)
+        } finally {
+            first.close()
+            firstExecutor.shutdownNow()
+        }
+
+        Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(true)
+        val secondExecutor = QueuedExecutor()
+        val second = FileListLiveData(fixture.path, null, secondExecutor)
+        try {
+            assertTrue(second.value is Loading)
+            assertEquals(1, secondExecutor.submittedCount)
+            secondExecutor.runNext()
+            idleMainLooper()
+
+            assertTrue(second.value is Success)
+            assertEquals(2, readCount.get())
+        } finally {
+            second.close()
+            secondExecutor.shutdownNow()
+            Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(false)
+        }
+    }
+
+    @Test
+    fun removingCurrentDirectoryImmediatelyFailsAndRejectsStaleRead() {
+        val fixture = Fixture()
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        val staleRevision = FileListCache.revision(fixture.path)
+        try {
+            FileListCache.remove(fixture.path)
+
+            val failure = liveData.value as Failure<List<FileItem>>
+            assertTrue(failure.value!!.isEmpty())
+            assertTrue(failure.throwable is java8.nio.file.NoSuchFileException)
+            assertFalse(FileListCache.put(fixture.path, emptyList(), staleRevision))
+
+            executor.runNext()
+            idleMainLooper()
+            assertSame(failure, liveData.value)
+        } finally {
+            liveData.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun appChangeBurstCoalescesReloadAndRejectsStaleCompletion() {
+        val fixture = Fixture()
+        val readCount = AtomicInteger()
+        fixture.directoryAction = {
+            when (readCount.incrementAndGet()) {
+                2 -> object : DirectoryStream<Path> {
+                    override fun iterator(): MutableIterator<Path> =
+                        mutableListOf(fixture.childPath).iterator()
+                    override fun close() = Unit
+                }
+                else -> emptyDirectoryStream()
+            }
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        try {
+            executor.runNext()
+            idleMainLooper()
+            assertTrue(liveData.value is Success)
+
+            repeat(3) { FileChangeNotifications.changed(fixture.path) }
+            idleMainLooper()
+            assertEquals(2, executor.submittedCount)
+            assertTrue(liveData.value is Loading)
+
+            FileChangeNotifications.changed(fixture.path)
+            idleMainLooper()
+            executor.runNext()
+            idleMainLooper()
+            assertEquals(3, executor.submittedCount)
+            assertTrue(liveData.value is Loading)
+
+            executor.runNext()
+            idleMainLooper()
+            val result = liveData.value as Success<List<FileItem>>
+            assertTrue(result.value.isEmpty())
+            assertEquals(3, readCount.get())
+        } finally {
+            liveData.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun nonCacheableReadReloadsOnceWhenChangedWhileLoading() {
+        val fixture = Fixture()
+        val executor = QueuedExecutor()
+        val rawVaultScope = Mockito.mock(RawVaultBrowseScope::class.java)
+        val liveData = FileListLiveData(fixture.path, rawVaultScope, executor)
+        try {
+            FileChangeNotifications.changed(fixture.path)
+            idleMainLooper()
+
+            executor.runNext()
+            idleMainLooper()
+            assertTrue(liveData.value is Loading)
+            assertEquals(2, executor.submittedCount)
+
+            executor.runNext()
+            idleMainLooper()
+            assertTrue(liveData.value is Success)
+            assertEquals(2, executor.submittedCount)
+        } finally {
+            liveData.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun pathObserverFollowsRefreshSettingChanges() {
+        val fixture = Fixture()
+        val observable = RecordingPathObservable()
+        val observationCount = AtomicInteger()
+        fixture.observationAction = {
+            observationCount.incrementAndGet()
+            observable
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        try {
+            assertFalse(observable.registered.await(200, TimeUnit.MILLISECONDS))
+            assertEquals(0, observationCount.get())
+
+            Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(true)
+            assertTrue(observable.registered.await(5, TimeUnit.SECONDS))
+            assertEquals(1, observationCount.get())
+
+            Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(false)
+            assertTrue(observable.closed.await(5, TimeUnit.SECONDS))
+        } finally {
+            liveData.close()
+            executor.shutdownNow()
+            Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(false)
+        }
+    }
+
+    @Test
+    fun sharedDirectoryContentsSurviveLoaderRecreationUntilRefresh(): Unit = runBlocking {
+        val fileSystem = DirectoryContentsTestFileSystem()
+        val path = fileSystem.directory("totals-cache")
+        fileSystem.setChildren(path, fileSystem.file("child", 17))
+        val changes = Channel<Path>(Channel.UNLIMITED)
+        val first = DirectoryContentsLoader(this, useSharedCache = true) {
+            changes.trySend(it)
+        }
+        try {
+            first.load(path)
+            assertEquals(path, withTimeout(5_000) { changes.receive() })
+            assertEquals(DirectoryContents(1, 17), (first.load(path) as Success).value)
+            assertEquals(1, fileSystem.openedDirectories.size)
+            first.clear()
+
+            val second = DirectoryContentsLoader(this, useSharedCache = true) {
+                changes.trySend(it)
+            }
+            try {
+                assertEquals(DirectoryContents(1, 17), (second.load(path) as Success).value)
+                assertTrue(changes.tryReceive().isFailure)
+                assertEquals(1, fileSystem.openedDirectories.size)
+
+                FileListCache.refresh(path)
+                second.clear()
+                second.load(path)
+                assertEquals(path, withTimeout(5_000) { changes.receive() })
+                assertEquals(2, fileSystem.openedDirectories.size)
+            } finally {
+                second.clear()
+            }
+        } finally {
+            first.clear()
+            changes.close()
+        }
+    }
+
+    @Test
+    fun removalsFilterParentAndInvalidateDescendantsAndAncestorTotals() {
+        val base = LinuxFileSystemProvider.getPath(
+            URI.create("file:///cache-test-${java.util.UUID.randomUUID()}")
+        )
+        val parent = base.resolve("parent")
+        val child = parent.resolve("child")
+        val descendant = child.resolve("descendant")
+        val removedChild = fileItem(child)
+        val descendantItem = fileItem(descendant)
+        assertTrue(FileListCache.put(parent, listOf(removedChild), FileListCache.revision(parent)))
+        assertTrue(FileListCache.put(child, listOf(descendantItem), FileListCache.revision(child)))
+        assertTrue(FileListCache.put(descendant, emptyList(), FileListCache.revision(descendant)))
+        val rootContentsRevision = FileListCache.directoryContentsRevision(base)
+        assertTrue(
+            FileListCache.putDirectoryContents(
+                base, DirectoryContents(2, 20), rootContentsRevision
+            )
+        )
+
+        FileListCache.remove(child)
+
+        assertEquals(emptyList<FileItem>(), FileListCache.get(parent))
+        assertNull(FileListCache.get(child))
+        assertNull(FileListCache.get(descendant))
+        assertFalse(
+            FileListCache.putDirectoryContents(
+                base, DirectoryContents(2, 20), rootContentsRevision
+            )
+        )
+
+        val currentContentsRevision = FileListCache.directoryContentsRevision(base)
+        assertTrue(FileListCache.put(child, listOf(descendantItem), FileListCache.revision(child)))
+        FileListCache.remove(parent)
+        assertNull(FileListCache.get(child))
+        assertNull(FileListCache.get(descendant))
+        assertFalse(
+            FileListCache.putDirectoryContents(
+                base, DirectoryContents(2, 20), currentContentsRevision
+            )
+        )
+    }
+
+    @Test
+    fun disablingSharedDirectoryContentsCacheClearsLocalSnapshot(): Unit = runBlocking {
+        val fileSystem = DirectoryContentsTestFileSystem()
+        val path = fileSystem.directory("shared-cache-disable")
+        fileSystem.setChildren(path, fileSystem.file("child", 17))
+        assertTrue(
+            FileListCache.putDirectoryContents(
+                path, DirectoryContents(9, 90), FileListCache.directoryContentsRevision(path)
+            )
+        )
+        val changes = Channel<Path>(Channel.UNLIMITED)
+        val loader = DirectoryContentsLoader(this, useSharedCache = true) {
+            changes.trySend(it)
+        }
+        try {
+            assertEquals(DirectoryContents(9, 90), (loader.load(path) as Success).value)
+            assertTrue(fileSystem.openedDirectories.isEmpty())
+
+            loader.setSharedCacheEnabled(false)
+            assertTrue(loader.load(path) is Loading)
+            assertEquals(path, withTimeout(5_000) { changes.receive() })
+            assertEquals(DirectoryContents(1, 17), (loader.load(path) as Success).value)
+            assertEquals(listOf(path), fileSystem.openedDirectories)
+        } finally {
+            loader.clear()
+            changes.close()
+        }
     }
 
     @Test
@@ -182,6 +496,7 @@ class FileListLoadingTest {
         val observable = RecordingPathObservable()
         fixture.observationAction = { observable }
         val executor = QueuedExecutor()
+        Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(true)
         val liveData = FileListLiveData(fixture.path, null, executor)
         val observer = Observer<Stateful<List<FileItem>>> {}
         try {
@@ -197,6 +512,7 @@ class FileListLoadingTest {
             liveData.removeObserver(observer)
             liveData.close()
             executor.shutdownNow()
+            Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(false)
         }
     }
 
@@ -309,6 +625,16 @@ class FileListLoadingTest {
         assertSame(loading, fileList.value)
     }
 
+    private fun fileItem(path: Path): FileItem = FileItem(
+        path,
+        Collator.getInstance().getCollationKey(path.fileName.toString()),
+        Mockito.mock(BasicFileAttributes::class.java),
+        null,
+        null,
+        false,
+        MimeType.ANY
+    )
+
     private class Fixture {
         val path: Path = Mockito.mock(Path::class.java)
         val childPath: Path = Mockito.mock(Path::class.java)
@@ -362,6 +688,7 @@ class FileListLoadingTest {
 
     private class RecordingPathObservable : PathObservable {
         val registered = CountDownLatch(1)
+        val closed = CountDownLatch(1)
         private var observer: (() -> Unit)? = null
 
         override fun addObserver(observer: () -> Unit) {
@@ -371,7 +698,9 @@ class FileListLoadingTest {
 
         override fun removeObserver(observer: () -> Unit) = Unit
 
-        override fun close() = Unit
+        override fun close() {
+            closed.countDown()
+        }
 
         fun notifyObservers() {
             observer?.invoke()

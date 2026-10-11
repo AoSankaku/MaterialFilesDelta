@@ -16,17 +16,21 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
 import me.zhanghai.android.files.util.Success
+import me.zhanghai.android.files.util.valueCompat
 
 /** Loads and caches directory totals for the current list, without blocking row binding. */
 @MainThread
 class DirectoryContentsLoader(
     private val scope: CoroutineScope,
+    useSharedCache: Boolean = false,
     private val onChanged: (Path) -> Unit
 ) {
+    private var sharedCacheEnabled = useSharedCache
     private val entries = LinkedHashMap<Path, Entry>(16, 0.75f, true)
     private var visiblePaths: Set<Path>? = null
     private var paused = false
@@ -36,6 +40,11 @@ class DirectoryContentsLoader(
 
     fun load(path: Path): Stateful<DirectoryContents> {
         val entry = entries.getOrPut(path) { Entry() }
+        if (isSharedCacheEnabled && FileListCache.isCacheablePath(path) &&
+            entry.state is Loading
+        ) {
+            FileListCache.getDirectoryContents(path)?.let { entry.state = Success(it) }
+        }
         trimCache()
         schedule()
         return entry.state
@@ -53,6 +62,12 @@ class DirectoryContentsLoader(
         if (value) stopWorker() else schedule()
     }
 
+    fun setSharedCacheEnabled(value: Boolean) {
+        if (sharedCacheEnabled == value) return
+        sharedCacheEnabled = value
+        clear()
+    }
+
     private fun schedule() {
         if (paused || worker != null) return
         if (!scope.isActive) {
@@ -68,6 +83,12 @@ class DirectoryContentsLoader(
         val reader = directoryContentsReader ?: DirectoryContentsReader().also {
             directoryContentsReader = it
         }
+        val cacheablePath = isSharedCacheEnabled && FileListCache.isCacheablePath(path)
+        val requestRevision = if (cacheablePath) {
+            FileListCache.directoryContentsRevision(path)
+        } else {
+            0L
+        }
         runningPath = path
         val nextWorker = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -79,8 +100,24 @@ class DirectoryContentsLoader(
                     Failure<DirectoryContents>(null, e)
                 }
                 if (entries[path] === entry) {
-                    entry.state = state
-                    onChanged(path)
+                    val revisionIsCurrent = !cacheablePath ||
+                        FileListCache.directoryContentsRevision(path) == requestRevision
+                    if (revisionIsCurrent) {
+                        val canPublish = if (state is Success && cacheablePath) {
+                            FileListCache.putDirectoryContents(
+                                path, state.value, requestRevision
+                            )
+                        } else {
+                            true
+                        }
+                        if (canPublish) {
+                            entry.state = state
+                            onChanged(path)
+                        }
+                    } else {
+                        // Do not reuse this batch's vault checks after its result went stale.
+                        directoryContentsReader = null
+                    }
                 }
             } finally {
                 if (worker === currentCoroutineContext()[Job]) {
@@ -125,6 +162,9 @@ class DirectoryContentsLoader(
         stopWorker()
         entries.clear()
     }
+
+    private val isSharedCacheEnabled: Boolean
+        get() = sharedCacheEnabled && !Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.valueCompat
 
     private class Entry {
         var state: Stateful<DirectoryContents> = Loading(null)

@@ -870,10 +870,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
+        adapter.setDirectoryContentsSharedCacheEnabled(viewModel.rawVaultScope == null)
         if (stateful is Success) initialPanePath = null
         if (stateful is Failure) {
-            if (isMissingPanePathFailure(stateful.throwable)) recoverInitialPaneIfNeeded()
-            else initialPanePath = null
+            if (isMissingPanePathFailure(stateful.throwable)) {
+                // App mutations can remove this pane's directory after its initial load too.
+                initialPanePath = currentPath
+                recoverInitialPaneIfNeeded()
+            } else initialPanePath = null
         }
         val files = stateful.value
         val isSearching = viewModel.searchState.isSearching

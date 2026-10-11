@@ -136,6 +136,12 @@ object Settings {
             R.string.pref_key_file_list_animation, R.bool.pref_default_value_file_list_animation
         )
 
+    val FILE_LIST_REFRESH_ON_PANE_SWITCH: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_file_list_refresh_on_pane_switch,
+            R.bool.pref_default_value_file_list_refresh_on_pane_switch
+        )
+
     val FILE_LIST_USE_STORAGE_NAMES: SettingLiveData<Boolean> =
         BooleanSettingLiveData(
             R.string.pref_key_file_list_use_storage_names,

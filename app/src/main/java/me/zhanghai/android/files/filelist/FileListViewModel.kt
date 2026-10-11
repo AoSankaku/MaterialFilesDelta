@@ -23,7 +23,9 @@ import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.filelist.FileSortOptions.By
 import me.zhanghai.android.files.filelist.FileSortOptions.Order
 import me.zhanghai.android.files.provider.archive.archiveRefresh
+import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.util.CloseableLiveData
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
@@ -375,7 +377,26 @@ class FileListViewModel : ViewModel() {
             _isRequestingNotificationPermissionLiveData.value = value
         }
 
+    private val fileChangeListener: (Path, Boolean) -> Unit = { removedPath, removed ->
+        if (removed && hasTrail && searchState.isSearching && !isShowingRecentFiles) {
+            var source = currentPath
+            while (source.isArchivePath) source = source.archiveFile
+            if (source.isCryptomatorPath) source = source.cryptomatorVaultRoot
+            if (source.fileSystem == removedPath.fileSystem &&
+                (source == removedPath || source.startsWith(removedPath))) {
+                // A deleted search root must leave search mode so normal pane recovery can run.
+                clearSelectedFiles()
+                stopSearching()
+            }
+        }
+    }
+
+    init {
+        FileChangeNotifications.addListener(fileChangeListener)
+    }
+
     override fun onCleared() {
+        FileChangeNotifications.removeListener(fileChangeListener)
         clearRawVaultScopes()
         _fileListLiveData.close()
     }

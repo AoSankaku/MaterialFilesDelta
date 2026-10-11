@@ -85,12 +85,13 @@ internal class LinuxPath : ByteStringListPath<LinuxPath>, RootablePath {
     }
 
     override fun isRootRequired(isAttributeAccess: Boolean): Boolean {
-        val file = toFile()
+        val file = toFile().absoluteFile.normalize()
+        if (appDataRoots().any(file::startsWith)) return false
         return StorageVolumeListLiveData.valueCompat.none {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R && !it.isPrimaryCompat) {
                 return@none false
             }
-            val storageVolumeDirectory = it.pathFileCompat
+            val storageVolumeDirectory = it.pathFileCompat.absoluteFile.normalize()
             if (!file.startsWith(storageVolumeDirectory)) {
                 return@none false
             }
@@ -158,6 +159,66 @@ internal class LinuxPath : ByteStringListPath<LinuxPath>, RootablePath {
 
         private val FILE_ANDROID_DATA = File("Android/data")
         private val FILE_ANDROID_OBB = File("Android/obb")
+
+        private data class AppDataRoots(
+            val application: android.app.Application,
+            val files: List<File>
+        )
+
+        @Volatile
+        private var cachedAppDataRoots: AppDataRoots? = null
+
+        private fun appDataRoots(): List<File> {
+            val currentApplication = application
+            cachedAppDataRoots?.takeIf { it.application === currentApplication }?.let {
+                return it.files
+            }
+            return synchronized(this) {
+                cachedAppDataRoots?.takeIf { it.application === currentApplication }?.let {
+                    return@synchronized it.files
+                }
+                val trustedRoots = mutableSetOf<File>()
+                fun addRoot(root: File?) {
+                    if (root == null || root.path.isBlank()) return
+                    val normalizedRoot = root.absoluteFile.normalize()
+                    if (normalizedRoot.path == File.separator || normalizedRoot.path.isBlank()) return
+                    trustedRoots += normalizedRoot
+                    val canonicalRoot = runCatching { root.canonicalFile.absoluteFile.normalize() }.getOrNull()
+                    if (canonicalRoot != null && canonicalRoot.path != File.separator &&
+                        canonicalRoot.path.isNotBlank()
+                    ) trustedRoots += canonicalRoot
+                }
+                val credentialRoot: File? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    currentApplication.dataDir
+                } else {
+                    currentApplication.applicationInfo.dataDir?.let(::File)
+                }
+                addRoot(credentialRoot)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    val deviceProtectedRoot = currentApplication.createDeviceProtectedStorageContext().dataDir
+                    addRoot(deviceProtectedRoot)
+                }
+
+                val canonicalCredentialRoot = credentialRoot?.takeIf {
+                    it.path.isNotBlank() && it.absoluteFile.normalize().path != File.separator
+                }?.let { runCatching { it.canonicalFile.absoluteFile.normalize() }.getOrNull() }
+                if (canonicalCredentialRoot != null) {
+                    val legacyDataAlias = File("/data/data/${currentApplication.packageName}")
+                    val canonicalAlias = runCatching { legacyDataAlias.canonicalFile.absoluteFile.normalize() }
+                        .getOrNull()
+                    if (canonicalAlias == canonicalCredentialRoot &&
+                        canonicalAlias.path != File.separator && canonicalAlias.path.isNotBlank()
+                    ) {
+                        trustedRoots += legacyDataAlias.absoluteFile.normalize()
+                        trustedRoots += canonicalAlias
+                    }
+                }
+
+                AppDataRoots(currentApplication, trustedRoots.toList()).also {
+                    cachedAppDataRoots = it
+                }.files
+            }
+        }
 
         // IPC for checking the app op is expensive, and we'll be killed by StorageManagerService
         // when losing the app op, so let's just cache the result if it was ever allowed.

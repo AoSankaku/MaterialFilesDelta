@@ -6,6 +6,7 @@ import android.app.Application
 import android.net.Uri
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
@@ -18,8 +19,10 @@ import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
 import me.zhanghai.android.files.provider.webdav.client.Authority
 import me.zhanghai.android.files.provider.webdav.client.Protocol
 import org.mockito.Mockito
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -337,6 +340,160 @@ class SyncRunnerTest {
     }
 
     @Test
+    fun davForbiddenEntryRetainsStageSidePathAndHttpStatus() {
+        val fixture = roots()
+        try {
+            val segments = (0 until 7).joinToString("/") { "segment-$it-" + "x".repeat(75) }
+            val file = fixture.left.resolve("$segments/secret.txt")
+            file.parentFile.mkdirs()
+            file.writeText("hidden")
+            fixture.forbiddenPaths += "/left/$segments/secret.txt"
+
+            val result = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, Callbacks()
+            )
+
+            assertEquals(SyncStatus.ERROR, result.status)
+            assertEquals("scan_left", result.failure?.stage)
+            assertEquals(SyncSide.LEFT, result.failure?.side)
+            assertEquals("$segments/secret.txt", result.failure?.relativePath)
+            assertEquals(403, result.failure?.httpStatus)
+            assertEquals("permission_denied", result.failure?.reason)
+            val bounded = JSONObject(SyncLogData.boundedJson(result.failure!!.toJson(), 1536))
+            assertEquals(403, bounded.getInt("httpStatus"))
+            assertEquals("permission_denied", bounded.getString("reason"))
+            assertTrue(bounded.getJSONArray("exceptionTypes").length() > 0)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun sourceReadForbiddenDuringCopyKeepsDirectionAndUnknownFailingSide() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("source.txt").writeText("source content")
+            val sourceRequestPath = "/left/source.txt"
+            var sourceGets = 0
+            fixture.onRequest = { request ->
+                if (request.method == "GET" && request.path == sourceRequestPath && ++sourceGets == 4) {
+                    // Initial scan, operation revalidation, and transfer open succeed. The
+                    // post-transfer source verification fails after a stage file exists.
+                    fixture.forbiddenPaths += sourceRequestPath
+                }
+            }
+
+            val result = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, Callbacks()
+            )
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("recovery_required", result.detail)
+            val failure = result.failure ?: throw AssertionError("Expected failure diagnostic")
+            assertNull(failure.side)
+            assertEquals("applying", failure.stage)
+            assertEquals("source.txt", failure.relativePath)
+            assertEquals(SyncSide.LEFT, failure.sourceSide)
+            assertEquals(SyncSide.RIGHT, failure.targetSide)
+            assertEquals(403, failure.httpStatus)
+            assertEquals("recovery_required", failure.reason)
+            val diagnostic = JSONObject(failure.toJson())
+            assertEquals("LEFT", diagnostic.getString("failureSourceSide"))
+            assertEquals("RIGHT", diagnostic.getString("failureTargetSide"))
+            val formatted = SyncLogFormatter.formatAll(
+                RuntimeEnvironment.getApplication(),
+                listOf(SyncLog(1L, "FAILURE", failure.relativePath, failure.toJson()))
+            )
+            assertTrue(formatted.contains("Direction:"))
+            assertTrue(formatted.contains("Failing side unknown"))
+            assertTrue(fixture.right.listFiles()!!.any { it.name.startsWith(".materialfiles-sync-") })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun finalLeftOnlyMismatchIsReportedAsLeftRecheck() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("source.txt").writeText("source content")
+            var added = false
+            val callbacks = Callbacks().apply {
+                onLogAction = { event, _, details, _ ->
+                    val json = JSONObject(details)
+                    if (!added && event == "PHASE" && json.optString("stage") == "recheck_left" &&
+                        json.optString("state") == "started"
+                    ) {
+                        val lateFile = fixture.leftPath.resolve("late.txt")
+                        fixture.left.resolve("late.txt").writeText("outside change")
+                        fixture.refresh(lateFile)
+                        added = true
+                    }
+                }
+            }
+
+            val result = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, callbacks
+            )
+
+            assertTrue(added)
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertEquals("recheck_left", result.failure?.stage)
+            assertEquals(SyncSide.LEFT, result.failure?.side)
+            assertNull(result.failure?.sourceSide)
+            assertNull(result.failure?.targetSide)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun nestedReservedMarkerKeepsRecoveryStatusAndPathDiagnostic() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("nested/deeper").mkdirs()
+            fixture.left.resolve("nested/deeper/.materialfiles-sync-stale.stage").writeText("partial")
+
+            val result = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, Callbacks()
+            )
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("recovery_required", result.detail)
+            assertEquals("nested/deeper/.materialfiles-sync-stale.stage", result.failure?.relativePath)
+            assertEquals("recovery_required", result.failure?.reason)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun socketTimeoutIsDiagnosedWhileExplicitCancellationStaysPaused() {
+        val fixture = roots()
+        try {
+            val timedOut = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null,
+                Callbacks().apply { onCheckCancelledAction = { throw SocketTimeoutException("secret detail") } }
+            )
+            assertEquals(SyncStatus.ERROR, timedOut.status)
+            assertEquals("timeout", timedOut.failure?.reason)
+            assertEquals("validation", timedOut.failure?.stage)
+            assertFalse(timedOut.failure.toString().contains("secret detail"))
+
+            val cancelled = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null,
+                Callbacks().apply { onCheckCancelledAction = { throw CancellationException() } }
+            )
+            assertEquals(SyncStatus.PAUSED, cancelled.status)
+            assertEquals("cancelled", cancelled.detail)
+            assertNull(cancelled.failure)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun davSubdirectoryOfSavedRootIsAcceptedAndVaultAncestorsAreRejected() {
         val fixture = roots()
         try {
@@ -440,6 +597,7 @@ class SyncRunnerTest {
         var onProgressAction: ((SyncStatus, Int, Int, Long, Long) -> Unit)? = null
         var onCheckpointAction: ((Map<String, SyncEntry>) -> Unit)? = null
         var onCheckCancelledAction: (() -> Unit)? = null
+        var onLogAction: ((String, String, String, Boolean) -> Unit)? = null
 
         override fun checkCancelled() {
             onCheckCancelledAction?.invoke()
@@ -453,6 +611,10 @@ class SyncRunnerTest {
         }
 
         override fun onOperation(operation: SyncOperation) = Unit
+
+        override fun onLog(event: String, relativePath: String, details: String, flush: Boolean) {
+            onLogAction?.invoke(event, relativePath, details, flush)
+        }
 
         override fun onCheckpoint(baseline: Map<String, SyncEntry>) {
             checkpoints += baseline

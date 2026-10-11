@@ -4,8 +4,10 @@ package me.zhanghai.android.files.sync
 
 import android.system.OsConstants
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import java8.nio.file.DirectoryIteratorException
 import java8.nio.file.Files
 import java8.nio.file.LinkOption
@@ -69,7 +71,7 @@ object SyncScanner {
         return root
     }
 
-    fun scan(root: Path, callbacks: SyncCallbacks): Map<String, SyncEntry> {
+    fun scan(root: Path, callbacks: SyncCallbacks, side: SyncSide? = null): Map<String, SyncEntry> {
         val validatedRoot = validateRoot(root)
         val entries = LinkedHashMap<String, SyncEntry>()
         var bytesHashed = 0L
@@ -89,35 +91,49 @@ object SyncScanner {
                     callbacks.checkCancelled()
                     val child = iterator.next()
                     val name = nameOf(child)
-                    if (name == VAULT_MARKER || name == MASTER_KEY_MARKER) {
-                        throw IOException("Unsupported sync root")
-                    }
-                    if (name.startsWith(RESERVED_PREFIX)) throw SyncRecoveryException()
                     val relative = if (parent.isEmpty()) name else "$parent/$name"
-                    SyncPlanner.validateRelativePath(relative)
-                    val attributes = readAttributes(child)
-                    requireSafeAttributes(child, attributes)
-                    visited++
-                    if (visited > MAX_ENTRIES) throw IOException("Sync tree is too large")
-                    if (attributes.isDirectory) {
-                        putUnique(entries, relative, SyncEntry(directory = true))
-                        walk(child, relative, depth + 1)
-                    } else {
-                        val digest = hashFile(child, attributes, callbacks) { bytes ->
-                            bytesHashed += bytes
-                            callbacks.onProgress(
-                                SyncStatus.SCANNING, 0, 0, bytesHashed, 0
+                    try {
+                        if (name == VAULT_MARKER || name == MASTER_KEY_MARKER) {
+                            throw IOException("Unsupported sync root")
+                        }
+                        if (name.startsWith(RESERVED_PREFIX)) throw SyncRecoveryException()
+                        SyncPlanner.validateRelativePath(relative)
+                        val attributes = readAttributes(child)
+                        requireSafeAttributes(child, attributes)
+                        visited++
+                        if (visited > MAX_ENTRIES) throw IOException("Sync tree is too large")
+                        if (attributes.isDirectory) {
+                            putUnique(entries, relative, SyncEntry(directory = true))
+                            walk(child, relative, depth + 1)
+                        } else {
+                            val digest = hashFile(child, attributes, callbacks) { bytes ->
+                                bytesHashed += bytes
+                                callbacks.onProgress(
+                                    SyncStatus.SCANNING, 0, 0, bytesHashed, 0
+                                )
+                            }
+                            putUnique(
+                                entries,
+                                relative,
+                                SyncEntry(directory = false, size = attributes.size(), digest = digest)
                             )
                         }
-                        putUnique(
-                            entries,
-                            relative,
-                            SyncEntry(directory = false, size = attributes.size(), digest = digest)
-                        )
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (exception: InterruptedIOException) {
+                        throw exception
+                    } catch (exception: SyncPathFailure) {
+                        throw exception
+                    } catch (exception: Exception) {
+                        throw SyncPathFailure(side, relative, exception)
                     }
                 }
             } catch (e: DirectoryIteratorException) {
-                throw e.cause ?: e
+                val cause = e.cause ?: e
+                when (cause) {
+                    is CancellationException, is InterruptedIOException, is SyncPathFailure -> throw cause
+                    else -> throw SyncPathFailure(side, parent, cause)
+                }
             } finally {
                 stream.close()
             }

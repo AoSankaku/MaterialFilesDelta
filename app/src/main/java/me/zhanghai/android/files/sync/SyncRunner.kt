@@ -3,6 +3,7 @@
 package me.zhanghai.android.files.sync
 
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.URI
 import java.security.MessageDigest
 import java.util.UUID
@@ -28,12 +29,13 @@ import me.zhanghai.android.files.provider.sftp.isSftpPath
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
 
 /** Indicates reserved sync staging data needs manual recovery before another run. */
-class SyncRecoveryException : IOException("Sync recovery required")
+class SyncRecoveryException(cause: Throwable? = null) : IOException("Sync recovery required", cause)
 
-private class StaleSyncPlanException : IOException("Sync plan changed")
-private class SyncCallbackFailure(cause: Exception) : IOException("Sync callback failed", cause)
+internal class StaleSyncPlanException : IOException("Sync plan changed")
+internal class SyncCallbackFailure(cause: Exception) : IOException("Sync callback failed", cause)
 
 private object RecoveryCallbacks : SyncCallbacks {
+    override val loggingEnabled: Boolean get() = false
     override fun checkCancelled() = Unit
     override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) = Unit
     override fun onOperation(operation: SyncOperation) = Unit
@@ -41,6 +43,8 @@ private object RecoveryCallbacks : SyncCallbacks {
 }
 
 private class GuardedSyncCallbacks(private val delegate: SyncCallbacks) : SyncCallbacks {
+    override val loggingEnabled: Boolean get() = delegate.loggingEnabled
+
     override fun checkCancelled() = delegate.checkCancelled()
 
     override fun onProgress(
@@ -48,6 +52,15 @@ private class GuardedSyncCallbacks(private val delegate: SyncCallbacks) : SyncCa
     ) = invoke { delegate.onProgress(status, completed, total, bytes, totalBytes) }
 
     override fun onOperation(operation: SyncOperation) = invoke { delegate.onOperation(operation) }
+
+    override fun onOperation(operation: SyncOperation, elapsedMillis: Long) =
+        invoke { delegate.onOperation(operation, elapsedMillis) }
+
+    override fun onLog(event: String, relativePath: String, details: String, flush: Boolean) {
+        if (!loggingEnabled) return
+        // Diagnostic persistence is optional and must never change sync behavior.
+        runCatching { delegate.onLog(event, relativePath, details, flush) }
+    }
 
     override fun onCheckpoint(baseline: Map<String, SyncEntry>) =
         invoke { delegate.onCheckpoint(baseline) }
@@ -83,20 +96,61 @@ object SyncRunner {
     ): SyncRunResult {
         var workingBaseline = baseline.toMutableMap()
         var plan = EMPTY_PLAN
+        var stage = "validation"
+        var side: SyncSide? = SyncSide.LEFT
+        var relativePath = ""
+        var failureSourceSide: SyncSide? = null
+        var failureTargetSide: SyncSide? = null
         try {
             val safeCallbacks = GuardedSyncCallbacks(callbacks)
             safeCallbacks.checkCancelled()
+
+            fun phase(name: String, phaseSide: SyncSide? = null, state: String = "started") {
+                if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("PHASE", details = SyncLogData.encode(
+                    "stage" to name, "side" to phaseSide?.name, "state" to state
+                ), flush = true)
+            }
+
+            phase(stage, side)
             val leftRoot = SyncScanner.validateRoot(left)
+            side = SyncSide.RIGHT
             val rightRoot = SyncScanner.validateRoot(right)
             if (overlap(leftRoot, rightRoot)) throw IOException("Sync roots overlap")
+            side = null
+            phase("validation", state = "complete")
 
-            val leftSnapshot = SyncScanner.scan(leftRoot, safeCallbacks)
-            val rightSnapshot = SyncScanner.scan(rightRoot, safeCallbacks)
+            stage = "scan_left"
+            side = SyncSide.LEFT
+            phase(stage, side)
+            val leftSnapshot = SyncScanner.scan(leftRoot, safeCallbacks, side)
+            if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("SNAPSHOT", details = SyncLogData.encode(
+                "stage" to stage, "side" to side?.name, "folders" to leftSnapshot.values.count { it.directory },
+                "files" to leftSnapshot.values.count { !it.directory }, "bytes" to snapshotBytes(leftSnapshot)
+            ), flush = true)
+
+            stage = "scan_right"
+            side = SyncSide.RIGHT
+            phase(stage, side)
+            val rightSnapshot = SyncScanner.scan(rightRoot, safeCallbacks, side)
+            if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("SNAPSHOT", details = SyncLogData.encode(
+                "stage" to stage, "side" to side?.name, "folders" to rightSnapshot.values.count { it.directory },
+                "files" to rightSnapshot.values.count { !it.directory }, "bytes" to snapshotBytes(rightSnapshot)
+            ), flush = true)
+
             safeCallbacks.checkCancelled()
+            stage = "planning"
+            side = null
+            phase(stage)
             plan = SyncPlanner.plan(
                 mode, leftSnapshot, rightSnapshot, baseline,
                 identity = "${leftRoot.toUri()}\u0000${rightRoot.toUri()}"
             )
+            if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("PLAN", details = SyncLogData.encode(
+                "copy" to plan.operations.count { it.kind == SyncOperationKind.COPY },
+                "directories" to plan.operations.count { it.kind == SyncOperationKind.CREATE_DIRECTORY },
+                "delete" to plan.operations.count { it.kind == SyncOperationKind.DELETE },
+                "conflicts" to plan.conflicts.size
+            ), flush = true)
             if (plan.conflicts.isNotEmpty()) {
                 return SyncRunResult(SyncStatus.CONFLICT, workingBaseline, plan, "conflict")
             }
@@ -114,14 +168,22 @@ object SyncRunner {
                 .sumOf { it.expectedSource?.size ?: 0L }
             var copiedBytes = 0L
             safeCallbacks.onProgress(SyncStatus.SYNCING, 0, plan.operations.size, 0, totalBytes)
+            stage = "applying"
+            side = null
+            phase(stage)
             val roots = mapOf(SyncSide.LEFT to leftRoot, SyncSide.RIGHT to rightRoot)
             val expectedLeft = leftSnapshot.toMutableMap()
             val expectedRight = rightSnapshot.toMutableMap()
 
             for ((index, operation) in plan.operations.withIndex()) {
                 safeCallbacks.checkCancelled()
+                failureSourceSide = operation.sourceSide
+                failureTargetSide = operation.side.takeIf { operation.sourceSide != null }
+                side = operation.side.takeIf { operation.sourceSide == null }
+                relativePath = operation.relativePath
                 val targetRoot = roots.getValue(operation.side)
                 val sourceRoot = operation.sourceSide?.let(roots::getValue)
+                val operationStartedNanos = if (safeCallbacks.loggingEnabled) System.nanoTime() else 0L
                 executeOperation(
                     operation, targetRoot, sourceRoot, safeCallbacks, totalBytes,
                     completedOperations = index,
@@ -140,7 +202,9 @@ object SyncRunner {
                         snapshotFor(operation.side, expectedLeft, expectedRight).remove(operation.relativePath)
                     }
                 }
-                safeCallbacks.onOperation(operation)
+                val operationElapsed = if (operationStartedNanos == 0L) 0L
+                    else (System.nanoTime() - operationStartedNanos) / 1_000_000
+                safeCallbacks.onOperation(operation, operationElapsed)
                 safeCallbacks.onCheckpoint(workingBaseline.toMap())
                 safeCallbacks.onProgress(
                     SyncStatus.SYNCING, index + 1, plan.operations.size, copiedBytes, totalBytes
@@ -148,10 +212,32 @@ object SyncRunner {
             }
 
             safeCallbacks.checkCancelled()
-            val finalLeft = SyncScanner.scan(leftRoot, safeCallbacks)
-            val finalRight = SyncScanner.scan(rightRoot, safeCallbacks)
-            if (finalLeft != expectedLeft || finalRight != expectedRight) {
-                return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "plan_changed")
+            failureSourceSide = null
+            failureTargetSide = null
+            relativePath = ""
+            stage = "recheck_left"
+            side = SyncSide.LEFT
+            phase(stage, side)
+            val finalLeft = SyncScanner.scan(leftRoot, safeCallbacks, side)
+            stage = "recheck_right"
+            side = SyncSide.RIGHT
+            phase(stage, side)
+            val finalRight = SyncScanner.scan(rightRoot, safeCallbacks, side)
+            val leftChanged = finalLeft != expectedLeft
+            val rightChanged = finalRight != expectedRight
+            if (leftChanged || rightChanged) {
+                stage = when {
+                    leftChanged && !rightChanged -> "recheck_left"
+                    rightChanged && !leftChanged -> "recheck_right"
+                    else -> "recheck"
+                }
+                side = when {
+                    leftChanged && !rightChanged -> SyncSide.LEFT
+                    rightChanged && !leftChanged -> SyncSide.RIGHT
+                    else -> null
+                }
+                val failure = SyncFailureDiagnostic.from(IOException("Sync plan changed"), stage, side, "")
+                return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "plan_changed", failure)
             }
             val finalBaseline = finalLeft.keys.intersect(finalRight.keys).asSequence()
                 .filter { finalLeft[it] == finalRight[it] }
@@ -164,16 +250,48 @@ object SyncRunner {
             return SyncRunResult(SyncStatus.COMPLETE, finalBaseline, plan)
         } catch (_: CancellationException) {
             return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "cancelled")
-        } catch (_: SyncCallbackFailure) {
-            return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "callback_error")
-        } catch (_: SyncRecoveryException) {
-            return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "recovery_required")
-        } catch (_: StaleSyncPlanException) {
-            return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "plan_changed")
-        } catch (_: Exception) {
-            return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "io_error")
+        } catch (exception: SyncCallbackFailure) {
+            return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "callback_error",
+                SyncFailureDiagnostic.from(exception.cause ?: exception, stage, side, relativePath,
+                    failureSourceSide, failureTargetSide))
+        } catch (exception: SyncRecoveryException) {
+            return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "recovery_required",
+                SyncFailureDiagnostic.from(exception, stage, side, relativePath,
+                    failureSourceSide, failureTargetSide))
+        } catch (exception: StaleSyncPlanException) {
+            return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "plan_changed",
+                SyncFailureDiagnostic.from(exception, stage, side, relativePath,
+                    failureSourceSide, failureTargetSide))
+        } catch (exception: SyncPathFailure) {
+            val failureSide = exception.side ?: side
+            val failurePath = exception.relativePath.ifBlank { relativePath }
+            when (val cause = exception.unwrapSyncPathFailure()) {
+                is CancellationException -> return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "cancelled")
+                is SyncRecoveryException -> return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan,
+                    "recovery_required", SyncFailureDiagnostic.from(exception, stage, failureSide, failurePath,
+                        failureSourceSide, failureTargetSide))
+                is StaleSyncPlanException -> return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan,
+                    "plan_changed", SyncFailureDiagnostic.from(exception, stage, failureSide, failurePath,
+                        failureSourceSide, failureTargetSide))
+                is SyncCallbackFailure -> return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan,
+                    "callback_error", SyncFailureDiagnostic.from(cause.cause ?: cause, stage, failureSide, failurePath,
+                        failureSourceSide, failureTargetSide))
+                else -> return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "io_error",
+                    SyncFailureDiagnostic.from(exception, stage, failureSide, failurePath,
+                        failureSourceSide, failureTargetSide))
+            }
+        } catch (exception: Exception) {
+            val failure = SyncFailureDiagnostic.from(exception, stage, side, relativePath,
+                failureSourceSide, failureTargetSide)
+            return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "io_error", failure)
         }
     }
+
+    private fun snapshotBytes(entries: Map<String, SyncEntry>): Long = entries.values.asSequence()
+        .filterNot { it.directory }
+        .fold(0L) { total, entry ->
+            if (Long.MAX_VALUE - total < entry.size) Long.MAX_VALUE else total + entry.size
+        }
 
     private fun snapshotFor(
         side: SyncSide,
@@ -295,8 +413,8 @@ object SyncRunner {
                 backupCreated = true
                 try {
                     verifyEntry(backup, expectedTarget, callbacks)
-                } catch (_: Exception) {
-                    throw SyncRecoveryException()
+                } catch (exception: Exception) {
+                    throw SyncRecoveryException(exception)
                 }
             }
 
@@ -310,16 +428,16 @@ object SyncRunner {
 
             try {
                 verifyEntry(target, expectedSource, callbacks)
-            } catch (_: Exception) {
-                throw SyncRecoveryException()
+            } catch (exception: Exception) {
+                throw SyncRecoveryException(exception)
             }
 
             if (backupCreated) {
                 try {
                     verifyEntry(backup, expectedTarget!!, callbacks)
                     backup.delete()
-                } catch (_: Exception) {
-                    throw SyncRecoveryException()
+                } catch (exception: Exception) {
+                    throw SyncRecoveryException(exception)
                 }
             }
         } catch (e: CancellationException) {
@@ -329,7 +447,7 @@ object SyncRunner {
         } catch (e: Exception) {
             // A stage file is intentionally retained after an ambiguous transfer failure. The
             // next scan will pause instead of accidentally syncing that recovery artifact.
-            if (stageCreated) throw SyncRecoveryException()
+            if (stageCreated) throw SyncRecoveryException(e)
             throw e
         }
     }

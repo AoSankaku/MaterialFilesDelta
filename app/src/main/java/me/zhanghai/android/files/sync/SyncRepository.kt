@@ -15,8 +15,22 @@ internal class SyncRepository(context: Context) {
     ).apply {
         execSQL("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, config TEXT NOT NULL, state TEXT NOT NULL)")
         execSQL("CREATE TABLE IF NOT EXISTS baseline (task_id TEXT NOT NULL, path TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task_id,path))")
-        execSQL("CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, time INTEGER NOT NULL, event TEXT NOT NULL, path TEXT NOT NULL)")
         execSQL("CREATE TABLE IF NOT EXISTS options (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+    }
+
+    private var logsAvailable = true
+
+    init {
+        try {
+            database.execSQL("CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, time INTEGER NOT NULL, event TEXT NOT NULL, path TEXT NOT NULL, details TEXT NOT NULL DEFAULT '')")
+            migrateLogDetails()
+            database.execSQL("CREATE INDEX IF NOT EXISTS logs_task_id_id ON logs(task_id,id)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS logs_time ON logs(time)")
+            pruneLogs()
+        } catch (_: SQLiteException) {
+            // Optional history must not prevent task configuration or checkpoints from opening.
+            logsAvailable = false
+        }
     }
 
     @Synchronized fun list(): List<SyncRecord> = database.rawQuery(
@@ -79,7 +93,13 @@ internal class SyncRepository(context: Context) {
         database.beginTransaction()
         try {
             database.delete("baseline", "task_id=?", arrayOf(id))
-            database.delete("logs", "task_id=?", arrayOf(id))
+            if (logsAvailable) {
+                try {
+                    database.delete("logs", "task_id=?", arrayOf(id))
+                } catch (_: SQLiteException) {
+                    logsAvailable = false
+                }
+            }
             database.delete("tasks", "id=?", arrayOf(id))
             database.setTransactionSuccessful()
         } finally {
@@ -87,25 +107,56 @@ internal class SyncRepository(context: Context) {
         }
     }
 
-    @Synchronized fun appendLog(id: String, event: String, path: String = "") {
-        database.insertOrThrow("logs", null, ContentValues().apply {
-            put("task_id", id)
-            put("time", System.currentTimeMillis())
-            put("event", event)
-            put("path", path)
-        })
-        // Bound both disk use and UI reads, independently for each task.
-        database.execSQL("DELETE FROM logs WHERE task_id=? AND id NOT IN (SELECT id FROM logs WHERE task_id=? ORDER BY id DESC LIMIT 500)", arrayOf(id, id))
+    @Synchronized fun appendLog(id: String, event: String, path: String = "", details: String = "") =
+        appendLogs(id, listOf(SyncLog(System.currentTimeMillis(), event, path, details)))
+
+    @Synchronized fun appendLogs(id: String, logs: List<SyncLog>) {
+        if (logs.isEmpty() || !logsAvailable) return
+        try {
+            database.beginTransaction()
+            try {
+                for (log in logs) {
+                    database.insertOrThrow("logs", null, ContentValues().apply {
+                        put("task_id", id)
+                        put("time", log.timeMillis)
+                        put("event", SyncLogData.truncateUtf8(log.event, MAX_LOG_EVENT_BYTES))
+                        put("path", SyncLogData.truncateUtf8(log.relativePath, MAX_LOG_PATH_BYTES))
+                        put("details", SyncLogData.boundedJson(log.details, MAX_LOG_DETAILS_BYTES))
+                    })
+                }
+                pruneLogs(id)
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+        } catch (_: SQLiteException) {
+            logsAvailable = false
+        }
     }
 
-    @Synchronized fun logs(id: String): List<SyncLog> = database.rawQuery(
-        "SELECT time,event,path FROM logs WHERE task_id=? ORDER BY id DESC LIMIT 500", arrayOf(id)
-    ).use {
-        buildList { while (it.moveToNext()) add(SyncLog(it.getLong(0), it.getString(1), it.getString(2))) }
+    @Synchronized fun logs(id: String): List<SyncLog> {
+        if (!logsAvailable) return emptyList()
+        return try {
+            database.rawQuery(
+                "SELECT time,event,path,details FROM logs WHERE task_id=? ORDER BY id DESC LIMIT $MAX_LOGS_PER_TASK", arrayOf(id)
+            ).use {
+                buildList {
+                    while (it.moveToNext()) add(SyncLog(it.getLong(0), it.getString(1), it.getString(2), it.getString(3)))
+                }
+            }
+        } catch (_: SQLiteException) {
+            logsAvailable = false
+            emptyList()
+        }
     }
 
     @Synchronized fun clearLogs(id: String) {
-        database.delete("logs", "task_id=?", arrayOf(id))
+        if (!logsAvailable) return
+        try {
+            database.delete("logs", "task_id=?", arrayOf(id))
+        } catch (_: SQLiteException) {
+            logsAvailable = false
+        }
     }
 
     @Synchronized fun close() = database.close()
@@ -146,6 +197,40 @@ internal class SyncRepository(context: Context) {
                 if (record.task.logEnabled) appendLog(record.task.id, "INTERRUPTED")
             }
         }
+    }
+
+    private fun migrateLogDetails() {
+        val hasDetails = database.rawQuery("PRAGMA table_info(logs)", null).use { cursor ->
+            val nameColumn = cursor.getColumnIndexOrThrow("name")
+            var found = false
+            while (cursor.moveToNext()) if (cursor.getString(nameColumn) == "details") found = true
+            found
+        }
+        if (!hasDetails) database.execSQL("ALTER TABLE logs ADD COLUMN details TEXT NOT NULL DEFAULT ''")
+    }
+
+    private fun pruneLogs(taskId: String? = null) {
+        val cutoff = System.currentTimeMillis() - MAX_LOG_AGE_MILLIS
+        database.delete("logs", "time<?", arrayOf(cutoff.toString()))
+        if (taskId != null) {
+            database.execSQL(
+                "DELETE FROM logs WHERE task_id=? AND id NOT IN (SELECT id FROM logs WHERE task_id=? ORDER BY id DESC LIMIT $MAX_LOGS_PER_TASK)",
+                arrayOf(taskId, taskId)
+            )
+        } else {
+            val taskIds = database.rawQuery("SELECT DISTINCT task_id FROM logs", null).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+            for (id in taskIds) pruneTaskLogs(id)
+        }
+        database.execSQL("DELETE FROM logs WHERE id NOT IN (SELECT id FROM logs ORDER BY id DESC LIMIT $MAX_LOGS_TOTAL)")
+    }
+
+    private fun pruneTaskLogs(taskId: String) {
+        database.execSQL(
+            "DELETE FROM logs WHERE task_id=? AND id NOT IN (SELECT id FROM logs WHERE task_id=? ORDER BY id DESC LIMIT $MAX_LOGS_PER_TASK)",
+            arrayOf(taskId, taskId)
+        )
     }
 
     private fun encodeTask(task: SyncTask) = JSONObject().apply {
@@ -194,6 +279,12 @@ internal class SyncRepository(context: Context) {
         if (!has(name) || isNull(name)) null else getBoolean(name)
 
     private companion object {
+        const val MAX_LOGS_PER_TASK = 500
+        const val MAX_LOGS_TOTAL = 2000
+        const val MAX_LOG_AGE_MILLIS = 30L * 24 * 60 * 60 * 1000
+        const val MAX_LOG_EVENT_BYTES = 64
+        const val MAX_LOG_PATH_BYTES = 1024
+        const val MAX_LOG_DETAILS_BYTES = 1536
         const val OPTION_BACKGROUND = "background"
         const val OPTION_BLOCK_MOBILE_TWO_WAY = "block_mobile_two_way"
         const val OPTION_BANDWIDTH_LIMIT_MBPS = "bandwidth_limit_mbps"

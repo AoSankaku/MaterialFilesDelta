@@ -62,12 +62,20 @@ data class SyncRecord(
     val conflicts: List<String> = emptyList()
 )
 
-data class SyncLog(val timeMillis: Long, val event: String, val relativePath: String)
+data class SyncLog(
+    val timeMillis: Long,
+    val event: String,
+    val relativePath: String,
+    val details: String = ""
+)
 
 interface SyncCallbacks {
     fun checkCancelled()
     fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long)
     fun onOperation(operation: SyncOperation)
+    fun onOperation(operation: SyncOperation, elapsedMillis: Long) = onOperation(operation)
+    val loggingEnabled: Boolean get() = true
+    fun onLog(event: String, relativePath: String = "", details: String = "", flush: Boolean = false) = Unit
     /** Called after each completed operation, so interrupted runs retain their history. */
     fun onCheckpoint(baseline: Map<String, SyncEntry>)
 }
@@ -76,5 +84,6 @@ data class SyncRunResult(
     val status: SyncStatus,
     val baseline: Map<String, SyncEntry>,
     val plan: SyncPlan,
-    val detail: String = ""
+    val detail: String = "",
+    val failure: SyncFailureDiagnostic? = null
 )

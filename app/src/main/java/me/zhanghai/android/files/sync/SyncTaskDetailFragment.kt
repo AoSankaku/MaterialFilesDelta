@@ -7,6 +7,8 @@ package me.zhanghai.android.files.sync
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -31,7 +33,6 @@ import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java8.nio.file.Paths
 import java.net.URI
-import java.text.DateFormat as JavaDateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -486,18 +487,14 @@ class SyncTaskDetailFragment : Fragment() {
 
     private fun showLogs() {
         viewLifecycleOwner.lifecycleScope.launch {
-            val logs = withContext(Dispatchers.IO) {
-                runCatching { SyncManager.logs(taskId) }.getOrDefault(emptyList())
+            val context = requireContext()
+            val emptyText = context.getString(R.string.sync_logs_empty)
+            val text = withContext(Dispatchers.IO) {
+                SyncManager.flushLogs(taskId)
+                val logs = runCatching { SyncManager.logs(taskId) }.getOrDefault(emptyList())
+                if (logs.isEmpty()) emptyText else SyncLogFormatter.formatAll(context, logs)
             }
             if (!isAdded) return@launch
-            val text = if (logs.isEmpty()) getString(R.string.sync_logs_empty) else logs
-                .asReversed()
-                .joinToString("\n\n") { log ->
-                    val time = JavaDateFormat.getDateTimeInstance().format(Date(log.timeMillis))
-                    val event = getString(logEventMessage(log.event))
-                    val detail = log.relativePath.takeIf(String::isNotBlank)?.let { "\n$it" }.orEmpty()
-                    getString(R.string.sync_log_entry, time, event) + detail
-                }
             val scroll = ScrollView(requireContext()).apply {
                 addView(TextView(context).apply {
                     this.text = text
@@ -513,11 +510,14 @@ class SyncTaskDetailFragment : Fragment() {
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.sync_logs_title)
                 .setView(scroll)
+                .setNegativeButton(R.string.sync_copy_logs, null)
                 .setNeutralButton(R.string.sync_clear_logs, null)
                 .setPositiveButton(android.R.string.ok, null)
                 .create()
                 .also { dialog ->
                     dialog.setOnShowListener {
+                        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEGATIVE)
+                            .setOnClickListener { copyLogs(text) }
                         dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)
                             .setOnClickListener { confirmClearLogs(dialog) }
                     }
@@ -530,27 +530,26 @@ class SyncTaskDetailFragment : Fragment() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.sync_clear_logs_title)
             .setPositiveButton(R.string.sync_clear_logs) { _, _ ->
-                SyncManager.clearLogs(taskId)
-                logsDialog.dismiss()
-                showLogs()
+                viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { SyncManager.clearLogs(taskId) }
+                    logsDialog.dismiss()
+                    showLogs()
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()
     }
 
-    private fun logEventMessage(event: String): Int = when (event) {
-        "STARTED" -> R.string.sync_log_run_started
-        "COMPLETE" -> R.string.sync_log_run_complete
-        "PAUSED", "INTERRUPTED" -> R.string.sync_log_run_paused
-        "CONFLICT" -> R.string.sync_log_run_conflict
-        "DELETION_REVIEW" -> R.string.sync_log_deletion_review
-        "ERROR" -> R.string.sync_log_run_error
-        "RECOVERY_REQUIRED" -> R.string.sync_log_recovery_required
-        "MOBILE_DATA_BLOCKED" -> R.string.sync_log_mobile_data_blocked
-        "COPY_LEFT", "COPY_RIGHT" -> R.string.sync_log_copy
-        "CREATE_DIRECTORY_LEFT", "CREATE_DIRECTORY_RIGHT" -> R.string.sync_log_create_directory
-        "DELETE_LEFT", "DELETE_RIGHT" -> R.string.sync_log_delete
-        else -> R.string.sync_log_unknown
+    private fun copyLogs(text: String) {
+        val truncated = text.length > MAX_LOG_COPY_CHARACTERS
+        val copiedText = if (truncated) {
+            val notice = getString(R.string.sync_logs_copy_truncated)
+            notice + "\n\n" + text.takeLast((MAX_LOG_COPY_CHARACTERS - notice.length - 2).coerceAtLeast(0))
+        } else text
+        requireContext().getSystemService(ClipboardManager::class.java).setPrimaryClip(
+            ClipData.newPlainText(getString(R.string.sync_logs_title), copiedText)
+        )
+        showToast(if (truncated) R.string.sync_logs_copy_truncated else R.string.sync_logs_copied)
     }
 
     private fun requestNotificationsOrShowSettings(backgroundOptIn: Boolean) {
@@ -711,6 +710,7 @@ class SyncTaskDetailFragment : Fragment() {
     }
 
     companion object {
+        private const val MAX_LOG_COPY_CHARACTERS = 100_000
         private const val ARG_TASK_ID = "sync.taskId"
         private const val STATE_HAS_PENDING_BACKGROUND_OVERRIDE = "sync.pendingBackgroundOverrideSet"
         private const val STATE_PENDING_BACKGROUND_OVERRIDE = "sync.pendingBackgroundOverride"

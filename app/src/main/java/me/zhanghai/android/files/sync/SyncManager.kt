@@ -17,9 +17,12 @@ import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.provider.common.NetworkTransferContext
 import java.io.InterruptedIOException
+import java.io.IOException
 import java.io.File
 import java.net.URI
+import org.json.JSONObject
 import java.util.UUID
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
@@ -117,7 +120,7 @@ object SyncManager {
 
     fun setTaskEnabled(id: String, enabled: Boolean) {
         synchronized(lock) {
-            if (!enabled) cancelLocked(id)
+            if (!enabled) cancelLocked(id, "task_disabled")
             mutateLocked(id) {
                 // Enabling a task must not silently grant a deletion approval or resolve a conflict.
                 val status = if (!enabled) SyncStatus.PAUSED
@@ -139,7 +142,10 @@ object SyncManager {
             if (effectiveBackground && !notificationsAllowed(context)) return false
             oldOverride = record.task.backgroundEnabledOverride
             mutateLocked(id) { it.copy(task = task) }
-            if (!effectiveBackground) runs[id]?.takeIf { !it.manual }?.cancel(retryAllowed = true)
+            if (!effectiveBackground) runs[id]?.takeIf { !it.manual }?.let {
+                it.stopReason = "scheduled_cancelled"
+                it.cancel(retryAllowed = true)
+            }
         }
         if (!reschedule(context) && effectiveBackground) {
             synchronized(lock) {
@@ -151,12 +157,18 @@ object SyncManager {
     }
 
     fun setLogging(id: String, enabled: Boolean) {
-        synchronized(lock) { mutateLocked(id) { it.copy(task = it.task.copy(logEnabled = enabled)) } }
+        synchronized(lock) {
+            mutateLocked(id) { it.copy(task = it.task.copy(logEnabled = enabled)) }
+            if (!enabled) runs[id]?.let { run ->
+                run.logBuffer?.discard()
+            }
+        }
     }
 
     fun deleteTask(id: String) {
         synchronized(lock) {
-            cancelLocked(id)
+            cancelLocked(id, "task_deleted")
+            runs[id]?.let { run -> run.logBuffer?.discard(); run.logBuffer = null }
             repository.remove(id)
             publishLocked()
         }
@@ -167,9 +179,10 @@ object SyncManager {
 
     fun pause(id: String) {
         synchronized(lock) {
-            cancelLocked(id)
+            runs[id]?.stopReason = "user_pause"
+            cancelLocked(id, "user_pause")
             mutateLocked(id) { it.copy(status = SyncStatus.PAUSED) }
-            logLocked(id, "PAUSED")
+            if (id !in runs) logLocked(id, "PAUSED", details = SyncLogData.encode("reason" to "user_pause"))
         }
     }
 
@@ -179,14 +192,26 @@ object SyncManager {
         val run = runs[id] ?: return@synchronized false
         val record = currentRecordLocked(id) ?: return@synchronized false
         if (record.status !in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)) return@synchronized false
+        run.stopReason = "notification_pause"
         run.cancel()
         mutateLocked(id) { it.copy(status = SyncStatus.PAUSED, detail = "pausing") }
-        logLocked(id, "PAUSED")
         true
     }
 
     fun logs(id: String): List<SyncLog> = synchronized(lock) { repository.logs(id) }
-    fun clearLogs(id: String) = synchronized(lock) { repository.clearLogs(id) }
+    fun flushLogs(id: String) = synchronized(lock) {
+        val run = runs[id] ?: return@synchronized
+        if (!loggingEnabledLocked(id)) discardRunLogLocked(run)
+        else flushRunLogLocked(run)
+    }
+    fun clearLogs(id: String) = synchronized(lock) {
+        try {
+            repository.clearLogs(id)
+        } catch (_: Exception) {
+            // Log storage is optional; a logging failure must not affect a sync run.
+        }
+        runs[id]?.logBuffer?.discard()
+    }
 
     fun notificationsAllowed(context: Context): Boolean =
         NotificationManagerCompat.from(context).areNotificationsEnabled() && SyncNotifications.channelsAllowed(context) &&
@@ -200,7 +225,10 @@ object SyncManager {
             publishSettingsLocked()
             if (!enabled) runs.values.filter { !it.manual }.forEach { run ->
                 currentTaskLocked(run.id)?.let { task ->
-                    if (SyncSchedulePolicy.shouldCancelScheduledRun(task, enabled)) run.cancel(retryAllowed = true)
+                    if (SyncSchedulePolicy.shouldCancelScheduledRun(task, enabled)) {
+                        run.stopReason = "scheduled_cancelled"
+                        run.cancel(retryAllowed = true)
+                    }
                 }
             }
         }
@@ -247,11 +275,19 @@ object SyncManager {
     }
 
     internal fun cancelScheduled(ids: List<String>) {
-        synchronized(lock) { ids.forEach { id -> runs[id]?.takeIf { !it.manual }?.cancel(retryAllowed = true) } }
+        synchronized(lock) {
+            ids.forEach { id -> runs[id]?.takeIf { !it.manual }?.let {
+                it.stopReason = "scheduled_cancelled"
+                it.cancel(retryAllowed = true)
+            } }
+        }
     }
 
     internal fun cancelManual() {
-        synchronized(lock) { runs.values.filter { it.manual }.forEach { it.cancel() } }
+        synchronized(lock) { runs.values.filter { it.manual }.forEach {
+            if (it.stopReason == null) it.stopReason = "service_stopped"
+            it.cancel()
+        } }
     }
 
     private fun enqueue(id: String, manual: Boolean, approval: String?, onFinished: () -> Unit,
@@ -290,6 +326,9 @@ object SyncManager {
         var recoveryRequired = false
         var networkWatch: AutoCloseable? = null
         val callbacks = object : SyncCallbacks {
+            override val loggingEnabled: Boolean
+                get() = synchronized(lock) { loggingEnabledLocked(run.id) }
+
             override fun checkCancelled() {
                 if (run.cancelled.get() || Thread.currentThread().isInterrupted) throw InterruptedIOException()
                 val currentTask = currentTask(run.id) ?: record.task
@@ -302,6 +341,12 @@ object SyncManager {
             }
             override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) {
                 checkCancelled()
+                if (status != SyncStatus.SCANNING) {
+                    run.progressCompleted = completed
+                    run.progressTotal = total
+                    run.bytes = bytes
+                    run.totalBytes = totalBytes
+                }
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastProgress < 250 && (total == 0 || completed != total)) return
                 lastProgress = now
@@ -312,8 +357,28 @@ object SyncManager {
                 }
                 if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
             }
-            override fun onOperation(operation: SyncOperation) {
-                synchronized(lock) { logLocked(run.id, "${operation.kind.name}_${operation.side.name}", operation.relativePath) }
+            override fun onOperation(operation: SyncOperation) = onOperation(operation, 0)
+            override fun onOperation(operation: SyncOperation, elapsedMillis: Long) {
+                synchronized(lock) {
+                    run.completedOperations++
+                    if (loggingEnabledLocked(run.id)) {
+                        appendOperationLogLocked(run, operation, elapsedMillis)
+                    }
+                }
+            }
+            override fun onLog(event: String, relativePath: String, details: String, flush: Boolean) {
+                synchronized(lock) {
+                    if (loggingEnabledLocked(run.id)) {
+                        if (relativePath.isNotBlank()) run.currentPath = relativePath
+                        val json = SyncLogData.parse(details)
+                        if (event == "PHASE" || event == "SNAPSHOT") {
+                            run.currentStage = json?.optString("stage")?.takeIf(String::isNotBlank) ?: run.currentStage
+                            run.currentSide = json?.optString("side")?.takeIf(String::isNotBlank)
+                                ?.let { runCatching { SyncSide.valueOf(it) }.getOrNull() }
+                        }
+                        appendRunLogLocked(run, event, relativePath, details, flush = flush)
+                    } else discardRunLogLocked(run)
+                }
             }
             override fun onCheckpoint(nextBaseline: Map<String, SyncEntry>) {
                 synchronized(lock) {
@@ -327,6 +392,8 @@ object SyncManager {
             }
         }
         try {
+            run.startedAtMillis = System.currentTimeMillis()
+            run.startedNanos = System.nanoTime()
             if (record.task.mode == SyncMode.TWO_WAY && SyncNetworkPolicy.usesRemoteStorage(record.task)) {
                 networkWatch = SyncNetworkPolicy.watch(application) {
                     synchronized(lock) {
@@ -343,7 +410,10 @@ object SyncManager {
                 callbacks.checkCancelled()
                 // Queued tasks that lose their execution window have not actually run.
                 mutateLocked(run.id) { it.copy(lastRunMillis = System.currentTimeMillis()) }
-                logLocked(run.id, "STARTED")
+                appendRunLogLocked(run, "STARTED", details = SyncLogData.encode(
+                    "trigger" to if (run.manual) "manual" else "scheduled",
+                    "mode" to record.task.mode.name
+                ), flush = true)
             }
             // Root validation can wait on a remote server before the scanner reports progress.
             if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
@@ -357,6 +427,19 @@ object SyncManager {
             synchronized(lock) {
                 if (run.cancelled.get()) throw InterruptedIOException()
                 val networkDeferred = run.mobileDataBlocked && SyncNetworkPolicy.canDeferResult(result)
+                run.progressTotal = result.plan.operations.size
+                run.failure = result.failure
+                run.terminalEvent = if (networkDeferred) "MOBILE_DATA_BLOCKED" else result.status.name
+                run.terminalReason = if (networkDeferred) "mobile_data" else result.detail.ifBlank {
+                    when (result.status) {
+                        SyncStatus.COMPLETE -> "completed"
+                        SyncStatus.CONFLICT -> "conflict"
+                        SyncStatus.DELETION_REVIEW -> "deletion_review"
+                        SyncStatus.PAUSED -> "interrupted"
+                        SyncStatus.ERROR -> "error"
+                        else -> result.status.name.lowercase(Locale.ROOT)
+                    }
+                }
                 mutateLocked(run.id) { it.copy(status = if (networkDeferred) SyncStatus.IDLE else result.status,
                     detail = if (networkDeferred) "mobile_data" else result.detail,
                     lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis,
@@ -366,28 +449,36 @@ object SyncManager {
                             .map { op -> "${op.side.name}: ${op.relativePath}" } else emptyList(),
                     pendingPlanFingerprint = if (result.status == SyncStatus.DELETION_REVIEW) result.plan.fingerprint else null,
                     conflicts = result.plan.conflicts) }
-                logLocked(run.id, if (recoveryRequired) "RECOVERY_REQUIRED" else if (networkDeferred)
-                    "MOBILE_DATA_BLOCKED" else result.status.name)
             }
             SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
         } catch (_: InterruptedIOException) {
             synchronized(lock) {
                 val networkDeferred = run.mobileDataBlocked && !run.cancelled.get() && !recoveryRequired
+                run.terminalEvent = if (recoveryRequired) "RECOVERY_REQUIRED" else if (networkDeferred)
+                    "MOBILE_DATA_BLOCKED" else "INTERRUPTED"
+                run.terminalReason = run.stopReason ?: when {
+                    recoveryRequired -> "recovery_required"
+                    networkDeferred -> "mobile_data"
+                    else -> "interrupted"
+                }
                 mutateLocked(run.id) { it.copy(status = if (networkDeferred || (!recoveryRequired && run.retryAllowed && it.task.enabled))
                     SyncStatus.IDLE else SyncStatus.PAUSED, detail = if (recoveryRequired) "recovery_required"
                     else if (networkDeferred) "mobile_data" else "interrupted",
                     lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis) }
-                logLocked(run.id, if (recoveryRequired) "RECOVERY_REQUIRED" else if (networkDeferred)
-                    "MOBILE_DATA_BLOCKED" else "INTERRUPTED")
             }
             if (recoveryRequired) SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
-        } catch (_: Exception) {
+        } catch (exception: Exception) {
             synchronized(lock) {
+                run.terminalEvent = if (recoveryRequired) "RECOVERY_REQUIRED" else if (run.cancelled.get())
+                    "INTERRUPTED" else "ERROR"
+                run.terminalReason = run.stopReason ?: if (recoveryRequired) "recovery_required" else
+                    if (run.cancelled.get()) "interrupted" else "error"
+                run.failure = SyncFailureDiagnostic.from(exception, run.currentStage,
+                    run.currentSide, run.currentPath)
                 mutateLocked(run.id) { it.copy(status = if (recoveryRequired) SyncStatus.PAUSED else if (run.cancelled.get()) {
                     if (run.retryAllowed && it.task.enabled) SyncStatus.IDLE else SyncStatus.PAUSED
                 } else SyncStatus.ERROR,
                     detail = if (recoveryRequired) "recovery_required" else "io_error") }
-                logLocked(run.id, if (recoveryRequired) "RECOVERY_REQUIRED" else if (run.cancelled.get()) "INTERRUPTED" else "ERROR")
             }
             SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
         } finally {
@@ -396,6 +487,7 @@ object SyncManager {
             synchronized(lock) {
                 run.runnerThread = null
                 runs.remove(run.id)
+                finishRunLogLocked(run)
                 SyncNotifications.attention(application, records.value.find { it.task.id == run.id }, allowResume = true)
                 // Serialize retirement with callbacks: an old watch must not interrupt the next run.
                 Thread.interrupted()
@@ -404,7 +496,12 @@ object SyncManager {
         }
     }
 
-    private fun cancelLocked(id: String) { runs[id]?.cancel() }
+    private fun cancelLocked(id: String, reason: String = "cancelled") {
+        runs[id]?.let { run ->
+            if (run.stopReason == null) run.stopReason = reason
+            run.cancel()
+        }
+    }
     private fun mutateLocked(id: String, transform: (SyncRecord) -> SyncRecord) {
         repository.list().find { it.task.id == id }?.let { repository.update(transform(it)) }
         publishLocked()
@@ -416,20 +513,138 @@ object SyncManager {
     private fun currentTask(id: String): SyncTask? = synchronized(lock) { currentTaskLocked(id) }
     private fun currentTaskLocked(id: String): SyncTask? = currentRecordLocked(id)?.task
     private fun currentRecordLocked(id: String): SyncRecord? = mutableRecords.value.find { it.task.id == id }
-    private fun logLocked(id: String, event: String, path: String = "") {
-        if (repository.list().find { it.task.id == id }?.task?.logEnabled == true) repository.appendLog(id, event, path)
+    private fun loggingEnabledLocked(id: String): Boolean = currentRecordLocked(id)?.task?.logEnabled == true
+
+    private fun logLocked(id: String, event: String, path: String = "", details: String = "") {
+        if (!loggingEnabledLocked(id)) return
+        runCatching { repository.appendLog(id, event, path, details) }
     }
 
+    private fun appendRunLogLocked(
+        run: Run,
+        event: String,
+        path: String = "",
+        details: String = "",
+        operation: Boolean = false,
+        flush: Boolean = false
+    ) {
+        if (!loggingEnabledLocked(run.id)) {
+            discardRunLogLocked(run)
+            return
+        }
+        val json = SyncLogData.parse(details) ?: JSONObject()
+        json.put("run", run.runId)
+        json.put("trigger", if (run.manual) "manual" else "scheduled")
+        currentRecordLocked(run.id)?.let { json.put("mode", it.task.mode.name) }
+        json.optString("stage").takeIf(String::isNotBlank)?.let { run.currentStage = it }
+        json.optString("side").takeIf(String::isNotBlank)?.let {
+            run.currentSide = runCatching { SyncSide.valueOf(it) }.getOrNull()
+        }
+        run.logBuffer = run.logBuffer ?: SyncLogBuffer(run.runId, System.currentTimeMillis())
+        persistRunLogsLocked(run, run.logBuffer!!.add(event, path, json.toString(),
+            operation = operation, flush = flush))
+    }
+
+    private fun appendOperationLogLocked(run: Run, operation: SyncOperation, elapsedMillis: Long) {
+        if (!loggingEnabledLocked(run.id)) {
+            discardRunLogLocked(run)
+            return
+        }
+        val buffer = run.logBuffer ?: SyncLogBuffer(run.runId, System.currentTimeMillis()).also { run.logBuffer = it }
+        persistRunLogsLocked(run, buffer.addOperation("OPERATION", operation.relativePath) {
+            val details = SyncLogData.parse(operationLogDetails(operation, elapsedMillis)) ?: JSONObject()
+            details.put("run", run.runId)
+            details.put("trigger", if (run.manual) "manual" else "scheduled")
+            currentRecordLocked(run.id)?.let { details.put("mode", it.task.mode.name) }
+            details.toString()
+        })
+    }
+
+    private fun finishRunLogLocked(run: Run) {
+        if (!loggingEnabledLocked(run.id)) {
+            discardRunLogLocked(run)
+            return
+        }
+        val failure = run.failure
+        if (failure != null) appendRunLogLocked(run, "FAILURE", failure.relativePath, failure.toJson(), flush = true)
+        val elapsedMillis = if (run.startedNanos == 0L) 0L
+            else (System.nanoTime() - run.startedNanos).coerceAtLeast(0) / 1_000_000
+        val event = run.terminalEvent ?: currentRecordLocked(run.id)?.status?.name ?: "ERROR"
+        val reason = run.terminalReason ?: when (event) {
+            "COMPLETE" -> "completed"
+            "CONFLICT" -> "conflict"
+            "DELETION_REVIEW" -> "deletion_review"
+            "ERROR" -> "error"
+            "RECOVERY_REQUIRED" -> "recovery_required"
+            else -> currentRecordLocked(run.id)?.detail?.takeIf(String::isNotBlank) ?: "interrupted"
+        }
+        val details = SyncLogData.encode(
+            "run" to run.runId,
+            "trigger" to if (run.manual) "manual" else "scheduled",
+            "mode" to currentRecordLocked(run.id)?.task?.mode?.name,
+            "completed" to run.completedOperations,
+            "total" to run.progressTotal,
+            "bytes" to run.bytes,
+            "totalBytes" to run.totalBytes,
+            "elapsedMillis" to elapsedMillis,
+            "reason" to reason
+        )
+        run.logBuffer = run.logBuffer ?: SyncLogBuffer(run.runId, System.currentTimeMillis())
+        persistRunLogsLocked(run, run.logBuffer!!.finish(event, details = details))
+        run.logBuffer = null
+    }
+
+    private fun flushRunLogLocked(run: Run) {
+        val buffer = run.logBuffer ?: return
+        persistRunLogsLocked(run, buffer.drainPending())
+    }
+
+    private fun persistRunLogsLocked(run: Run, logs: List<SyncLog>) {
+        if (logs.isEmpty()) return
+        if (!loggingEnabledLocked(run.id)) {
+            discardRunLogLocked(run)
+            return
+        }
+        runCatching { repository.appendLogs(run.id, logs) }
+    }
+
+    private fun discardRunLogLocked(run: Run) {
+        run.logBuffer?.discard()
+    }
+
+    private fun operationLogDetails(operation: SyncOperation, elapsedMillis: Long): String = SyncLogData.encode(
+        "kind" to operation.kind.name,
+        "source" to operation.sourceSide?.name,
+        "target" to operation.side.name,
+        "overwrite" to (operation.kind == SyncOperationKind.COPY && operation.expectedTarget != null),
+        "size" to (operation.expectedSource?.size ?: operation.expectedTarget?.size ?: 0L),
+        "elapsedMillis" to elapsedMillis
+    )
+
     private class Run(val id: String, val manual: Boolean) {
+        val runId: String = UUID.randomUUID().toString().take(8)
         val cancelled = AtomicBoolean()
         var future: Future<*>? = null
+        var logBuffer: SyncLogBuffer? = null
+        var startedAtMillis = 0L
+        var startedNanos = 0L
+        var completedOperations = 0
+        var progressCompleted = 0
+        var progressTotal = 0
+        var bytes = 0L
+        var totalBytes = 0L
+        var currentStage = "validation"
+        var currentSide: SyncSide? = null
+        var currentPath = ""
+        var failure: SyncFailureDiagnostic? = null
+        var terminalEvent: String? = null
+        var terminalReason: String? = null
+        var stopReason: String? = null
         private val cancellation = SyncCancellationPolicy()
         val retryAllowed: Boolean get() = cancellation.retryAllowed
         fun cancel(retryAllowed: Boolean = false) {
-            // User pauses dominate any later OS stop/background-consent cancellation.
             cancellation.cancel(retryAllowed)
             cancelled.set(true)
-            // Do not cancel a queued Future: its finally callback releases its service/job lifetime.
             runnerThread?.interrupt()
         }
         @Volatile var runnerThread: Thread? = null

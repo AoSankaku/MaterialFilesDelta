@@ -7,6 +7,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
+import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.app.RecoveryStore
@@ -156,6 +157,9 @@ class SyncManagerNotificationControlsTest {
                 val firstRunFuture = runFuture(remoteTask.id)
                 executorGate.release.countDown()
                 assertTrue("Sync did not reach the blocked DAV request", firstGate.started.await(5, TimeUnit.SECONDS))
+                val firstRunId = JSONObject(SyncManager.logs(remoteTask.id)
+                    .first { it.event == "STARTED" }.details).getString("run")
+                SyncManager.clearLogs(remoteTask.id)
                 assertTrue(SyncManager.pauseFromNotification(remoteTask.id))
                 assertNoResumeNotification(remoteTask.id)
 
@@ -163,6 +167,11 @@ class SyncManagerNotificationControlsTest {
                 awaitRunFuture(firstRunFuture)
                 assertTrue("Paused notification was not published after retirement",
                     awaitResumeNotification(remoteTask.id))
+                val retiredLogs = SyncManager.logs(remoteTask.id)
+                assertTrue(retiredLogs.any { log -> log.event == "INTERRUPTED" &&
+                    JSONObject(log.details).optString("run") == firstRunId })
+                assertFalse(retiredLogs.any { log -> log.event == "STARTED" &&
+                    JSONObject(log.details).optString("run") == firstRunId })
                 assertFalse(activeRuns().containsKey(remoteTask.id))
 
                 currentGate.set(secondGate)

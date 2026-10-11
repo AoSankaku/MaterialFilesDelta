@@ -11,6 +11,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.io.File
 import org.json.JSONObject
+import org.json.JSONArray
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -182,6 +183,110 @@ class SyncRepositoryTest {
         repository.clearLogs(task.id)
         assertTrue(repository.logs(task.id).isEmpty())
         assertEquals(1, repository.logs("other").size)
+    }
+
+    @Test fun oldLogSchemaMigratesIdempotentlyAndRetainsTaskOptionsAndBaseline() {
+        repository.close()
+        val file = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db")
+        SQLiteDatabase.deleteDatabase(file)
+        val old = SQLiteDatabase.openOrCreateDatabase(file, null)
+        try {
+            old.execSQL("CREATE TABLE tasks (id TEXT PRIMARY KEY, config TEXT NOT NULL, state TEXT NOT NULL)")
+            old.execSQL("CREATE TABLE baseline (task_id TEXT NOT NULL, path TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task_id,path))")
+            old.execSQL("CREATE TABLE logs (id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, time INTEGER NOT NULL, event TEXT NOT NULL, path TEXT NOT NULL)")
+            old.execSQL("CREATE TABLE options (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            val config = JSONObject().put("id", task.id).put("name", task.name).put("left", task.leftUri)
+                .put("right", task.rightUri).put("mode", task.mode.name).put("enabled", true)
+                .put("interval", 15).put("logs", true)
+            val state = JSONObject().put("status", SyncStatus.IDLE.name).put("completed", 0).put("total", 0)
+                .put("bytes", 0).put("totalBytes", 0).put("lastRun", 123L).put("detail", "")
+                .put("deletes", JSONArray()).put("fingerprint", JSONObject.NULL).put("initialized", true)
+                .put("conflicts", JSONArray())
+            old.execSQL("INSERT INTO tasks(id,config,state) VALUES(?,?,?)", arrayOf(task.id, config.toString(), state.toString()))
+            old.execSQL("INSERT INTO baseline(task_id,path,data) VALUES(?,?,?)", arrayOf(task.id, "kept.txt",
+                JSONObject().put("directory", false).put("size", 4).put("digest", "digest").toString()))
+            old.execSQL("INSERT INTO options(name,value) VALUES('background',1)")
+            old.execSQL("INSERT INTO logs(task_id,time,event,path) VALUES(?,?,?,?)",
+                arrayOf<Any>(task.id, System.currentTimeMillis(), "COPY_RIGHT", "kept.txt"))
+        } finally {
+            old.close()
+        }
+
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(mapOf("kept.txt" to SyncEntry(false, 4, "digest")), repository.get(task.id)!!.baseline)
+        assertTrue(repository.backgroundEnabled)
+        assertEquals("COPY_RIGHT", repository.logs(task.id).single().event)
+        assertEquals("", repository.logs(task.id).single().details)
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        val db = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY)
+        try {
+            val detailsCount = db.rawQuery("PRAGMA table_info(logs)", null).use { cursor ->
+                val column = cursor.getColumnIndexOrThrow("name")
+                var count = 0
+                while (cursor.moveToNext()) if (cursor.getString(column) == "details") count++
+                count
+            }
+            assertEquals(1, detailsCount)
+        } finally {
+            db.close()
+        }
+        assertEquals(123L, repository.get(task.id)!!.lastRunMillis)
+        assertEquals(1, repository.logs(task.id).size)
+    }
+
+    @Test fun logBatchEnforcesGlobalAgeAndUtf8Bounds() {
+        val now = System.currentTimeMillis()
+        repeat(4) { taskIndex ->
+            repository.appendLogs("batch-$taskIndex", (0 until 500).map { index ->
+                SyncLog(now, "E", "$taskIndex-$index")
+            })
+        }
+        val oldDb = SQLiteDatabase.openDatabase(
+            File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db").path,
+            null, SQLiteDatabase.OPEN_READWRITE
+        )
+        try {
+            oldDb.execSQL("INSERT INTO logs(task_id,time,event,path,details) VALUES(?,?,?,?,?)",
+                arrayOf<Any>("expired", now - 31L * 24 * 60 * 60 * 1000, "OLD", "old", ""))
+        } finally {
+            oldDb.close()
+        }
+        repository.appendLogs("newest", listOf(SyncLog(now + 1, "E".repeat(100), "😀".repeat(1000),
+            SyncLogData.encode("failurePath" to "😀".repeat(1000),
+                "exceptionTypes" to listOf("SyncPathFailure", "ForbiddenException"), "httpStatus" to 403))))
+
+        assertTrue(repository.logs("expired").isEmpty())
+        assertTrue((0 until 4).sumOf { repository.logs("batch-$it").size } + repository.logs("newest").size <= 2000)
+        val newest = repository.logs("newest").single()
+        assertTrue(newest.event.toByteArray(Charsets.UTF_8).size <= 64)
+        assertTrue(newest.relativePath.toByteArray(Charsets.UTF_8).size <= 1024)
+        assertTrue(newest.details.toByteArray(Charsets.UTF_8).size <= 1536)
+        val details = JSONObject(newest.details)
+        assertEquals(403, details.getInt("httpStatus"))
+        assertTrue(details.getJSONArray("exceptionTypes").length() > 0)
+    }
+
+    @Test fun unavailableLogSchemaDoesNotBlockTaskAndCheckpointOperations() {
+        repository.close()
+        val file = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db")
+        SQLiteDatabase.deleteDatabase(file)
+        val broken = SQLiteDatabase.openOrCreateDatabase(file, null)
+        try {
+            broken.execSQL("CREATE VIEW logs AS SELECT 1 AS id, 'x' AS task_id, 0 AS time, 'E' AS event, '' AS path, '' AS details")
+        } finally {
+            broken.close()
+        }
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        repository.insert(SyncRecord(task))
+        val baseline = mapOf("safe.txt" to SyncEntry(false, 1, "digest"))
+        repository.checkpoint(task.id, emptyMap(), baseline)
+        repository.appendLog(task.id, "STARTED")
+
+        assertEquals(baseline, repository.get(task.id)!!.baseline)
+        assertTrue(repository.logs(task.id).isEmpty())
+        repository.remove(task.id)
+        assertNull(repository.get(task.id))
     }
 
     @Test fun removingTaskOnlyRemovesItsConfigurationAndHistory() {

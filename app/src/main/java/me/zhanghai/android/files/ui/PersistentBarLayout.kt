@@ -201,6 +201,24 @@ class PersistentBarLayout @JvmOverloads constructor(
         }
     }
 
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+
+        // A settling dragger keeps absolute coordinates from the previous window size. In
+        // particular, opening the keyboard while showing a picker bar can leave it off screen.
+        // Finish at the requested state before laying out the bars in the resized window.
+        topDragger.abort()
+        bottomDragger.abort()
+        for (child in children) {
+            if (isBarView(child)) {
+                val childLayoutParams = child.layoutParams as LayoutParams
+                childLayoutParams.offset = if (childLayoutParams.isShown) 1f else 0f
+            }
+        }
+        updateContentViewsWindowInsets()
+        measureContentViews()
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         for (child in children) {
             if (child.visibility == View.GONE) {

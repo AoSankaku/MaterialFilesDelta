@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
@@ -18,6 +19,7 @@ internal object SyncNotifications {
     const val FOREGROUND_ID = 0x73790001
     private const val JOB_PROGRESS_ID = 0x73790002
     private const val ATTENTION_ID = 0x73790003
+    private const val PAUSED_ID = 0x73790004
     private const val BYTE_PROGRESS_MAX = 1000
 
     fun createChannels(context: Context) {
@@ -45,6 +47,8 @@ internal object SyncNotifications {
                 .coerceIn(0, if (bytes < totalBytes) BYTE_PROGRESS_MAX - 1 else BYTE_PROGRESS_MAX)
         } else null
         val text = when {
+            record?.status == SyncStatus.PAUSED && record.detail == "pausing" ->
+                context.getString(R.string.sync_notification_pausing)
             record?.status != SyncStatus.SYNCING -> if (record?.status == SyncStatus.SCANNING && record.bytes > 0) {
                 context.getString(R.string.sync_notification_scanning_bytes,
                     Formatter.formatFileSize(context, record.bytes))
@@ -68,6 +72,12 @@ internal object SyncNotifications {
                 }
             }
             .setContentIntent(open(context))
+            .apply {
+                record?.takeIf { it.status in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING) }?.let {
+                    addAction(R.drawable.video_control_pause, context.getString(R.string.sync_pause),
+                        pausePendingIntent(context, it.task.id))
+                }
+            }
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
@@ -99,8 +109,13 @@ internal object SyncNotifications {
         NotificationManagerCompat.from(context).cancel("sync-progress:$id", JOB_PROGRESS_ID)
     }
 
-    fun attention(context: Context, record: SyncRecord?) {
+    fun attention(context: Context, record: SyncRecord?, allowResume: Boolean = false) {
         record ?: return
+        if (record.status == SyncStatus.PAUSED && isNotificationResumable(record)) {
+            clearAttention(context, record.task.id)
+            if (allowResume) paused(context, record)
+            return
+        }
         val messageRes = when (record.status) {
             SyncStatus.DELETION_REVIEW -> R.string.sync_notification_deletions
             SyncStatus.CONFLICT -> R.string.sync_notification_conflict
@@ -124,6 +139,59 @@ internal object SyncNotifications {
     fun clearAttention(context: Context, id: String) {
         NotificationManagerCompat.from(context).cancel("sync:$id", ATTENTION_ID)
     }
+
+    fun paused(context: Context, record: SyncRecord) {
+        if (!isNotificationResumable(record) || !SyncManager.notificationsAllowed(context)) return
+        val notification = NotificationCompat.Builder(context, PROGRESS_CHANNEL)
+            .setSmallIcon(R.drawable.notification_icon)
+            .setContentTitle(record.task.name)
+            .setContentText(context.getString(R.string.sync_notification_paused))
+            .setContentIntent(open(context))
+            .addAction(android.R.drawable.ic_media_play, context.getString(R.string.sync_resume),
+                resumePendingIntent(context, record.task.id))
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify("sync:${record.task.id}", PAUSED_ID, notification)
+        } catch (_: SecurityException) { }
+    }
+
+    fun clearPaused(context: Context, id: String) {
+        NotificationManagerCompat.from(context).cancel("sync:$id", PAUSED_ID)
+    }
+
+    internal fun isNotificationResumable(record: SyncRecord): Boolean =
+        record.status == SyncStatus.PAUSED && record.task.enabled &&
+            record.detail !in setOf("recovery_required", "plan_changed", "callback_failed", "pausing")
+
+    private fun pausePendingIntent(context: Context, id: String): PendingIntent {
+        val intent = Intent(context, SyncNotificationReceiver::class.java)
+            .setAction(SyncNotificationReceiver.ACTION_PAUSE)
+            .setData(controlUri(SyncNotificationReceiver.ACTION_PAUSE, id))
+            .putExtra(SyncNotificationReceiver.EXTRA_ID, id)
+        return PendingIntent.getBroadcast(context, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun resumePendingIntent(context: Context, id: String): PendingIntent {
+        val intent = Intent(context, SyncForegroundService::class.java)
+            .setAction(SyncForegroundService.ACTION_RESUME)
+            .setData(controlUri(SyncForegroundService.ACTION_RESUME, id))
+            .putExtra(SyncForegroundService.EXTRA_ID, id)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(context, 0, intent, flags)
+            else PendingIntent.getService(context, 0, intent, flags)
+    }
+
+    private fun controlUri(action: String, id: String): Uri = Uri.Builder()
+        .scheme("materialfiles-sync")
+        .authority("notification")
+        .appendPath(action.substringAfterLast('.').lowercase())
+        .appendPath(id)
+        .build()
 
     private fun open(context: Context): PendingIntent = PendingIntent.getActivity(context, 0,
         Intent(context, SyncActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

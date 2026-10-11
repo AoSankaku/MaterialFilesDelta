@@ -46,6 +46,79 @@ class SyncNotificationsTest {
         assertEquals(SyncActivity::class.java.name, shadowOf(notification.contentIntent).savedIntent.component?.className)
     }
 
+    @Test fun runningNotificationsHaveImmutableTaskScopedPauseActions() {
+        val firstId = "Aa"
+        val secondId = "BB"
+        assertEquals(firstId.hashCode(), secondId.hashCode())
+
+        val first = SyncNotifications.progress(context,
+            SyncRecord(task.copy(id = firstId), status = SyncStatus.SCANNING)).actions.single()
+        val second = SyncNotifications.progress(context,
+            SyncRecord(task.copy(id = secondId), status = SyncStatus.SYNCING)).actions.single()
+        val firstIntent = shadowOf(first.actionIntent).savedIntent
+        val secondIntent = shadowOf(second.actionIntent).savedIntent
+
+        assertEquals(context.getString(R.string.sync_pause), first.title)
+        assertTrue(first.actionIntent.isImmutable)
+        assertTrue(first.actionIntent.isBroadcast)
+        assertEquals(SyncNotificationReceiver::class.java.name, firstIntent.component?.className)
+        assertEquals(SyncNotificationReceiver.ACTION_PAUSE, firstIntent.action)
+        assertEquals(firstId, firstIntent.getStringExtra(SyncNotificationReceiver.EXTRA_ID))
+        assertEquals(firstId, firstIntent.data?.lastPathSegment)
+        assertEquals(secondId, secondIntent.getStringExtra(SyncNotificationReceiver.EXTRA_ID))
+        assertNotEquals(first.actionIntent, second.actionIntent)
+    }
+
+    @Test fun pausedNotificationIsQuietAndHasImmutableForegroundResumeAction() {
+        val record = SyncRecord(task, status = SyncStatus.PAUSED, detail = "interrupted")
+        SyncNotifications.paused(context, record)
+
+        val notification = manager.activeNotifications.single().notification
+        val action = notification.actions.single()
+        val intent = shadowOf(action.actionIntent).savedIntent
+        assertEquals(SyncNotifications.PROGRESS_CHANNEL, notification.channelId)
+        assertEquals(NotificationCompat.CATEGORY_STATUS, notification.category)
+        assertEquals(0, notification.flags and Notification.FLAG_ONGOING_EVENT)
+        assertTrue(notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertNull(notification.sound)
+        assertNull(notification.vibrate)
+        assertEquals(0, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(context.getString(R.string.sync_resume), action.title)
+        assertTrue(action.actionIntent.isImmutable)
+        assertTrue(action.actionIntent.isForegroundService)
+        assertEquals(SyncForegroundService::class.java.name, intent.component?.className)
+        assertEquals(SyncForegroundService.ACTION_RESUME, intent.action)
+        assertEquals(task.id, intent.getStringExtra(SyncForegroundService.EXTRA_ID))
+        assertEquals(task.id, intent.data?.lastPathSegment)
+    }
+
+    @Test fun ordinaryPauseDoesNotPublishResumeUntilRetirementAllowsIt() {
+        val record = SyncRecord(task, status = SyncStatus.PAUSED, detail = "interrupted")
+
+        SyncNotifications.attention(context, record)
+        assertTrue(manager.activeNotifications.isEmpty())
+
+        SyncNotifications.attention(context, record, allowResume = true)
+        assertEquals(context.getString(R.string.sync_resume),
+            manager.activeNotifications.single().notification.actions.single().title)
+    }
+
+    @Test fun disabledAndProtectedPausedTasksDoNotGetResumeControls() {
+        SyncNotifications.paused(context, SyncRecord(task.copy(enabled = false), status = SyncStatus.PAUSED))
+        assertTrue(manager.activeNotifications.isEmpty())
+
+        for (detail in listOf("recovery_required", "plan_changed", "callback_failed")) {
+            SyncNotifications.attention(context, SyncRecord(task, status = SyncStatus.PAUSED, detail = detail))
+            val warning = manager.activeNotifications.single().notification
+            assertEquals(SyncNotifications.ATTENTION_CHANNEL, warning.channelId)
+            assertTrue(warning.actions.orEmpty().isEmpty())
+        }
+        for (status in listOf(SyncStatus.CONFLICT, SyncStatus.DELETION_REVIEW)) {
+            SyncNotifications.attention(context, SyncRecord(task, status = status))
+            assertTrue(manager.activeNotifications.single().notification.actions.orEmpty().isEmpty())
+        }
+    }
+
     @Test fun copyingShowsCompletedOperationsAndUpdatesTheSameNotification() {
         SyncNotifications.backgroundProgress(context, SyncRecord(task, status = SyncStatus.SCANNING))
         SyncNotifications.backgroundProgress(context, SyncRecord(task, status = SyncStatus.SYNCING, completed = 3, total = 7))

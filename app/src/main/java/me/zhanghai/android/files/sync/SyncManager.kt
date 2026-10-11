@@ -14,6 +14,7 @@ import java8.nio.file.Paths
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import me.zhanghai.android.files.app.application
+import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.provider.common.NetworkTransferContext
 import java.io.InterruptedIOException
 import java.io.File
@@ -124,6 +125,7 @@ object SyncManager {
                 it.copy(task = it.task.copy(enabled = enabled), status = status)
             }
         }
+        if (!enabled) SyncNotifications.clearPaused(application, id)
         reschedule(application)
     }
 
@@ -159,6 +161,7 @@ object SyncManager {
             publishLocked()
         }
         SyncNotifications.clearAttention(application, id)
+        SyncNotifications.clearPaused(application, id)
         reschedule(application)
     }
 
@@ -168,6 +171,18 @@ object SyncManager {
             mutateLocked(id) { it.copy(status = SyncStatus.PAUSED) }
             logLocked(id, "PAUSED")
         }
+    }
+
+    /** A notification Pause can only cancel the still-active scan/transfer it was created for. */
+    internal fun pauseFromNotification(id: String): Boolean = synchronized(lock) {
+        if (!initialized || StartupRecovery.shouldRecover) return@synchronized false
+        val run = runs[id] ?: return@synchronized false
+        val record = currentRecordLocked(id) ?: return@synchronized false
+        if (record.status !in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)) return@synchronized false
+        run.cancel()
+        mutateLocked(id) { it.copy(status = SyncStatus.PAUSED, detail = "pausing") }
+        logLocked(id, "PAUSED")
+        true
     }
 
     fun logs(id: String): List<SyncLog> = synchronized(lock) { repository.logs(id) }
@@ -220,6 +235,9 @@ object SyncManager {
     internal fun runManual(id: String, approval: String?, onFinished: () -> Unit): Boolean =
         enqueue(id, true, approval, onFinished)
 
+    internal fun resumeFromNotification(id: String, onFinished: () -> Unit): Boolean =
+        enqueue(id, true, null, onFinished, requireNotificationResume = true)
+
     internal fun runScheduled(onFinished: () -> Unit): List<String> {
         if (!notificationsAllowed(application)) return emptyList()
         val due = synchronized(lock) {
@@ -236,10 +254,14 @@ object SyncManager {
         synchronized(lock) { runs.values.filter { it.manual }.forEach { it.cancel() } }
     }
 
-    private fun enqueue(id: String, manual: Boolean, approval: String?, onFinished: () -> Unit): Boolean {
+    private fun enqueue(id: String, manual: Boolean, approval: String?, onFinished: () -> Unit,
+        requireNotificationResume: Boolean = false): Boolean {
         synchronized(lock) {
+            if (requireNotificationResume && (!initialized || StartupRecovery.shouldRecover ||
+                    !notificationsAllowed(application))) return false
             if (id in runs) return false
             val record = repository.get(id) ?: return false
+            if (requireNotificationResume && !SyncNotifications.isNotificationResumable(record)) return false
             if (!manual && (!record.task.isBackgroundEnabled(repository.backgroundEnabled) || !record.task.enabled ||
                     record.status !in setOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR))) return false
             if (record.status == SyncStatus.DELETION_REVIEW && approval == null) return false
@@ -252,6 +274,7 @@ object SyncManager {
             }
             val run = Run(id, manual)
             runs[id] = run
+            SyncNotifications.clearPaused(application, id)
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,
                 bytes = 0, totalBytes = 0, detail = "",
                 conflicts = emptyList()) }
@@ -373,6 +396,7 @@ object SyncManager {
             synchronized(lock) {
                 run.runnerThread = null
                 runs.remove(run.id)
+                SyncNotifications.attention(application, records.value.find { it.task.id == run.id }, allowResume = true)
                 // Serialize retirement with callbacks: an old watch must not interrupt the next run.
                 Thread.interrupted()
             }

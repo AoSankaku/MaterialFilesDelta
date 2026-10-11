@@ -1,0 +1,329 @@
+/* Copyright (c) 2026 Material Files contributors. */
+
+package me.zhanghai.android.files.sync
+
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
+import android.database.sqlite.SQLiteDatabase
+import android.os.Looper
+import kotlinx.coroutines.flow.MutableStateFlow
+import java8.nio.file.spi.FileSystemProvider
+import me.zhanghai.android.files.app.RecoveryStore
+import me.zhanghai.android.files.app.StartupRecovery
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [35])
+@LooperMode(LooperMode.Mode.PAUSED)
+class SyncManagerNotificationControlsTest {
+    private lateinit var application: Application
+    private lateinit var databaseFile: File
+    private lateinit var root: File
+    private lateinit var task: SyncTask
+
+    @Before fun setUp() {
+        application = RuntimeEnvironment.getApplication()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }.set(null, application)
+        shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        TestFileSystemProvider.install()
+        installDavFileSystemProvider()
+        databaseFile = File(application.noBackupFilesDir, "folder-sync.db")
+        resetSyncManager(reopenRepository = true)
+        RecoveryStore(application).clearFailure()
+        StartupRecovery.initializeGate(application)
+        SyncManager.initialize()
+        application.getSystemService(NotificationManager::class.java).cancelAll()
+
+        root = File(application.cacheDir, "sync-notification-${UUID.randomUUID()}").apply { mkdirs() }
+        val left = File(root, "left").apply { mkdirs() }
+        val right = File(root, "right").apply { mkdirs() }
+        task = SyncTask("notification-controls", "Notification controls", left.toURI().toString(),
+            right.toURI().toString(), SyncMode.ONE_WAY)
+        repository().insert(SyncRecord(task, status = SyncStatus.SCANNING))
+        SyncManager.refresh()
+    }
+
+    @After fun tearDown() {
+        SyncManager.cancelManual()
+        assertTrue("Sync run did not retire before its test database was closed", awaitNoActiveRuns())
+        resetSyncManager(reopenRepository = false)
+        root.deleteRecursively()
+        RecoveryStore(application).clearFailure()
+        StartupRecovery.initializeGate(application)
+    }
+
+    @Test fun pauseRejectsStaleClicksAndResumeWaitsForRunRetirement() {
+        SyncDavTestServer().use { dav ->
+            val remoteTask = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString())
+            updateRecord(record().copy(task = remoteTask))
+            val fakeRun = newRun(task.id)
+            activeRuns()[task.id] = fakeRun
+
+            assertFalse(SyncManager.pauseFromNotification("missing"))
+            assertTrue(SyncManager.pauseFromNotification(task.id))
+            assertFalse(SyncManager.pauseFromNotification(task.id))
+            assertEquals(SyncStatus.PAUSED, record().status)
+            assertEquals("pausing", record().detail)
+
+            updateRecord(record().copy(detail = "interrupted"))
+            val finished = CountDownLatch(1)
+            assertFalse(SyncManager.resumeFromNotification(task.id) { finished.countDown() })
+            assertEquals(SyncStatus.PAUSED, record().status)
+
+            activeRuns().remove(task.id)
+            val executorGate = blockSyncExecutor()
+            val future = try {
+                assertTrue(SyncManager.resumeFromNotification(task.id) { finished.countDown() })
+                runFuture(task.id).also { executorGate.release.countDown() }
+            } finally {
+                executorGate.release.countDown()
+            }
+            awaitRunFuture(future)
+            assertTrue("Resumed sync did not finish", awaitMainCallback(finished))
+            assertEquals(SyncStatus.COMPLETE, record().status)
+            assertFalse(SyncManager.resumeFromNotification(task.id) {})
+            assertEquals(SyncStatus.COMPLETE, record().status)
+        }
+    }
+
+    @Test fun resumeRejectsDisabledAndProtectedOrNonPausedStatuses() {
+        for (status in listOf(SyncStatus.SCANNING, SyncStatus.SYNCING, SyncStatus.COMPLETE,
+                SyncStatus.ERROR, SyncStatus.CONFLICT, SyncStatus.DELETION_REVIEW)) {
+            updateRecord(record().copy(status = status, detail = ""))
+            assertFalse("Resume accepted $status", SyncManager.resumeFromNotification(task.id) {})
+            assertEquals(status, record().status)
+        }
+        for (detail in listOf("recovery_required", "plan_changed", "callback_failed")) {
+            updateRecord(record().copy(status = SyncStatus.PAUSED, detail = detail))
+            assertFalse("Resume accepted $detail", SyncManager.resumeFromNotification(task.id) {})
+            assertEquals(detail, record().detail)
+        }
+        updateRecord(record().copy(status = SyncStatus.PAUSED, detail = "interrupted",
+            task = task.copy(enabled = false)))
+        assertFalse(SyncManager.resumeFromNotification(task.id) {})
+        assertEquals(SyncStatus.PAUSED, record().status)
+    }
+
+    @Test fun cancelledRunPublishesResumeOnlyAfterActualFinallyAndOldCompletionKeepsSameIdResume() {
+        SyncDavTestServer().use { dav ->
+            val remoteTask = task.copy(id = "notification-controls-dav",
+                leftUri = dav.leftPath.toUri().toString(), rightUri = dav.rightPath.toUri().toString())
+            repository().insert(SyncRecord(remoteTask))
+            SyncManager.refresh()
+
+            val firstGate = RequestGate()
+            val currentGate = AtomicReference(firstGate)
+            dav.onRequest = { request ->
+                if (request.method == "PROPFIND" && request.path.trimEnd('/') == "/left") {
+                    currentGate.get()?.blockOnce()
+                }
+            }
+            val requests = SyncForegroundRequests()
+            val oldTicket = requests.add(remoteTask.id)
+            val oldCallbackDelivered = CountDownLatch(1)
+            val secondGate = RequestGate()
+            val executorGate = blockSyncExecutor()
+            try {
+                assertTrue(SyncManager.runManual(remoteTask.id, null) {
+                    requests.remove(oldTicket)
+                    oldCallbackDelivered.countDown()
+                })
+                val firstRunFuture = runFuture(remoteTask.id)
+                executorGate.release.countDown()
+                assertTrue("Sync did not reach the blocked DAV request", firstGate.started.await(5, TimeUnit.SECONDS))
+                assertTrue(SyncManager.pauseFromNotification(remoteTask.id))
+                assertNoResumeNotification(remoteTask.id)
+
+                firstGate.release.countDown()
+                awaitRunFuture(firstRunFuture)
+                assertTrue("Paused notification was not published after retirement",
+                    awaitResumeNotification(remoteTask.id))
+                assertFalse(activeRuns().containsKey(remoteTask.id))
+
+                currentGate.set(secondGate)
+                val newTicket = requests.add(remoteTask.id)
+                val newCallbackDelivered = CountDownLatch(1)
+                assertTrue(SyncManager.resumeFromNotification(remoteTask.id) {
+                    requests.remove(newTicket)
+                    newCallbackDelivered.countDown()
+                })
+                val resumedRunFuture = runFuture(remoteTask.id)
+                assertFalse(SyncManager.resumeFromNotification(remoteTask.id) {})
+                assertTrue("Resumed sync did not reach the second blocked DAV request",
+                    secondGate.started.await(5, TimeUnit.SECONDS))
+
+                // The old callback was posted by execute.finally before the second serial run began.
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(oldCallbackDelivered.await(0, TimeUnit.MILLISECONDS))
+                assertEquals(1, requests.size)
+                assertEquals(setOf(remoteTask.id), requests.taskIds())
+
+                secondGate.release.countDown()
+                awaitRunFuture(resumedRunFuture)
+                assertTrue("Resumed sync callback was not delivered", awaitCallback(newCallbackDelivered))
+                assertTrue(requests.isEmpty)
+            } finally {
+                executorGate.release.countDown()
+                firstGate.release.countDown()
+                secondGate.release.countDown()
+                SyncManager.cancelManual()
+            }
+        }
+    }
+
+    private fun assertNoResumeNotification(id: String) {
+        val notification = application.getSystemService(NotificationManager::class.java).activeNotifications
+            .firstOrNull { it.tag == "sync:$id" }?.notification
+        assertFalse(notification?.actions.orEmpty().any {
+            it.title == application.getString(R.string.sync_resume)
+        })
+    }
+
+    private fun awaitResumeNotification(id: String): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline) {
+            val notification = application.getSystemService(NotificationManager::class.java).activeNotifications
+                .firstOrNull { it.tag == "sync:$id" }?.notification
+            if (notification?.actions.orEmpty().any {
+                    it.title == application.getString(R.string.sync_resume)
+                }) return true
+            Thread.sleep(10)
+        }
+        return false
+    }
+
+    private fun awaitCallback(latch: CountDownLatch): Boolean = awaitMainCallback(latch)
+
+    private fun awaitNoActiveRuns(): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (activeRuns().isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(10)
+        return activeRuns().isEmpty()
+    }
+
+    private fun awaitRunFuture(future: Future<*>) {
+        try {
+            future.get(10, TimeUnit.SECONDS)
+        } catch (exception: ExecutionException) {
+            throw AssertionError("Sync run failed outside its normal error handling", exception.cause)
+        }
+    }
+
+    private fun awaitMainCallback(latch: CountDownLatch): Boolean {
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (latch.count > 0 && System.nanoTime() < deadline) {
+            mainLooper.idle()
+            if (latch.count > 0) Thread.sleep(10)
+        }
+        mainLooper.idle()
+        return latch.await(0, TimeUnit.MILLISECONDS)
+    }
+
+    private fun record(): SyncRecord = SyncManager.records.value.single { it.task.id == task.id }
+
+    private fun updateRecord(record: SyncRecord) {
+        repository().update(record)
+        SyncManager.refresh()
+    }
+
+    private fun repository(): SyncRepository {
+        val lazy = managerField("repository\$delegate").get(SyncManager) as Lazy<*>
+        return lazy.value as SyncRepository
+    }
+
+    private fun activeRuns(): MutableMap<String, Any> =
+        managerField("runs").get(SyncManager) as MutableMap<String, Any>
+
+    private fun runFuture(id: String): Future<*> {
+        val run = activeRuns()[id] ?: error("No active run for $id")
+        val futureField = run.javaClass.getDeclaredField("future").apply { isAccessible = true }
+        return futureField.get(run) as Future<*>
+    }
+
+    private fun blockSyncExecutor(): ExecutorGate {
+        val executor = managerField("executor").get(SyncManager) as ExecutorService
+        val gate = ExecutorGate()
+        executor.submit {
+            gate.started.countDown()
+            check(gate.release.await(10, TimeUnit.SECONDS)) { "Sync executor gate timed out" }
+        }
+        check(gate.started.await(5, TimeUnit.SECONDS)) { "Sync executor did not reach its test gate" }
+        return gate
+    }
+
+    private fun installDavFileSystemProvider() {
+        if (FileSystemProvider.installedProviders().none { it.scheme.equals("dav", ignoreCase = true) }) {
+            FileSystemProvider.installProvider(WebDavFileSystemProvider)
+        }
+    }
+
+    private fun newRun(id: String): Any {
+        val runClass = Class.forName("me.zhanghai.android.files.sync.SyncManager\$Run")
+        val constructor = runClass.getDeclaredConstructor(String::class.java, Boolean::class.javaPrimitiveType!!)
+            .apply { isAccessible = true }
+        return constructor.newInstance(id, true)
+    }
+
+    private fun resetSyncManager(reopenRepository: Boolean) {
+        val manager = SyncManager
+        val repositoryLazy = managerField("repository\$delegate").get(manager) as Lazy<*>
+        val repository = if (repositoryLazy.isInitialized()) repositoryLazy.value as SyncRepository else null
+        val databaseField = SyncRepository::class.java.getDeclaredField("database").apply { isAccessible = true }
+        repository?.let { (databaseField.get(it) as SQLiteDatabase).close() }
+        activeRuns().clear()
+        @Suppress("UNCHECKED_CAST")
+        (managerField("mutableRecords").get(manager) as MutableStateFlow<List<SyncRecord>>).value = emptyList()
+        managerField("initialized").setBoolean(manager, false)
+        if (databaseFile.exists() && !databaseFile.delete()) {
+            error("Could not clear sync test database")
+        }
+        if (reopenRepository && repository != null) {
+            val replacement = SyncRepository(application)
+            databaseField.set(repository, databaseField.get(replacement))
+        }
+    }
+
+    private fun managerField(name: String) = SyncManager.javaClass.getDeclaredField(name).apply { isAccessible = true }
+
+    private class RequestGate {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        private val claimed = java.util.concurrent.atomic.AtomicBoolean()
+
+        fun blockOnce() {
+            if (!claimed.compareAndSet(false, true)) return
+            started.countDown()
+            check(release.await(10, TimeUnit.SECONDS)) { "DAV request gate timed out" }
+        }
+    }
+
+    private class ExecutorGate {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+    }
+}

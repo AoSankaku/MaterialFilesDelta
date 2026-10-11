@@ -13,12 +13,29 @@ import kotlinx.coroutines.launch
 import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.util.WakeWifiLock
 
+internal class SyncForegroundRequests {
+    private val taskIdsByTicket = linkedMapOf<Long, String>()
+    private var nextTicket = 0L
+
+    val isEmpty: Boolean get() = taskIdsByTicket.isEmpty()
+    val size: Int get() = taskIdsByTicket.size
+
+    fun add(taskId: String): Long {
+        val ticket = ++nextTicket
+        taskIdsByTicket[ticket] = taskId
+        return ticket
+    }
+
+    fun remove(ticket: Long): Boolean = taskIdsByTicket.remove(ticket) != null
+
+    fun taskIds(): Set<String> = taskIdsByTicket.values.toSet()
+}
+
 /** Started only by a visible user action; scheduled synchronization uses JobService. */
 class SyncForegroundService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var wakeWifiLock: WakeWifiLock? = null
-    private var pending = 0
-    private val taskIds = linkedSetOf<String>()
+    private val requests = SyncForegroundRequests()
     private var unavailableAtStartup = false
     private var foregroundStarted = false
 
@@ -35,8 +52,11 @@ class SyncForegroundService : Service() {
         wakeWifiLock = WakeWifiLock("FolderSync").apply { isAcquired = true }
         scope.launch {
             SyncManager.records.collect { records ->
-                showForeground(records.find { it.task.id in taskIds &&
-                    it.status in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING) })
+                val requestedIds = requests.taskIds()
+                val requested = records.filter { it.task.id in requestedIds }
+                showForeground(requested.firstOrNull {
+                    it.status in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)
+                } ?: requested.firstOrNull { it.status == SyncStatus.PAUSED && it.detail == "pausing" })
             }
         }
     }
@@ -47,19 +67,28 @@ class SyncForegroundService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        if (intent?.action != null && intent.action != ACTION_RESUME) {
+            if (requests.isEmpty) stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val id = intent?.getStringExtra(EXTRA_ID)
         if (id == null) {
-            if (pending == 0) stopSelf()
+            if (requests.isEmpty) stopSelf(startId)
             return START_NOT_STICKY
         }
         val approval = intent.getStringExtra(EXTRA_APPROVAL)
-        ++pending
-        val started = SyncManager.runManual(id, approval) {
-            taskIds -= id
-            if (--pending == 0) stopSelf()
-        }
-        if (started) taskIds += id else if (--pending == 0) stopSelf()
+        val ticket = requests.add(id)
+        val onFinished = { finishRequest(ticket) }
+        val started = if (intent?.action == ACTION_RESUME) SyncManager.resumeFromNotification(id, onFinished)
+            else SyncManager.runManual(id, approval, onFinished)
+        if (!started) finishRequest(ticket, startId)
         return START_NOT_STICKY
+    }
+
+    private fun finishRequest(ticket: Long, startId: Int? = null) {
+        if (requests.remove(ticket) && requests.isEmpty) {
+            if (startId == null) stopSelf() else stopSelf(startId)
+        }
     }
 
     private fun showForeground(record: SyncRecord? = null) {
@@ -92,5 +121,6 @@ class SyncForegroundService : Service() {
     companion object {
         const val EXTRA_ID = "sync_task_id"
         const val EXTRA_APPROVAL = "sync_approved_plan"
+        const val ACTION_RESUME = "me.zhanghai.android.files.sync.action.RESUME_FROM_NOTIFICATION"
     }
 }

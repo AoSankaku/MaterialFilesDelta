@@ -85,6 +85,27 @@ class SyncStartupRecoveryTest {
     }
 
     @Test
+    fun notificationControlsAreIgnoredBeforeInitializationAndDuringRecovery() {
+        val receiver = SyncNotificationReceiver()
+        receiver.onReceive(application, Intent(SyncNotificationReceiver.ACTION_PAUSE)
+            .putExtra(SyncNotificationReceiver.EXTRA_ID, "task"))
+        receiver.onReceive(application, Intent("unknown")
+            .putExtra(SyncNotificationReceiver.EXTRA_ID, "task"))
+        receiver.onReceive(application, Intent(SyncNotificationReceiver.ACTION_PAUSE))
+        assertFalse(SyncManager.isInitialized)
+        assertFalse(databaseFile.exists())
+        assertFalse(SyncManager.resumeFromNotification("task") {})
+        assertFalse(databaseFile.exists())
+
+        SyncManager.initialize()
+        StartupRecovery.recordRequiredFailure(application, "test", IllegalStateException("recovery"))
+        receiver.onReceive(application, Intent(SyncNotificationReceiver.ACTION_PAUSE)
+            .putExtra(SyncNotificationReceiver.EXTRA_ID, "task"))
+        assertFalse(SyncManager.resumeFromNotification("task") {})
+        assertFalse(databaseFile.exists())
+    }
+
+    @Test
     fun recoveryGatePreventsForegroundServiceStartupAfterSyncInitialization() {
         SyncManager.initialize()
         StartupRecovery.recordRequiredFailure(

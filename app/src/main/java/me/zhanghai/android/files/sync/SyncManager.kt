@@ -41,11 +41,14 @@ object SyncManager {
     private val mutableSettings = MutableStateFlow(SyncSettings())
     val settings: StateFlow<SyncSettings> = mutableSettings
     private var initialized = false
+    private var cachedBandwidthLimitMbps: Int? = null
     internal val isInitialized: Boolean get() = synchronized(lock) { initialized }
 
     val backgroundEnabled: Boolean get() = synchronized(lock) { repository.backgroundEnabled }
     val blockMobileTwoWay: Boolean get() = synchronized(lock) { repository.blockMobileTwoWay }
-    val bandwidthLimitMbps: Int get() = synchronized(lock) { repository.bandwidthLimitMbps }
+    val bandwidthLimitMbps: Int get() = synchronized(lock) {
+        cachedBandwidthLimitMbps ?: repository.bandwidthLimitMbps.also { cachedBandwidthLimitMbps = it }
+    }
 
     fun setBlockMobileTwoWay(enabled: Boolean) {
         synchronized(lock) {
@@ -71,7 +74,10 @@ object SyncManager {
 
     fun setBandwidthLimitMbps(limit: Int) {
         require(limit in 0..10000)
-        synchronized(lock) { repository.bandwidthLimitMbps = limit }
+        synchronized(lock) {
+            repository.bandwidthLimitMbps = limit
+            cachedBandwidthLimitMbps = limit
+        }
     }
 
     internal fun initialize() {
@@ -84,6 +90,7 @@ object SyncManager {
                 publishLocked()
             } else {
                 mutableSettings.value = SyncSettings()
+                cachedBandwidthLimitMbps = null
             }
             SyncNotifications.createChannels(application)
             if (hasConfiguration) {
@@ -327,20 +334,28 @@ object SyncManager {
         var lastProgress = 0L
         var recoveryRequired = false
         var networkWatch: AutoCloseable? = null
-        val callbacks = object : SyncCallbacks {
-            override val loggingEnabled: Boolean
-                get() = synchronized(lock) { loggingEnabledLocked(run.id) }
-
-            override fun checkCancelled() {
-                if (run.cancelled.get() || Thread.currentThread().isInterrupted) throw InterruptedIOException()
+        val cancellationCheck = SyncCancellationCheck(
+            isImmediatelyCancelled = {
+                run.cancelled.get() || Thread.currentThread().isInterrupted || run.mobileDataBlocked
+            },
+            checkPolicy = {
                 val currentTask = currentTask(run.id) ?: record.task
-                if (!notificationsAllowed(application) ||
-                    (!run.manual && !currentTask.isBackgroundEnabled(backgroundEnabled))) throw InterruptedIOException()
-                if (run.mobileDataBlocked || SyncNetworkPolicy.blocked(application, currentTask, blockMobileTwoWay)) {
+                val currentSettings = settings.value
+                if (!notificationsAllowed(application) || (!run.manual &&
+                        !currentTask.isBackgroundEnabled(currentSettings.backgroundEnabled))) {
+                    throw InterruptedIOException()
+                }
+                if (SyncNetworkPolicy.blocked(application, currentTask, currentSettings.blockMobileTwoWay)) {
                     run.mobileDataBlocked = true
                     throw InterruptedIOException()
                 }
             }
+        )
+        val callbacks = object : SyncCallbacks {
+            override val loggingEnabled: Boolean
+                get() = synchronized(lock) { loggingEnabledLocked(run.id) }
+
+            override fun checkCancelled() = cancellationCheck.check()
             override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) {
                 checkCancelled()
                 if (status != SyncStatus.SCANNING) {
@@ -353,7 +368,7 @@ object SyncManager {
                 if (now - lastProgress < 250 && (total == 0 || completed != total)) return
                 lastProgress = now
                 synchronized(lock) {
-                    checkCancelled()
+                    cancellationCheck.checkImmediate()
                     mutateLocked(run.id) { it.copy(status = status, completed = completed, total = total,
                         bytes = bytes, totalBytes = totalBytes) }
                 }
@@ -409,7 +424,7 @@ object SyncManager {
             }
             callbacks.checkCancelled()
             synchronized(lock) {
-                callbacks.checkCancelled()
+                cancellationCheck.checkImmediate()
                 // Queued tasks that lose their execution window have not actually run.
                 mutateLocked(run.id) { it.copy(lastRunMillis = System.currentTimeMillis()) }
                 appendRunLogLocked(run, "STARTED", details = SyncLogData.encode(
@@ -510,6 +525,7 @@ object SyncManager {
     }
     private fun publishLocked() { mutableRecords.value = repository.list() }
     private fun publishSettingsLocked() {
+        cachedBandwidthLimitMbps = repository.bandwidthLimitMbps
         mutableSettings.value = SyncSettings(repository.backgroundEnabled, repository.blockMobileTwoWay)
     }
     private fun currentTask(id: String): SyncTask? = synchronized(lock) { currentTaskLocked(id) }

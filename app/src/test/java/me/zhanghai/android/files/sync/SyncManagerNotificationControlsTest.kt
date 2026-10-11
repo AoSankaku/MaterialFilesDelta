@@ -201,6 +201,19 @@ class SyncManagerNotificationControlsTest {
         }
     }
 
+    @Test fun bandwidthLimitCachesReadsAndTracksPersistedChangesOnRefresh() {
+        SyncManager.setBandwidthLimitMbps(37)
+        assertEquals(37, SyncManager.bandwidthLimitMbps)
+        assertEquals(37, repository().bandwidthLimitMbps)
+
+        repository().bandwidthLimitMbps = 91
+        assertEquals("Getter should use the cached value until settings refresh", 37,
+            SyncManager.bandwidthLimitMbps)
+
+        SyncManager.refresh()
+        assertEquals(91, SyncManager.bandwidthLimitMbps)
+    }
+
     @Test fun cancelledRunPublishesResumeOnlyAfterActualFinallyAndOldCompletionKeepsSameIdResume() {
         SyncDavTestServer().use { dav ->
             val remoteTask = task.copy(id = "notification-controls-dav",

@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URI
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java8.nio.file.DirectoryStream
@@ -27,6 +28,7 @@ import me.zhanghai.android.files.provider.linux.syscall.Syscall
 import me.zhanghai.android.files.provider.linux.syscall.SyscallException
 import me.zhanghai.android.files.provider.sftp.isSftpPath
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
+import me.zhanghai.android.files.util.toHexString
 
 /** Indicates reserved sync staging data needs manual recovery before another run. */
 class SyncRecoveryException(cause: Throwable? = null) : IOException("Sync recovery required", cause)
@@ -394,7 +396,7 @@ object SyncRunner {
                         }
                     }
             }
-            val copiedDigest = digest.digest().joinToString("") { "%02x".format(it) }
+            val copiedDigest = digest.digest().toHexString().lowercase(Locale.ROOT)
             if (fileBytes != expectedSource.size || copiedDigest != expectedSource.digest) {
                 throw StaleSyncPlanException()
             }

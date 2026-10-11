@@ -34,6 +34,7 @@ import me.zhanghai.android.files.provider.webdav.isWebDavPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.NextcloudServer
 import me.zhanghai.android.files.storage.WebDavServer
+import me.zhanghai.android.files.util.toHexString
 import me.zhanghai.android.files.util.valueCompat
 
 /** Fully validates and snapshots one provider-backed directory tree. */
@@ -74,6 +75,7 @@ object SyncScanner {
     fun scan(root: Path, callbacks: SyncCallbacks, side: SyncSide? = null): Map<String, SyncEntry> {
         val validatedRoot = validateRoot(root)
         val entries = LinkedHashMap<String, SyncEntry>()
+        val hashBuffer = ByteArray(BUFFER_SIZE)
         var bytesHashed = 0L
         var visited = 0
 
@@ -106,7 +108,7 @@ object SyncScanner {
                             putUnique(entries, relative, SyncEntry(directory = true))
                             walk(child, relative, depth + 1)
                         } else {
-                            val digest = hashFile(child, attributes, callbacks) { bytes ->
+                            val digest = hashFile(child, attributes, callbacks, hashBuffer) { bytes ->
                                 bytesHashed += bytes
                                 callbacks.onProgress(
                                     SyncStatus.SCANNING, 0, 0, bytesHashed, 0
@@ -168,13 +170,14 @@ object SyncScanner {
         path: Path,
         initialAttributes: BasicFileAttributes,
         callbacks: SyncCallbacks,
+        buffer: ByteArray = ByteArray(BUFFER_SIZE),
         onBytes: (Long) -> Unit
     ): String {
+        require(buffer.size >= BUFFER_SIZE) { "Hash buffer must be at least $BUFFER_SIZE bytes" }
         requireSafeAttributes(path, initialAttributes)
         if (!initialAttributes.isRegularFile) throw IOException("Sync file changed during access")
         val digest = MessageDigest.getInstance("SHA-256")
         var total = 0L
-        val buffer = ByteArray(BUFFER_SIZE)
         path.newInputStream(LinkOption.NOFOLLOW_LINKS as OpenOption).use { input ->
             while (true) {
                 callbacks.checkCancelled()
@@ -193,7 +196,7 @@ object SyncScanner {
         ) {
             throw IOException("Sync file changed during access")
         }
-        return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it) }
+        return digest.digest().toHexString().lowercase(Locale.ROOT)
     }
 
     internal fun nameOf(path: Path): String {

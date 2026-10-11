@@ -6,6 +6,8 @@ import java.io.DataOutputStream
 import java.io.OutputStream
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.util.Locale
+import me.zhanghai.android.files.util.toHexString
 
 /** Builds a deterministic, content-based plan. This class never accesses a filesystem. */
 object SyncPlanner {
@@ -268,7 +270,7 @@ object SyncPlanner {
             output.writeInt(conflicts.size)
             conflicts.forEach(::string)
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString().lowercase(Locale.ROOT)
     }
 
     private fun entry(output: DataOutputStream, value: SyncEntry?) {

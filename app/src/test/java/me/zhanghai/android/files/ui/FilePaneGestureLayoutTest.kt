@@ -8,6 +8,7 @@ package me.zhanghai.android.files.ui
 import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -116,22 +117,75 @@ class FilePaneGestureLayoutTest {
     @Test
     @Config(qualifiers = "night")
     fun newPaneHintFollowsBoundaryDragAndDisappearsWhenGestureIsCancelled() {
-        val layout = newGestureLayout()
-        layout.addView(View(layout.context), ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        FilePaneGestureLayout::class.java.getDeclaredMethod("onFinishInflate")
-            .apply { isAccessible = true }.invoke(layout)
-        layout.measure(exactly(400), exactly(600))
-        layout.layout(0, 0, 400, 600)
+        val layout = newHintLayout()
         val hint = layout.getChildAt(1)
+        val background = hint.background as FilePaneSwipeHintDrawable
         layout.onSwipeProgress = { distance, _ -> layout.setNewPanePreview(distance, "New pane") }
         layout.onSwipeCancelled = { }
         dispatch(layout, MotionEvent.ACTION_DOWN, 200f, 300f, 0)
         dispatch(layout, MotionEvent.ACTION_MOVE, 120f, 300f, 20)
         assertEquals(View.VISIBLE, hint.visibility)
         assertEquals(-80f, hint.translationX, 0f)
-        dispatch(layout, MotionEvent.ACTION_CANCEL, 120f, 300f, 40)
-        assertEquals(View.GONE, hint.visibility)
+        assertEquals(0f, background.glowProgress, 0f)
+        dispatch(layout, MotionEvent.ACTION_MOVE, -200f, 300f, 40)
+        assertEquals(layout.width / 2f, hint.x + hint.width / 2f, 0f)
+        assertEquals(Color.WHITE, background.glowColor)
+        assertEquals(1f, background.glowProgress, 0f)
+        dispatch(layout, MotionEvent.ACTION_CANCEL, -200f, 300f, 60)
+        assertEquals(View.INVISIBLE, hint.visibility)
         assertEquals(0f, hint.translationX, 0f)
+        assertEquals(0f, background.glowProgress, 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "notnight")
+    fun newPaneHintStopsAtCenterAndGlowsOnlyAfterFurtherDrag() {
+        val layout = newHintLayout()
+        val hint = layout.getChildAt(1)
+        val background = hint.background as FilePaneSwipeHintDrawable
+        val distanceToCenter = hint.left + hint.width / 2f - layout.width / 2f
+        val density = layout.resources.displayMetrics.density
+
+        layout.setNewPanePreview(-distanceToCenter, "New pane")
+        assertEquals(layout.width / 2f, hint.x + hint.width / 2f, 0f)
+        assertEquals(0f, background.glowProgress, 0f)
+        layout.setNewPanePreview(-distanceToCenter - 16f * density, "New pane")
+        assertEquals(layout.width / 2f, hint.x + hint.width / 2f, 0f)
+        assertEquals(Color.BLACK, background.glowColor)
+        assertEquals(0.25f, background.glowProgress, 0.0001f)
+        layout.setNewPanePreview(-1000f, "New pane")
+        assertEquals(layout.width / 2f, hint.x + hint.width / 2f, 0f)
+        assertEquals(1f, background.glowProgress, 0f)
+
+        layout.setNewPanePreview(-distanceToCenter / 2f, "New pane")
+        assertTrue(hint.x + hint.width / 2f > layout.width / 2f)
+        assertEquals(0f, background.glowProgress, 0f)
+        layout.setNewPanePreview(10f, "New pane")
+        assertEquals(View.INVISIBLE, hint.visibility)
+        assertEquals(0f, hint.translationX, 0f)
+        assertEquals(0f, background.glowProgress, 0f)
+    }
+
+    @Test
+    @Config(qualifiers = "ldrtl")
+    fun newPaneHintUsesThePhysicalRightEdgeInRtlLayouts() {
+        val layout = newHintLayout()
+        val hint = layout.getChildAt(1)
+        assertTrue(hint.left + hint.width / 2f > layout.width / 2f)
+
+        layout.setNewPanePreview(-1000f, "New pane")
+        assertEquals(layout.width / 2f, hint.x + hint.width / 2f, 0f)
+    }
+
+    @Test
+    fun newPaneHintRemainsCenteredWhenTheLayoutIsResizedDuringDrag() {
+        val layout = newHintLayout()
+        val hint = layout.getChildAt(1)
+        layout.setNewPanePreview(-1000f, "New pane")
+
+        layout.measure(exactly(600), exactly(600))
+        layout.layout(0, 0, 600, 600)
+        assertEquals(300f, hint.x + hint.width / 2f, 0f)
     }
 
     @Test
@@ -337,6 +391,14 @@ class FilePaneGestureLayoutTest {
 
     private fun newGestureLayout() = FilePaneGestureLayout(context()).apply {
         gestureRegion = { _, _ -> PaneSwipeRegion.PANE }
+    }
+
+    private fun newHintLayout() = newGestureLayout().apply {
+        addView(View(context), ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        FilePaneGestureLayout::class.java.getDeclaredMethod("onFinishInflate")
+            .apply { isAccessible = true }.invoke(this)
+        measure(exactly(400), exactly(600))
+        layout(0, 0, 400, 600)
     }
 
     private fun newDrawerLayout() = FilePaneDrawerLayout(context()).apply {

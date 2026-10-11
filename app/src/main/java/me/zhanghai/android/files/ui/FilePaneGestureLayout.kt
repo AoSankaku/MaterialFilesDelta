@@ -9,7 +9,6 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -17,12 +16,10 @@ import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import androidx.annotation.AttrRes
-import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import me.zhanghai.android.files.databinding.FilePaneSwipeHintBinding
 import me.zhanghai.android.files.settings.Settings
-import me.zhanghai.android.files.util.getColorByAttr
 import me.zhanghai.android.files.util.valueCompat
 
 enum class PaneSwipeRegion {
@@ -73,6 +70,7 @@ class FilePaneGestureLayout @JvmOverloads constructor(
     private var swipeStartTranslationX = 0f
     private var hasSettledCurrentGesture = false
     private var newPaneHint: FilePaneSwipeHintBinding? = null
+    private var newPanePreviewDistanceX = 0f
 
     override fun onFinishInflate() {
         super.onFinishInflate()
@@ -80,23 +78,15 @@ class FilePaneGestureLayout @JvmOverloads constructor(
             newPaneHint = FilePaneSwipeHintBinding.inflate(
                 LayoutInflater.from(context), this, false
             ).apply {
-                val density = resources.displayMetrics.density
-                val surfaceColor =
-                    context.getColorByAttr(com.google.android.material.R.attr.colorSurface)
-                val primaryColor = context.getColorByAttr(androidx.appcompat.R.attr.colorPrimary)
-                val onSurfaceColor =
-                    context.getColorByAttr(com.google.android.material.R.attr.colorOnSurface)
-                root.background = (root.background.mutate() as GradientDrawable).apply {
-                    // Keep the fill opaque and the outline visible even on dark and black themes.
-                    setColor(ColorUtils.blendARGB(surfaceColor, primaryColor, 0.16f))
-                    setStroke(
-                        density.toInt().coerceAtLeast(1),
-                        ColorUtils.blendARGB(surfaceColor, onSurfaceColor, 0.32f)
-                    )
-                }
+                root.background = FilePaneSwipeHintDrawable(context)
                 addView(root)
             }
         }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        updateNewPanePreview()
     }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
@@ -225,15 +215,29 @@ class FilePaneGestureLayout @JvmOverloads constructor(
         val binding = newPaneHint ?: return
         val hint = binding.root
         if (distanceX >= 0f || label.isEmpty()) {
-            hint.visibility = GONE
+            newPanePreviewDistanceX = 0f
+            hint.visibility = INVISIBLE
             hint.translationX = 0f
             hint.alpha = 1f
+            (hint.background as FilePaneSwipeHintDrawable).glowProgress = 0f
             return
         }
         binding.labelText.text = label
         hint.visibility = VISIBLE
-        hint.translationX = distanceX.coerceAtLeast(-width.toFloat())
-        hint.alpha = (kotlin.math.abs(distanceX) / swipeGesture.minimumSwipeDistance).coerceIn(0f, 1f)
+        newPanePreviewDistanceX = distanceX
+        updateNewPanePreview()
+    }
+
+    private fun updateNewPanePreview() {
+        val hint = newPaneHint?.root ?: return
+        if (hint.visibility != VISIBLE) return
+        val distanceToCenter = (hint.left + hint.width / 2f - width / 2f).coerceAtLeast(0f)
+        val distance = -newPanePreviewDistanceX
+        hint.translationX = -distance.coerceAtMost(distanceToCenter)
+        hint.alpha = (distance / swipeGesture.minimumSwipeDistance).coerceIn(0f, 1f)
+        (hint.background as FilePaneSwipeHintDrawable).glowProgress =
+            ((distance - distanceToCenter) / (64f * resources.displayMetrics.density))
+                .coerceIn(0f, 1f)
     }
 
     /** Place a newly selected pane at the distance left by the finger and settle it home. */
@@ -248,6 +252,7 @@ class FilePaneGestureLayout @JvmOverloads constructor(
         settleAnimator?.cancel()
         settleAnimator = null
         getChildAt(0)?.translationX = 0f
+        setNewPanePreview(0f, "")
         swipeGesture.cancel()
         isHandlingSwipe = false
         lastReportedDisplacement = null

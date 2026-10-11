@@ -19,6 +19,7 @@ internal class SyncRepository(context: Context) {
     }
 
     private var logsAvailable = true
+    private var digestCacheAvailable = true
 
     init {
         try {
@@ -30,6 +31,16 @@ internal class SyncRepository(context: Context) {
         } catch (_: SQLiteException) {
             // Optional history must not prevent task configuration or checkpoints from opening.
             logsAvailable = false
+        }
+    }
+
+    init {
+        try {
+            database.execSQL("CREATE TABLE IF NOT EXISTS digest_cache_roots (task_id TEXT NOT NULL, side TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(task_id,side))")
+            database.execSQL("CREATE TABLE IF NOT EXISTS digest_cache (task_id TEXT NOT NULL, side TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, modified TEXT NOT NULL, file_key TEXT, digest TEXT NOT NULL, PRIMARY KEY(task_id,side,path))")
+        } catch (_: SQLiteException) {
+            // The comparison cache is optional and must not prevent synchronization history from opening.
+            digestCacheAvailable = false
         }
     }
 
@@ -89,7 +100,159 @@ internal class SyncRepository(context: Context) {
         }
     }
 
+    @Synchronized fun loadDigestCaches(
+        taskId: String,
+        shouldAbort: () -> Boolean = { false }
+    ): Map<SyncSide, SyncDigestCacheState> {
+        if (!digestCacheAvailable) return emptyMap()
+        return try {
+            val roots = mutableMapOf<SyncSide, String>()
+            database.rawQuery(
+                "SELECT side,root FROM digest_cache_roots WHERE task_id=?", arrayOf(taskId)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val side = runCatching { SyncSide.valueOf(cursor.getString(0)) }.getOrNull() ?: continue
+                    roots[side] = cursor.getString(1)
+                }
+            }
+            val files = mutableMapOf<SyncSide, MutableMap<String, SyncCachedDigest>>()
+            var rowsVisited = 0
+            database.rawQuery(
+                "SELECT side,path,size,modified,file_key,digest FROM digest_cache WHERE task_id=?",
+                arrayOf(taskId)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    if ((rowsVisited++ and CACHE_SAVE_CANCELLATION_INTERVAL_MASK) == 0 && shouldAbort()) {
+                        throw DigestCacheLoadAborted()
+                    }
+                    val side = runCatching { SyncSide.valueOf(cursor.getString(0)) }.getOrNull() ?: continue
+                    if (side !in roots) continue
+                    val path = cursor.getString(1) ?: continue
+                    if (!isValidCachePath(path)) continue
+                    val modified = cursor.getString(3) ?: continue
+                    val digestValue = cursor.getString(5) ?: continue
+                    val digest = SyncCachedDigest(
+                        cursor.getLong(2), modified,
+                        if (cursor.isNull(4)) null else cursor.getString(4), digestValue
+                    )
+                    if (!digest.isValid()) continue
+                    files.getOrPut(side) { mutableMapOf() }[path] = digest
+                }
+            }
+            roots.mapValues { (side, root) ->
+                SyncDigestCacheState(root, files[side].orEmpty().toMap())
+            }
+        } catch (_: DigestCacheLoadAborted) {
+            emptyMap()
+        } catch (_: Exception) {
+            digestCacheAvailable = false
+            emptyMap()
+        }
+    }
+
+    /** Applies a digest snapshot diff. Cache failures are intentionally independent of task data. */
+    @Synchronized fun saveDigestCache(
+        taskId: String,
+        side: SyncSide,
+        before: SyncDigestCacheState?,
+        after: SyncDigestCacheState,
+        shouldAbort: () -> Boolean = { false }
+    ): Boolean {
+        if (!digestCacheAvailable) return false
+        if (before != null && before.rootUri == after.rootUri && before.files == after.files) return true
+        return try {
+            var saved = false
+            database.beginTransaction()
+            try {
+                if (shouldAbort()) throw DigestCacheSaveAborted()
+                val taskExists = database.rawQuery(
+                    "SELECT 1 FROM tasks WHERE id=?", arrayOf(taskId)
+                ).use { it.moveToFirst() }
+                if (!taskExists) return false
+
+                val storedRoot = database.rawQuery(
+                    "SELECT root FROM digest_cache_roots WHERE task_id=? AND side=?",
+                    arrayOf(taskId, side.name)
+                ).use { if (it.moveToFirst()) it.getString(0) else null }
+                val canApplyDiff = storedRoot == after.rootUri && before?.rootUri == after.rootUri
+                val previousFiles = if (canApplyDiff) before?.files.orEmpty() else emptyMap()
+                if (!canApplyDiff) {
+                    database.delete("digest_cache", "task_id=? AND side=?", arrayOf(taskId, side.name))
+                    val insertedRoot = database.insertWithOnConflict("digest_cache_roots", null, ContentValues().apply {
+                        put("task_id", taskId)
+                        put("side", side.name)
+                        put("root", after.rootUri)
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                    if (insertedRoot == -1L) throw SQLiteException("Cannot save synchronization cache root")
+                }
+
+                var rowsVisited = 0
+                for (path in previousFiles.keys) {
+                    if (path in after.files) continue
+                    if ((rowsVisited++ and CACHE_SAVE_CANCELLATION_INTERVAL_MASK) == 0 && shouldAbort()) {
+                        throw DigestCacheSaveAborted()
+                    }
+                    database.delete("digest_cache", "task_id=? AND side=? AND path=?",
+                        arrayOf(taskId, side.name, path))
+                }
+                for ((path, digest) in after.files) {
+                    if (previousFiles[path] == digest) continue
+                    if ((rowsVisited++ and CACHE_SAVE_CANCELLATION_INTERVAL_MASK) == 0 && shouldAbort()) {
+                        throw DigestCacheSaveAborted()
+                    }
+                    val inserted = database.insertWithOnConflict("digest_cache", null, ContentValues().apply {
+                        put("task_id", taskId)
+                        put("side", side.name)
+                        put("path", path)
+                        put("size", digest.size)
+                        put("modified", digest.modifiedTime)
+                        put("file_key", digest.fileKey)
+                        put("digest", digest.digest)
+                    }, SQLiteDatabase.CONFLICT_REPLACE)
+                    if (inserted == -1L) throw SQLiteException("Cannot save synchronization digest cache")
+                }
+                if (shouldAbort()) throw DigestCacheSaveAborted()
+                database.setTransactionSuccessful()
+                saved = true
+            } catch (_: DigestCacheSaveAborted) {
+                // Roll back optional cache updates promptly when a run is stopped.
+            } finally {
+                database.endTransaction()
+            }
+            saved
+        } catch (_: SQLiteException) {
+            digestCacheAvailable = false
+            false
+        }
+    }
+
+    @Synchronized fun clearDigestCache(taskId: String): Boolean {
+        if (!digestCacheAvailable) return false
+        return try {
+            database.beginTransaction()
+            try {
+                database.delete("digest_cache", "task_id=?", arrayOf(taskId))
+                database.delete("digest_cache_roots", "task_id=?", arrayOf(taskId))
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+            true
+        } catch (_: SQLiteException) {
+            digestCacheAvailable = false
+            false
+        }
+    }
+
     @Synchronized fun remove(id: String) {
+        if (digestCacheAvailable) {
+            try {
+                database.delete("digest_cache", "task_id=?", arrayOf(id))
+                database.delete("digest_cache_roots", "task_id=?", arrayOf(id))
+            } catch (_: SQLiteException) {
+                digestCacheAvailable = false
+            }
+        }
         database.beginTransaction()
         try {
             database.delete("baseline", "task_id=?", arrayOf(id))
@@ -233,6 +396,13 @@ internal class SyncRepository(context: Context) {
         )
     }
 
+    private fun isValidCachePath(path: String): Boolean = try {
+        SyncPlanner.validateRelativePath(path)
+        true
+    } catch (_: Exception) {
+        false
+    }
+
     private fun encodeTask(task: SyncTask) = JSONObject().apply {
         put("id", task.id); put("name", task.name)
         put("left", task.leftUri); put("right", task.rightUri)
@@ -285,6 +455,7 @@ internal class SyncRepository(context: Context) {
         const val MAX_LOG_EVENT_BYTES = 64
         const val MAX_LOG_PATH_BYTES = 1024
         const val MAX_LOG_DETAILS_BYTES = 1536
+        const val CACHE_SAVE_CANCELLATION_INTERVAL_MASK = 0x7F
         const val OPTION_BACKGROUND = "background"
         const val OPTION_BLOCK_MOBILE_TWO_WAY = "block_mobile_two_way"
         const val OPTION_BANDWIDTH_LIMIT_MBPS = "bandwidth_limit_mbps"
@@ -292,4 +463,7 @@ internal class SyncRepository(context: Context) {
         const val MIN_BANDWIDTH_LIMIT_MBPS = 0
         const val MAX_BANDWIDTH_LIMIT_MBPS = 10_000
     }
+
+    private class DigestCacheSaveAborted : RuntimeException()
+    private class DigestCacheLoadAborted : RuntimeException()
 }

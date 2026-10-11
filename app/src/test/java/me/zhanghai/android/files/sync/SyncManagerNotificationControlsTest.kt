@@ -214,6 +214,28 @@ class SyncManagerNotificationControlsTest {
         assertEquals(91, SyncManager.bandwidthLimitMbps)
     }
 
+    @Test fun comparisonCacheClearsOnlyForAnIdleExistingTask() {
+        updateRecord(record().copy(status = SyncStatus.IDLE))
+        val state = SyncDigestCacheState("file:///left", mapOf("photo.jpg" to
+            SyncCachedDigest(1, "2026-10-11T00:00:00Z", null, "a".repeat(64))))
+        repository().saveDigestCache(task.id, SyncSide.LEFT, null, state)
+        val baseline = mapOf("kept.txt" to SyncEntry(false, 1, "baseline"))
+        repository().checkpoint(task.id, emptyMap(), baseline)
+
+        assertTrue(SyncManager.clearComparisonCache(task.id))
+        assertTrue(repository().loadDigestCaches(task.id).isEmpty())
+        assertEquals(baseline, repository().get(task.id)!!.baseline)
+
+        repository().saveDigestCache(task.id, SyncSide.LEFT, null, state)
+        activeRuns()[task.id] = newRun(task.id)
+        try {
+            assertFalse(SyncManager.clearComparisonCache(task.id))
+            assertEquals(state, repository().loadDigestCaches(task.id).getValue(SyncSide.LEFT))
+        } finally {
+            activeRuns().remove(task.id)
+        }
+    }
+
     @Test fun cancelledRunPublishesResumeOnlyAfterActualFinallyAndOldCompletionKeepsSameIdResume() {
         SyncDavTestServer().use { dav ->
             val remoteTask = task.copy(id = "notification-controls-dav",

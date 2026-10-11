@@ -52,6 +52,11 @@
     <string name="sync_pause">一時停止</string>
     <string name="sync_resume">再開</string>
     <string name="sync_show_logs">ログ</string>
+    <string name="sync_clear_comparison_cache">照合キャッシュを消去</string>
+    <string name="sync_comparison_cache_help">サイズと更新日時が同じファイルは前回の照合結果を再利用します。消去すると次回の同期で全ファイルの内容を照合します。</string>
+    <string name="sync_comparison_cache_clearing">照合キャッシュを消去中…</string>
+    <string name="sync_comparison_cache_cleared">次回の同期で全ファイルの内容を照合します。</string>
+    <string name="sync_comparison_cache_clear_failed">照合キャッシュを消去できませんでした。</string>
     <string name="sync_remove_task">削除</string>
     <string name="sync_logging_enabled">ログ：オン</string>
     <string name="sync_logging_disabled">ログ：オフ</string>

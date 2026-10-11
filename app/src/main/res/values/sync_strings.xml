@@ -52,6 +52,11 @@
     <string name="sync_pause">Pause</string>
     <string name="sync_resume">Resume</string>
     <string name="sync_show_logs">Logs</string>
+    <string name="sync_clear_comparison_cache">Clear comparison cache</string>
+    <string name="sync_comparison_cache_help">Files with unchanged size and modification time reuse their previous checksum. Clear the cache to check all file contents on the next sync.</string>
+    <string name="sync_comparison_cache_clearing">Clearing comparison cache…</string>
+    <string name="sync_comparison_cache_cleared">The next sync will check all file contents.</string>
+    <string name="sync_comparison_cache_clear_failed">Could not clear the comparison cache.</string>
     <string name="sync_remove_task">Remove</string>
     <string name="sync_logging_enabled">Logging on</string>
     <string name="sync_logging_disabled">Logging off</string>

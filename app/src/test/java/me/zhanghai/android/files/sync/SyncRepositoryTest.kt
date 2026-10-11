@@ -99,6 +99,98 @@ class SyncRepositoryTest {
         assertEquals(after, repository.get(task.id)!!.baseline)
     }
 
+    @Test fun digestCachePersistsByTaskAndSideAndAppliesRootAndEntryChanges() {
+        val otherTask = task.copy(id = "other-cache-task")
+        repository.insert(SyncRecord(task))
+        repository.insert(SyncRecord(otherTask))
+        val baseline = mapOf("kept.txt" to SyncEntry(false, 4, "baseline-digest"))
+        repository.checkpoint(task.id, emptyMap(), baseline)
+        repository.backgroundEnabled = true
+        fun digest(value: Char) = SyncCachedDigest(1, "2026-10-11T00:00:00Z", null,
+            value.toString().repeat(64))
+        val original = SyncDigestCacheState("file:///left", mapOf(
+            "kept.txt" to digest('a'), "removed.txt" to digest('b')))
+        val right = SyncDigestCacheState("file:///right", mapOf("right.txt" to digest('c')))
+
+        assertTrue(repository.saveDigestCache(task.id, SyncSide.LEFT, null, original))
+        assertTrue(repository.saveDigestCache(task.id, SyncSide.RIGHT, null, right))
+        assertTrue(repository.saveDigestCache(otherTask.id, SyncSide.LEFT, null,
+            SyncDigestCacheState("file:///left", mapOf("other.txt" to digest('d')))))
+        assertEquals(mapOf(SyncSide.LEFT to original, SyncSide.RIGHT to right),
+            repository.loadDigestCaches(task.id))
+
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        val loaded = repository.loadDigestCaches(task.id)
+        assertEquals(original, loaded[SyncSide.LEFT])
+        assertEquals(right, loaded[SyncSide.RIGHT])
+        assertEquals("other.txt", repository.loadDigestCaches(otherTask.id)
+            .getValue(SyncSide.LEFT).files.keys.single())
+
+        val updated = SyncDigestCacheState("file:///left", mapOf(
+            "kept.txt" to digest('a'), "added.txt" to digest('e')))
+        assertTrue(repository.saveDigestCache(task.id, SyncSide.LEFT, loaded[SyncSide.LEFT], updated))
+        assertEquals(updated, repository.loadDigestCaches(task.id).getValue(SyncSide.LEFT))
+
+        val newRoot = SyncDigestCacheState("file:///new-left", mapOf("new.txt" to digest('f')))
+        assertTrue(repository.saveDigestCache(task.id, SyncSide.LEFT, updated, newRoot))
+        assertEquals(newRoot, repository.loadDigestCaches(task.id).getValue(SyncSide.LEFT))
+        assertEquals(right, repository.loadDigestCaches(task.id).getValue(SyncSide.RIGHT))
+
+        assertTrue(repository.clearDigestCache(task.id))
+        assertTrue(repository.loadDigestCaches(task.id).isEmpty())
+        assertEquals(baseline, repository.get(task.id)!!.baseline)
+        assertTrue(repository.backgroundEnabled)
+
+        assertTrue(repository.saveDigestCache(task.id, SyncSide.LEFT, null, original))
+        repository.remove(task.id)
+        assertTrue(repository.loadDigestCaches(task.id).isEmpty())
+        assertEquals("other.txt", repository.loadDigestCaches(otherTask.id)
+            .getValue(SyncSide.LEFT).files.keys.single())
+    }
+
+    @Test fun abortedDigestCacheSaveRollsBackWithoutChangingTaskHistory() {
+        repository.insert(SyncRecord(task))
+        val baseline = mapOf("kept.txt" to SyncEntry(false, 4, "baseline-digest"))
+        repository.checkpoint(task.id, emptyMap(), baseline)
+        val files = (0..128).associate { index ->
+            "file-$index.txt" to SyncCachedDigest(1, "2026-10-11T00:00:00Z", null,
+                index.toString(16).padStart(64, '0'))
+        }
+        var cancellationChecks = 0
+
+        val saved = repository.saveDigestCache(task.id, SyncSide.LEFT, null,
+            SyncDigestCacheState("file:///left", files)) {
+            ++cancellationChecks == 3
+        }
+
+        assertFalse(saved)
+        assertEquals(3, cancellationChecks)
+        assertTrue(repository.loadDigestCaches(task.id).isEmpty())
+        assertEquals(baseline, repository.get(task.id)!!.baseline)
+    }
+
+    @Test fun malformedDigestCacheSchemaFallsBackWithoutAffectingTaskHistory() {
+        repository.insert(SyncRecord(task))
+        val baseline = mapOf("kept.txt" to SyncEntry(false, 4, "baseline-digest"))
+        repository.checkpoint(task.id, emptyMap(), baseline)
+        repository.close()
+
+        val databaseFile = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db")
+        val malformedDatabase = SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READWRITE)
+        try {
+            malformedDatabase.execSQL("DROP TABLE digest_cache")
+            malformedDatabase.execSQL("CREATE TABLE digest_cache (task_id TEXT NOT NULL, side TEXT NOT NULL)")
+        } finally {
+            malformedDatabase.close()
+        }
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+
+        assertTrue(repository.loadDigestCaches(task.id).isEmpty())
+        assertFalse(repository.clearDigestCache(task.id))
+        assertEquals(baseline, repository.get(task.id)!!.baseline)
+    }
+
     @Test fun taskConfigurationUpdateDoesNotEraseHistory() {
         val pendingReview = SyncRecord(task, status = SyncStatus.DELETION_REVIEW, completed = 3, total = 7,
             bytes = 10, totalBytes = 20, lastRunMillis = 1234, detail = "pending_approval",

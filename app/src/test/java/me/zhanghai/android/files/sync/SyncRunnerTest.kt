@@ -10,6 +10,8 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import java8.nio.file.attribute.BasicFileAttributes
@@ -570,6 +572,206 @@ class SyncRunnerTest {
         }
     }
 
+    @Test
+    fun warmDigestCacheStillRevalidatesCopySourceBeforeApplying() {
+        val fixture = roots()
+        try {
+            val source = fixture.left.resolve("source.txt")
+            source.writeText("first")
+            assertTrue(source.setLastModified(1_700_000_000_000L))
+            val cacheCallbacks = Callbacks()
+            SyncScanner.scan(fixture.leftPath, cacheCallbacks, SyncSide.LEFT,
+                SyncDigestCache(fixture.leftPath, null))
+            SyncScanner.scan(fixture.rightPath, cacheCallbacks, SyncSide.RIGHT,
+                SyncDigestCache(fixture.rightPath, null))
+
+            var changedAfterPlanning = false
+            val callbacks = Callbacks().apply {
+                onProgressAction = { status, completed, _, _, _ ->
+                    if (!changedAfterPlanning && status == SyncStatus.SYNCING && completed == 0) {
+                        source.writeText("later")
+                        assertTrue(source.setLastModified(1_700_000_000_000L))
+                        fixture.refresh(fixture.leftPath.resolve("source.txt"))
+                        changedAfterPlanning = true
+                    }
+                }
+            }
+            fixture.requests.clear()
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                emptyMap(), null, callbacks, cacheCallbacks.cacheStates.toMap())
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertTrue(changedAfterPlanning)
+            assertFalse(fixture.right.resolve("source.txt").exists())
+            assertEquals(1, fixture.requests.count { it.method == "GET" && it.path == "/left/source.txt" })
+            assertTrue(callbacks.cacheStates.getValue(SyncSide.LEFT).files.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun unchangedWarmCacheRunSkipsReadsInBothInitialAndFinalScans() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("same.txt").writeText("same")
+            fixture.right.resolve("same.txt").writeText("same")
+            assertTrue(fixture.left.resolve("same.txt").setLastModified(1_700_000_000_000L))
+            assertTrue(fixture.right.resolve("same.txt").setLastModified(1_700_000_000_000L))
+            val warmed = Callbacks()
+            val baseline = SyncScanner.scan(fixture.leftPath, warmed, SyncSide.LEFT,
+                SyncDigestCache(fixture.leftPath, null))
+            SyncScanner.scan(fixture.rightPath, warmed, SyncSide.RIGHT,
+                SyncDigestCache(fixture.rightPath, null))
+            fixture.requests.clear()
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                baseline, null, Callbacks(), warmed.cacheStates.toMap())
+
+            assertEquals(SyncStatus.COMPLETE, result.status)
+            assertTrue(result.plan.operations.isEmpty())
+            assertEquals(0, fixture.requests.count { it.method == "GET" })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun warmDigestCacheStillRevalidatesDeletionTargetBeforeRemovingIt() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("keep.txt").writeText("keep")
+            fixture.right.resolve("keep.txt").writeText("keep")
+            val tracked = fixture.right.resolve("tracked.txt")
+            tracked.writeText("first")
+            assertTrue(tracked.setLastModified(1_700_000_000_000L))
+            val baseline = mapOf("keep.txt" to entry("keep"), "tracked.txt" to entry("first"))
+            val warmed = Callbacks()
+            SyncScanner.scan(fixture.leftPath, warmed, SyncSide.LEFT, SyncDigestCache(fixture.leftPath, null))
+            SyncScanner.scan(fixture.rightPath, warmed, SyncSide.RIGHT, SyncDigestCache(fixture.rightPath, null))
+            fixture.requests.clear()
+
+            var changedAfterPlanning = false
+            val callbacks = Callbacks().apply {
+                onProgressAction = { status, completed, _, _, _ ->
+                    if (!changedAfterPlanning && status == SyncStatus.SYNCING && completed == 0) {
+                        tracked.writeText("later")
+                        assertTrue(tracked.setLastModified(1_700_000_000_000L))
+                        fixture.refresh(fixture.rightPath.resolve("tracked.txt"))
+                        changedAfterPlanning = true
+                    }
+                }
+            }
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                baseline, null, callbacks, warmed.cacheStates.toMap())
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertTrue(changedAfterPlanning)
+            assertEquals("later", tracked.readText())
+            assertEquals(1, fixture.requests.count { it.method == "GET" && it.path == "/right/tracked.txt" })
+            assertTrue(callbacks.cacheStates.getValue(SyncSide.RIGHT).files.keys.none { it == "tracked.txt" })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun warmCacheCopySourceIsHashedAgainDuringFinalRecheck() {
+        val fixture = roots()
+        try {
+            val source = fixture.left.resolve("source.txt")
+            source.writeText("first")
+            assertTrue(source.setLastModified(1_700_000_000_000L))
+            val warmed = Callbacks()
+            SyncScanner.scan(fixture.leftPath, warmed, SyncSide.LEFT, SyncDigestCache(fixture.leftPath, null))
+            SyncScanner.scan(fixture.rightPath, warmed, SyncSide.RIGHT, SyncDigestCache(fixture.rightPath, null))
+
+            val finalLeftRecheck = AtomicBoolean()
+            val finalLeftGets = AtomicInteger()
+            fixture.onRequest = { request ->
+                if (finalLeftRecheck.get() && request.method == "GET" && request.path == "/left/source.txt") {
+                    finalLeftGets.incrementAndGet()
+                }
+            }
+            var changed = false
+            val callbacks = Callbacks().apply {
+                onLogAction = { event, _, details, _ ->
+                    val json = runCatching { JSONObject(details) }.getOrNull()
+                    if (event == "PHASE" && json != null && json.optString("stage") == "recheck_left" &&
+                        json.optString("state") == "started") {
+                        source.writeText("later")
+                        assertTrue(source.setLastModified(1_700_000_000_000L))
+                        fixture.refresh(fixture.leftPath.resolve("source.txt"))
+                        changed = true
+                        finalLeftRecheck.set(true)
+                    }
+                }
+            }
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                emptyMap(), null, callbacks, warmed.cacheStates.toMap())
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertTrue(changed)
+            assertEquals(1, finalLeftGets.get())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun warmCacheCopyTargetIsHashedAgainDuringFinalRecheck() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("replace.txt").writeText("fresh")
+            val target = fixture.right.resolve("replace.txt")
+            target.writeText("older")
+            assertTrue(target.setLastModified(1_700_000_000_000L))
+            val baseline = mapOf("replace.txt" to entry("older"))
+            val warmed = Callbacks()
+            SyncScanner.scan(fixture.leftPath, warmed, SyncSide.LEFT, SyncDigestCache(fixture.leftPath, null))
+            SyncScanner.scan(fixture.rightPath, warmed, SyncSide.RIGHT, SyncDigestCache(fixture.rightPath, null))
+
+            val finalRightRecheck = AtomicBoolean()
+            val finalRightGets = AtomicInteger()
+            fixture.onRequest = { request ->
+                if (finalRightRecheck.get() && request.method == "GET" && request.path == "/right/replace.txt") {
+                    finalRightGets.incrementAndGet()
+                }
+            }
+            var changed = false
+            val callbacks = Callbacks().apply {
+                onLogAction = { event, _, details, _ ->
+                    val json = runCatching { JSONObject(details) }.getOrNull()
+                    if (event == "PHASE" && json != null && json.optString("stage") == "recheck_right" &&
+                        json.optString("state") == "started") {
+                        target.writeText("other")
+                        assertTrue(target.setLastModified(1_700_000_000_000L))
+                        fixture.refresh(fixture.rightPath.resolve("replace.txt"))
+                        changed = true
+                        finalRightRecheck.set(true)
+                    }
+                }
+            }
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                baseline, null, callbacks, warmed.cacheStates.toMap())
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertTrue(changed)
+            assertEquals(1, finalRightGets.get())
+            assertEquals(entry("other"), callbacks.cacheStates.getValue(SyncSide.RIGHT).files
+                .getValue("replace.txt").let { SyncEntry(false, it.size, it.digest) })
+        } finally {
+            fixture.close()
+        }
+    }
+
     private fun roots(): SyncDavTestServer = SyncDavTestServer()
 
     private fun entry(contents: String): SyncEntry {
@@ -593,6 +795,7 @@ class SyncRunnerTest {
 
     private class Callbacks : SyncCallbacks {
         val checkpoints = mutableListOf<Map<String, SyncEntry>>()
+        val cacheStates = mutableMapOf<SyncSide, SyncDigestCacheState>()
         var cancel = false
         var onProgressAction: ((SyncStatus, Int, Int, Long, Long) -> Unit)? = null
         var onCheckpointAction: ((Map<String, SyncEntry>) -> Unit)? = null
@@ -611,6 +814,10 @@ class SyncRunnerTest {
         }
 
         override fun onOperation(operation: SyncOperation) = Unit
+
+        override fun onScanCache(side: SyncSide, state: SyncDigestCacheState) {
+            cacheStates[side] = state
+        }
 
         override fun onLog(event: String, relativePath: String, details: String, flush: Boolean) {
             onLogAction?.invoke(event, relativePath, details, flush)

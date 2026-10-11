@@ -94,6 +94,75 @@ class SyncScannerTest {
         }
     }
 
+    @Test fun unchangedFilesReuseCachedDigestsAndCompletedScansPruneDeletedPaths() {
+        SyncDavTestServer().use { fixture ->
+            val file = fixture.left.resolve("cached.txt")
+            file.writeText("cached")
+            assertTrue(file.setLastModified(1_700_000_000_000L))
+            val firstCallbacks = Callbacks()
+
+            val first = SyncScanner.scan(fixture.leftPath, firstCallbacks, SyncSide.LEFT,
+                SyncDigestCache(fixture.leftPath, null))
+            val firstState = firstCallbacks.cacheStates.getValue(SyncSide.LEFT)
+            assertEquals(expectedEntry("cached".toByteArray()), first["cached.txt"])
+            assertEquals(1, fixture.requests.count { it.method == "GET" && it.path == "/left/cached.txt" })
+
+            fixture.requests.clear()
+            val secondCallbacks = Callbacks()
+            val second = SyncScanner.scan(fixture.leftPath, secondCallbacks, SyncSide.LEFT,
+                SyncDigestCache(fixture.leftPath, firstState))
+            assertEquals(first, second)
+            assertEquals(0, secondCallbacks.scannedBytes)
+            assertEquals(0, fixture.requests.count { it.method == "GET" })
+
+            fixture.right.resolve("cached.txt").writeText("cached")
+            assertTrue(fixture.right.resolve("cached.txt").setLastModified(1_700_000_000_000L))
+            fixture.requests.clear()
+            SyncScanner.scan(fixture.rightPath, Callbacks(), SyncSide.RIGHT,
+                SyncDigestCache(fixture.rightPath, firstState))
+            assertEquals("A cache from the other root must not suppress a read", 1,
+                fixture.requests.count { it.method == "GET" && it.path == "/right/cached.txt" })
+
+            fixture.delete(fixture.leftPath.resolve("cached.txt"))
+            val afterDeleteCallbacks = Callbacks()
+            val afterDelete = SyncScanner.scan(fixture.leftPath, afterDeleteCallbacks, SyncSide.LEFT,
+                SyncDigestCache(fixture.leftPath, secondCallbacks.cacheStates.getValue(SyncSide.LEFT)))
+            assertTrue(afterDelete.isEmpty())
+            assertTrue(afterDeleteCallbacks.cacheStates.getValue(SyncSide.LEFT).files.isEmpty())
+        }
+    }
+
+    @Test fun changedOrUncertainModificationTimeForcesAContentRead() {
+        SyncDavTestServer().use { fixture ->
+            val file = fixture.left.resolve("same-size.txt")
+            file.writeText("first")
+            assertTrue(file.setLastModified(1_700_000_000_000L))
+            val initialCallbacks = Callbacks()
+            SyncScanner.scan(fixture.leftPath, initialCallbacks, SyncSide.LEFT,
+                SyncDigestCache(fixture.leftPath, null))
+            val initialState = initialCallbacks.cacheStates.getValue(SyncSide.LEFT)
+
+            file.writeText("later")
+            assertTrue(file.setLastModified(1_800_000_000_000L))
+            fixture.refresh(fixture.leftPath.resolve("same-size.txt"))
+            fixture.requests.clear()
+            val changedCallbacks = Callbacks()
+            val changed = SyncScanner.scan(fixture.leftPath, changedCallbacks, SyncSide.LEFT,
+                SyncDigestCache(fixture.leftPath, initialState))
+            assertEquals(expectedEntry("later".toByteArray()), changed["same-size.txt"])
+            assertEquals(1, fixture.requests.count { it.method == "GET" && it.path == "/left/same-size.txt" })
+
+            assertTrue(file.setLastModified(0L))
+            fixture.refresh(fixture.leftPath.resolve("same-size.txt"))
+            fixture.requests.clear()
+            val uncertainCallbacks = Callbacks()
+            SyncScanner.scan(fixture.leftPath, uncertainCallbacks, SyncSide.LEFT,
+                SyncDigestCache(fixture.leftPath, changedCallbacks.cacheStates.getValue(SyncSide.LEFT)))
+            assertEquals(1, fixture.requests.count { it.method == "GET" && it.path == "/left/same-size.txt" })
+            assertTrue(uncertainCallbacks.cacheStates.getValue(SyncSide.LEFT).files.isEmpty())
+        }
+    }
+
     private fun expectedEntry(bytes: ByteArray): SyncEntry = SyncEntry(
         directory = false,
         size = bytes.size.toLong(),
@@ -103,11 +172,15 @@ class SyncScannerTest {
 
     private open class Callbacks : SyncCallbacks {
         var scannedBytes = 0L
+        val cacheStates = mutableMapOf<SyncSide, SyncDigestCacheState>()
         override fun checkCancelled() = Unit
         override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) {
             if (status == SyncStatus.SCANNING) scannedBytes = bytes
         }
         override fun onOperation(operation: SyncOperation) = Unit
+        override fun onScanCache(side: SyncSide, state: SyncDigestCacheState) {
+            cacheStates[side] = state
+        }
         override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
     }
 }

@@ -64,6 +64,11 @@ private class GuardedSyncCallbacks(private val delegate: SyncCallbacks) : SyncCa
         runCatching { delegate.onLog(event, relativePath, details, flush) }
     }
 
+    override fun onScanCache(side: SyncSide, state: SyncDigestCacheState) {
+        // Digest persistence is optional and must never change sync behavior.
+        runCatching { delegate.onScanCache(side, state) }
+    }
+
     override fun onCheckpoint(baseline: Map<String, SyncEntry>) =
         invoke { delegate.onCheckpoint(baseline) }
 
@@ -94,7 +99,8 @@ object SyncRunner {
         mode: SyncMode,
         baseline: Map<String, SyncEntry>,
         approvedFingerprint: String?,
-        callbacks: SyncCallbacks
+        callbacks: SyncCallbacks,
+        digestCaches: Map<SyncSide, SyncDigestCacheState>? = null
     ): SyncRunResult {
         var workingBaseline = baseline.toMutableMap()
         var plan = EMPTY_PLAN
@@ -103,9 +109,41 @@ object SyncRunner {
         var relativePath = ""
         var failureSourceSide: SyncSide? = null
         var failureTargetSide: SyncSide? = null
+        var digestCacheBySide: Map<SyncSide, SyncDigestCache>? = null
         try {
             val safeCallbacks = GuardedSyncCallbacks(callbacks)
             safeCallbacks.checkCancelled()
+
+            fun scanRoot(root: Path, scanSide: SyncSide): Map<String, SyncEntry> {
+                val cache = digestCacheBySide?.get(scanSide)
+                return if (cache == null) SyncScanner.scan(root, safeCallbacks, scanSide)
+                else SyncScanner.scan(root, safeCallbacks, scanSide, cache)
+            }
+
+            fun publishInvalidatedCaches(operations: List<SyncOperation>) {
+                val caches = digestCacheBySide ?: return
+                val changedSides = mutableSetOf<SyncSide>()
+                for (operation in operations) {
+                    if (caches.getValue(operation.side).invalidate(
+                            operation.relativePath,
+                            includeDescendants = operation.kind == SyncOperationKind.DELETE &&
+                                operation.expectedTarget?.directory == true
+                        )) {
+                        changedSides += operation.side
+                    }
+                    if (operation.kind == SyncOperationKind.COPY) {
+                        operation.sourceSide?.let { sourceSide ->
+                            if (caches.getValue(sourceSide).invalidate(operation.relativePath,
+                                    includeDescendants = false)) {
+                                changedSides += sourceSide
+                            }
+                        }
+                    }
+                }
+                changedSides.forEach { changedSide ->
+                    safeCallbacks.onScanCache(changedSide, caches.getValue(changedSide).snapshot())
+                }
+            }
 
             fun phase(name: String, phaseSide: SyncSide? = null, state: String = "started") {
                 if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("PHASE", details = SyncLogData.encode(
@@ -121,10 +159,17 @@ object SyncRunner {
             side = null
             phase("validation", state = "complete")
 
+            digestCacheBySide = digestCaches?.let { initialStates ->
+                mapOf(
+                    SyncSide.LEFT to SyncDigestCache(leftRoot, initialStates[SyncSide.LEFT]),
+                    SyncSide.RIGHT to SyncDigestCache(rightRoot, initialStates[SyncSide.RIGHT])
+                )
+            }
+
             stage = "scan_left"
             side = SyncSide.LEFT
             phase(stage, side)
-            val leftSnapshot = SyncScanner.scan(leftRoot, safeCallbacks, side)
+            val leftSnapshot = scanRoot(leftRoot, SyncSide.LEFT)
             if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("SNAPSHOT", details = SyncLogData.encode(
                 "stage" to stage, "side" to side?.name, "folders" to leftSnapshot.values.count { it.directory },
                 "files" to leftSnapshot.values.count { !it.directory }, "bytes" to snapshotBytes(leftSnapshot)
@@ -133,7 +178,7 @@ object SyncRunner {
             stage = "scan_right"
             side = SyncSide.RIGHT
             phase(stage, side)
-            val rightSnapshot = SyncScanner.scan(rightRoot, safeCallbacks, side)
+            val rightSnapshot = scanRoot(rightRoot, SyncSide.RIGHT)
             if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("SNAPSHOT", details = SyncLogData.encode(
                 "stage" to stage, "side" to side?.name, "folders" to rightSnapshot.values.count { it.directory },
                 "files" to rightSnapshot.values.count { !it.directory }, "bytes" to snapshotBytes(rightSnapshot)
@@ -173,6 +218,7 @@ object SyncRunner {
             stage = "applying"
             side = null
             phase(stage)
+            publishInvalidatedCaches(plan.operations)
             val roots = mapOf(SyncSide.LEFT to leftRoot, SyncSide.RIGHT to rightRoot)
             val expectedLeft = leftSnapshot.toMutableMap()
             val expectedRight = rightSnapshot.toMutableMap()
@@ -220,11 +266,11 @@ object SyncRunner {
             stage = "recheck_left"
             side = SyncSide.LEFT
             phase(stage, side)
-            val finalLeft = SyncScanner.scan(leftRoot, safeCallbacks, side)
+            val finalLeft = scanRoot(leftRoot, SyncSide.LEFT)
             stage = "recheck_right"
             side = SyncSide.RIGHT
             phase(stage, side)
-            val finalRight = SyncScanner.scan(rightRoot, safeCallbacks, side)
+            val finalRight = scanRoot(rightRoot, SyncSide.RIGHT)
             val leftChanged = finalLeft != expectedLeft
             val rightChanged = finalRight != expectedRight
             if (leftChanged || rightChanged) {

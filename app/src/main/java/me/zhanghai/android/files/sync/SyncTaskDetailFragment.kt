@@ -50,6 +50,7 @@ class SyncTaskDetailFragment : Fragment() {
     private var settings = SyncSettings()
     private var isChangingEnabled = false
     private var isChangingLogging = false
+    private var isClearingComparisonCache = false
     private var hasPendingBackgroundOverride = false
     private var pendingBackgroundOverride: Boolean? = null
     private var pendingManualStart = false
@@ -113,6 +114,7 @@ class SyncTaskDetailFragment : Fragment() {
             else SyncManager.pause(taskId)
         }
         binding.logsButton.setOnClickListener { showLogs() }
+        binding.clearComparisonCacheButton.setOnClickListener { clearComparisonCache() }
         binding.removeButton.setOnClickListener { confirmRemoveTask() }
 
         viewLifecycleOwner.lifecycleScope.launch {
@@ -214,7 +216,30 @@ class SyncTaskDetailFragment : Fragment() {
             SyncStatus.CONFLICT -> R.string.sync_review_conflicts
             else -> R.string.sync_now
         })
-        binding.syncNowButton.isEnabled = !isRunning
+        binding.syncNowButton.isEnabled = !isRunning && !isClearingComparisonCache
+        binding.pauseButton.isEnabled = !isClearingComparisonCache
+        binding.clearComparisonCacheButton.isEnabled = !isRunning && !isClearingComparisonCache
+        binding.clearComparisonCacheButton.setText(if (isClearingComparisonCache)
+            R.string.sync_comparison_cache_clearing else R.string.sync_clear_comparison_cache)
+    }
+
+    private fun clearComparisonCache() {
+        if (isClearingComparisonCache) return
+        isClearingComparisonCache = true
+        record?.let(::renderRecord)
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val cleared = withContext(Dispatchers.IO) { SyncManager.clearComparisonCache(taskId) }
+                if (view != null) showToast(if (cleared) R.string.sync_comparison_cache_cleared
+                    else R.string.sync_comparison_cache_clear_failed)
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                if (view != null) showToast(R.string.sync_comparison_cache_clear_failed)
+            } finally {
+                isClearingComparisonCache = false
+                if (view != null) record?.let(::renderRecord)
+            }
+        }
     }
 
     private fun renderProgress(current: SyncRecord) {

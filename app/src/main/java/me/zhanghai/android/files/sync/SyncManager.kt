@@ -186,6 +186,11 @@ object SyncManager {
         reschedule(application)
     }
 
+    internal fun clearComparisonCache(id: String): Boolean = synchronized(lock) {
+        if (id in runs || currentRecordLocked(id) == null) return@synchronized false
+        repository.clearDigestCache(id)
+    }
+
     fun pause(id: String) {
         synchronized(lock) {
             runs[id]?.stopReason = "user_pause"
@@ -330,6 +335,7 @@ object SyncManager {
 
     private fun execute(run: Run, record: SyncRecord, approval: String?, onFinished: () -> Unit) {
         run.runnerThread = Thread.currentThread()
+        val digestCacheStates = mutableMapOf<SyncSide, SyncDigestCacheState>()
         var baseline = record.baseline
         var lastProgress = 0L
         var recoveryRequired = false
@@ -397,6 +403,16 @@ object SyncManager {
                     } else discardRunLogLocked(run)
                 }
             }
+            override fun onScanCache(side: SyncSide, state: SyncDigestCacheState) {
+                val taskStillExists = synchronized(lock) { currentRecordLocked(run.id) != null }
+                if (!taskStillExists) return
+                val saved = runCatching {
+                    repository.saveDigestCache(run.id, side, digestCacheStates[side], state) {
+                        run.cancelled.get() || Thread.currentThread().isInterrupted || run.mobileDataBlocked
+                    }
+                }.getOrDefault(false)
+                if (saved) digestCacheStates[side] = state
+            }
             override fun onCheckpoint(nextBaseline: Map<String, SyncEntry>) {
                 synchronized(lock) {
                     // A successfully completed mutation must be recorded even when cancellation
@@ -435,9 +451,14 @@ object SyncManager {
             // Root validation can wait on a remote server before the scanner reports progress.
             if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
             val transferControl = SyncBandwidthLimiter({ bandwidthLimitMbps }, callbacks::checkCancelled)
+            digestCacheStates.putAll(runCatching {
+                repository.loadDigestCaches(run.id) {
+                    run.cancelled.get() || Thread.currentThread().isInterrupted || run.mobileDataBlocked
+                }
+            }.getOrDefault(emptyMap()))
             val result = NetworkTransferContext.withControl(transferControl) {
                 SyncRunner.run(Paths.get(URI(record.task.leftUri)), Paths.get(URI(record.task.rightUri)),
-                    record.task.mode, baseline, approval, callbacks)
+                    record.task.mode, baseline, approval, callbacks, digestCacheStates.toMap())
             }
             recoveryRequired = result.detail == "recovery_required"
             callbacks.onCheckpoint(result.baseline)

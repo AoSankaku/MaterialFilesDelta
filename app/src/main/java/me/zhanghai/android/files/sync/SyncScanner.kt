@@ -73,9 +73,19 @@ object SyncScanner {
     }
 
     fun scan(root: Path, callbacks: SyncCallbacks, side: SyncSide? = null): Map<String, SyncEntry> {
+        return scan(root, callbacks, side, null)
+    }
+
+    internal fun scan(
+        root: Path,
+        callbacks: SyncCallbacks,
+        side: SyncSide?,
+        digestCache: SyncDigestCache?
+    ): Map<String, SyncEntry> {
         val validatedRoot = validateRoot(root)
         val entries = LinkedHashMap<String, SyncEntry>()
         val hashBuffer = ByteArray(BUFFER_SIZE)
+        val cachedFilesSeen = mutableSetOf<String>()
         var bytesHashed = 0L
         var visited = 0
 
@@ -108,12 +118,16 @@ object SyncScanner {
                             putUnique(entries, relative, SyncEntry(directory = true))
                             walk(child, relative, depth + 1)
                         } else {
-                            val digest = hashFile(child, attributes, callbacks, hashBuffer) { bytes ->
-                                bytesHashed += bytes
-                                callbacks.onProgress(
-                                    SyncStatus.SCANNING, 0, 0, bytesHashed, 0
-                                )
+                            val cachedDigest = digestCache?.find(relative, attributes)
+                            val digest = cachedDigest ?: hashFile(child, attributes, callbacks, hashBuffer) { bytes ->
+                                    bytesHashed += bytes
+                                    callbacks.onProgress(SyncStatus.SCANNING, 0, 0, bytesHashed, 0)
+                                }.also {
+                                    if (digestCache?.remember(relative, attributes, it) == true) {
+                                        cachedFilesSeen += relative
+                                    }
                             }
+                            if (cachedDigest != null) cachedFilesSeen += relative
                             putUnique(
                                 entries,
                                 relative,
@@ -143,6 +157,10 @@ object SyncScanner {
 
         callbacks.onProgress(SyncStatus.SCANNING, 0, 0, 0, 0)
         walk(validatedRoot, "", 0)
+        digestCache?.let { cache ->
+            val state = cache.finishScan(cachedFilesSeen)
+            side?.let { callbacks.onScanCache(it, state) }
+        }
         return entries.toSortedMap()
     }
 

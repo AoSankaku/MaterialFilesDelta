@@ -76,6 +76,8 @@ interface SyncCallbacks {
     fun onOperation(operation: SyncOperation, elapsedMillis: Long) = onOperation(operation)
     val loggingEnabled: Boolean get() = true
     fun onLog(event: String, relativePath: String = "", details: String = "", flush: Boolean = false) = Unit
+    /** Called after a complete scan or cache invalidation; persistence is optional. */
+    fun onScanCache(side: SyncSide, state: SyncDigestCacheState) = Unit
     /** Called after each completed operation, so interrupted runs retain their history. */
     fun onCheckpoint(baseline: Map<String, SyncEntry>)
 }

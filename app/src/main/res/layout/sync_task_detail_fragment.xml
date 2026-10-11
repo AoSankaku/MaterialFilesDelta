@@ -207,6 +207,24 @@
                 android:text="@string/sync_pause" />
 
             <com.google.android.material.button.MaterialButton
+                android:id="@+id/clearComparisonCacheButton"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="52dp"
+                android:text="@string/sync_clear_comparison_cache"
+                app:icon="@drawable/refresh_icon_white_24dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/sync_comparison_cache_help"
+                android:textAppearance="?textAppearanceBodySmall" />
+
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/logsButton"
                 style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                 android:layout_width="match_parent"

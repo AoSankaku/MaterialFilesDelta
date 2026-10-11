@@ -183,6 +183,118 @@ class SyncPlannerTest {
         }
     }
 
+    @Test
+    fun resolutionAppliesOppositePerFileChoicesAndRetainsUnrelatedOperations() {
+        val old = file("old")
+        val left = mapOf("a.txt" to file("left"), "b.txt" to file("left b"), "left-only.txt" to file("left only"))
+        val right = mapOf("a.txt" to file("right"), "b.txt" to file("right b"), "right-only.txt" to file("right only"))
+        val baseline = mapOf("a.txt" to old, "b.txt" to old)
+        val normal = SyncPlanner.plan(SyncMode.TWO_WAY, left, right, baseline, "roots")
+        val resolution = SyncResolution(normal.fingerprint, mapOf(
+            "a.txt" to SyncSide.LEFT, "b.txt" to SyncSide.RIGHT
+        ))
+
+        val plan = SyncPlanner.resolve(SyncMode.TWO_WAY, left, right, baseline, resolution, "roots")
+
+        assertTrue(plan.conflicts.isEmpty())
+        assertEquals(setOf("a.txt", "b.txt", "left-only.txt", "right-only.txt"),
+            plan.operations.map { it.relativePath }.toSet())
+        assertEquals(SyncSide.LEFT, plan.operations.single { it.relativePath == "a.txt" }.sourceSide)
+        assertEquals(SyncSide.RIGHT, plan.operations.single { it.relativePath == "b.txt" }.sourceSide)
+        assertTrue(plan.operations.any { it.relativePath == "left-only.txt" && it.sourceSide == SyncSide.LEFT })
+        assertTrue(plan.operations.any { it.relativePath == "right-only.txt" && it.sourceSide == SyncSide.RIGHT })
+    }
+
+    @Test
+    fun choosingDirectoryRootResolvesItsWholeDeletionVsEditSubtree() {
+        val baseline = mapOf("folder" to SyncEntry(true), "folder/old.txt" to file("old"))
+        val left = emptyMap<String, SyncEntry>()
+        val right = mapOf("folder" to SyncEntry(true), "folder/old.txt" to file("edited"),
+            "folder/new.txt" to file("new"))
+        val normal = SyncPlanner.plan(SyncMode.TWO_WAY, left, right, baseline)
+        assertEquals("folder", SyncPlanner.conflictRoots(normal.conflicts).single())
+
+        val plan = SyncPlanner.resolve(SyncMode.TWO_WAY, left, right, baseline,
+            SyncResolution(normal.fingerprint, mapOf("folder" to SyncSide.RIGHT)))
+
+        assertTrue(plan.operations.any { it.kind == SyncOperationKind.CREATE_DIRECTORY && it.relativePath == "folder" })
+        assertTrue(plan.operations.any { it.kind == SyncOperationKind.COPY && it.relativePath == "folder/old.txt" })
+        assertTrue(plan.operations.any { it.kind == SyncOperationKind.COPY && it.relativePath == "folder/new.txt" })
+        assertFalse(plan.requiresDeletionApproval)
+    }
+
+    @Test
+    fun resolvingConflictsPreservesUntrackedDestinationExtrasButMirrorDeletesThem() {
+        val old = file("old")
+        val left = mapOf("tracked.txt" to old)
+        val right = mapOf("tracked.txt" to file("edited"), "extra.txt" to file("extra"))
+        val baseline = mapOf("tracked.txt" to old)
+        val normal = SyncPlanner.plan(SyncMode.ONE_WAY, left, right, baseline)
+        val keepExtra = SyncPlanner.resolve(SyncMode.ONE_WAY, left, right, baseline,
+            SyncResolution(normal.fingerprint, mapOf("tracked.txt" to SyncSide.LEFT)))
+        assertFalse(keepExtra.operations.any { it.kind == SyncOperationKind.DELETE && it.relativePath == "extra.txt" })
+
+        val conflictLeft = mapOf("conflict.txt" to file("left"), "left-extra.txt" to file("left extra"))
+        val conflictRight = mapOf("conflict.txt" to file("right"), "right-extra.txt" to file("right extra"))
+        val mirrorNormal = SyncPlanner.plan(SyncMode.TWO_WAY, conflictLeft, conflictRight, emptyMap())
+        val mirrorLeft = SyncPlanner.resolve(SyncMode.TWO_WAY, conflictLeft, conflictRight, emptyMap(),
+            SyncResolution(mirrorNormal.fingerprint, mirrorSide = SyncSide.LEFT))
+
+        assertTrue(mirrorLeft.operations.any {
+            it.kind == SyncOperationKind.DELETE && it.side == SyncSide.RIGHT && it.relativePath == "right-extra.txt"
+        })
+        assertTrue(mirrorLeft.operations.any {
+            it.kind == SyncOperationKind.COPY && it.side == SyncSide.RIGHT && it.relativePath == "left-extra.txt"
+        })
+        assertTrue(mirrorLeft.requiresDeletionApproval)
+    }
+
+    @Test
+    fun fileDirectoryReplacementsDeleteBeforeCreatingAndCarrySourceGuard() {
+        val fileAtRoot = mapOf("item" to file("content"))
+        val directoryAtRoot = mapOf("item" to SyncEntry(true), "item/child.txt" to file("child"))
+        val leftFile = SyncPlanner.plan(SyncMode.TWO_WAY, fileAtRoot, directoryAtRoot, emptyMap())
+        val fileChoice = SyncPlanner.resolve(SyncMode.TWO_WAY, fileAtRoot, directoryAtRoot, emptyMap(),
+            SyncResolution(leftFile.fingerprint, mapOf("item" to SyncSide.LEFT)))
+        val guardedFileDelete = fileChoice.operations.single {
+            it.kind == SyncOperationKind.DELETE && it.relativePath == "item"
+        }
+        assertEquals("item", guardedFileDelete.replacementSourcePath)
+        assertEquals(file("content"), guardedFileDelete.expectedSource)
+        assertTrue(fileChoice.operations.indexOf(guardedFileDelete) < fileChoice.operations.indexOfFirst {
+            it.kind == SyncOperationKind.COPY && it.relativePath == "item"
+        })
+
+        val rightFile = SyncPlanner.plan(SyncMode.TWO_WAY, directoryAtRoot, fileAtRoot, emptyMap())
+        val directoryChoice = SyncPlanner.resolve(SyncMode.TWO_WAY, directoryAtRoot, fileAtRoot, emptyMap(),
+            SyncResolution(rightFile.fingerprint, mapOf("item" to SyncSide.LEFT)))
+        val deleteIndexes = fileChoice.operations.withIndex().filter { it.value.kind == SyncOperationKind.DELETE }
+        assertTrue(deleteIndexes.any { it.value.relativePath == "item/child.txt" })
+        assertTrue(deleteIndexes.first { it.value.relativePath == "item/child.txt" }.index <
+            deleteIndexes.first { it.value.relativePath == "item" }.index)
+        assertTrue(directoryChoice.operations.indexOfFirst { it.kind == SyncOperationKind.DELETE } <
+            directoryChoice.operations.indexOfFirst { it.kind == SyncOperationKind.CREATE_DIRECTORY })
+    }
+
+    @Test
+    fun resolutionRejectsStaleAndIncompleteOrUnsafeChoices() {
+        val left = mapOf("a.txt" to file("left"), "b.txt" to file("left b"))
+        val right = mapOf("a.txt" to file("right"), "b.txt" to file("right b"))
+        val normal = SyncPlanner.plan(SyncMode.TWO_WAY, left, right, emptyMap())
+        fun resolve(choices: Map<String, SyncSide>, fingerprint: String = normal.fingerprint) =
+            SyncPlanner.resolve(SyncMode.TWO_WAY, left, right, emptyMap(), SyncResolution(fingerprint, choices))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            resolve(mapOf("a.txt" to SyncSide.LEFT))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            resolve(mapOf("a.txt" to SyncSide.LEFT, "b.txt" to SyncSide.RIGHT, "../escape" to SyncSide.LEFT))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            resolve(mapOf("a.txt" to SyncSide.LEFT, "b.txt" to SyncSide.RIGHT), "stale")
+        }
+    }
+
     private fun file(content: String): SyncEntry {
         val bytes = content.toByteArray(Charsets.UTF_8)
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)

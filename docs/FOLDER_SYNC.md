@@ -67,6 +67,32 @@ and history stay in device-local app storage and are excluded from Android
 backup. Removing a task removes its configuration/history, without removing
 either folder's files.
 
+### Resolving changed files
+
+**Resolve changed files** opens a comparison screen with the two folder locations,
+file/folder type, size, and changes relative to the last synchronized version.
+Files with different contents are identified even when their sizes are equal.
+Open either version to inspect it. A conflicting folder can be expanded to show
+its differing descendants.
+
+Choose left or right for each conflict, or use the folder buttons to choose all
+conflicts beneath that folder. **All conflicts: left/right** fills every choice;
+individual choices can still be changed afterward. Selecting a conflicting
+folder makes its whole subtree match the chosen side, including deletions.
+Other files continue to follow the task's ordinary synchronization rules.
+
+**Make the entire right folder match left** and its reverse reconcile the entire
+pair, including nonconflicting files. Destination-only files are deleted in this
+mode, unlike ordinary one-way synchronization. File/folder type differences are
+resolved by removing the reviewed target entries before creating the chosen type.
+
+**Review changes** lists every copy, overwrite, folder creation and deletion.
+Nothing is applied until **Apply and sync**. Choices are valid for this run only;
+they do not configure an automatic winner for future conflicts. Sync reads both
+folders again without reusing comparison digests and rejects the approval if
+the compared contents changed. Conflicts created by an older app version may
+need **Refresh comparison** once to capture both versions.
+
 The complete plan is checked before modifying files. Deletion review is required
 for at least 10 entries, at least 3 files comprising 25% of managed files, or a
 previously synchronized side becoming empty when the plan includes deletions.
@@ -85,7 +111,8 @@ task for manual resumption.
 
 ## Recovery and limits
 
-Inspect conflicting files, make their desired contents agree, and retry. Check
+Inspect conflicting files and choose the versions to keep in the comparison
+screen, or make their contents agree manually and retry. Check
 connections and permissions before retrying errors. `.materialfiles-sync-*` names
 are reserved for sibling stages and backups. A leftover stage/backup pauses
 future work: inspect it and the original path, restore the desired version, then

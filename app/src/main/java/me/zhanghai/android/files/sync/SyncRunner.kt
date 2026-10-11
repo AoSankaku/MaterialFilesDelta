@@ -100,7 +100,8 @@ object SyncRunner {
         baseline: Map<String, SyncEntry>,
         approvedFingerprint: String?,
         callbacks: SyncCallbacks,
-        digestCaches: Map<SyncSide, SyncDigestCacheState>? = null
+        digestCaches: Map<SyncSide, SyncDigestCacheState>? = null,
+        resolution: SyncResolution? = null
     ): SyncRunResult {
         var workingBaseline = baseline.toMutableMap()
         var plan = EMPTY_PLAN
@@ -159,7 +160,9 @@ object SyncRunner {
             side = null
             phase("validation", state = "complete")
 
-            digestCacheBySide = digestCaches?.let { initialStates ->
+            // A comparison choice must be checked against fresh content hashes; cached metadata
+            // can otherwise hide a same-size edit with a preserved timestamp.
+            digestCacheBySide = digestCaches?.takeIf { resolution == null }?.let { initialStates ->
                 mapOf(
                     SyncSide.LEFT to SyncDigestCache(leftRoot, initialStates[SyncSide.LEFT]),
                     SyncSide.RIGHT to SyncDigestCache(rightRoot, initialStates[SyncSide.RIGHT])
@@ -188,9 +191,22 @@ object SyncRunner {
             stage = "planning"
             side = null
             phase(stage)
-            plan = SyncPlanner.plan(
-                mode, leftSnapshot, rightSnapshot, baseline,
-                identity = "${leftRoot.toUri()}\u0000${rightRoot.toUri()}"
+            val identity = "${leftRoot.toUri()}\u0000${rightRoot.toUri()}"
+            val normalPlan = SyncPlanner.plan(mode, leftSnapshot, rightSnapshot, baseline, identity)
+            if (resolution != null && resolution.comparisonFingerprint != normalPlan.fingerprint) {
+                val comparison = normalPlan.conflicts.takeIf { it.isNotEmpty() }?.let {
+                    SyncComparison(leftSnapshot.toMap(), rightSnapshot.toMap(), baseline.toMap(),
+                        normalPlan.fingerprint, identity, it.toList())
+                }
+                return if (comparison != null) {
+                    SyncRunResult(SyncStatus.CONFLICT, workingBaseline, normalPlan, "resolution_stale",
+                        comparison = comparison)
+                } else {
+                    SyncRunResult(SyncStatus.PAUSED, workingBaseline, normalPlan, "plan_changed")
+                }
+            }
+            plan = if (resolution == null) normalPlan else SyncPlanner.resolve(
+                mode, leftSnapshot, rightSnapshot, baseline, resolution, identity
             )
             if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("PLAN", details = SyncLogData.encode(
                 "copy" to plan.operations.count { it.kind == SyncOperationKind.COPY },
@@ -199,7 +215,18 @@ object SyncRunner {
                 "conflicts" to plan.conflicts.size
             ), flush = true)
             if (plan.conflicts.isNotEmpty()) {
-                return SyncRunResult(SyncStatus.CONFLICT, workingBaseline, plan, "conflict")
+                val comparison = SyncComparison(leftSnapshot.toMap(), rightSnapshot.toMap(), baseline.toMap(),
+                    plan.fingerprint, identity, plan.conflicts.toList())
+                return SyncRunResult(SyncStatus.CONFLICT, workingBaseline, plan, "conflict",
+                    comparison = comparison)
+            }
+            if (resolution != null && approvedFingerprint != plan.fingerprint) {
+                return if (approvedFingerprint == null && plan.requiresDeletionApproval) {
+                    SyncRunResult(SyncStatus.DELETION_REVIEW, workingBaseline, plan, "deletion_review")
+                } else {
+                    SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan,
+                        if (approvedFingerprint == null) "resolution_approval_required" else "plan_changed")
+                }
             }
             if (approvedFingerprint != null && approvedFingerprint != plan.fingerprint) {
                 return SyncRunResult(SyncStatus.PAUSED, workingBaseline, plan, "plan_changed")
@@ -236,7 +263,10 @@ object SyncRunner {
                     operation, targetRoot, sourceRoot, safeCallbacks, totalBytes,
                     completedOperations = index,
                     totalOperations = plan.operations.size,
-                    bytesCopied = { copiedBytes += it; copiedBytes }
+                    bytesCopied = { copiedBytes += it; copiedBytes },
+                    sourceSnapshot = operation.sourceSide?.let { sourceSide ->
+                        if (sourceSide == SyncSide.LEFT) leftSnapshot else rightSnapshot
+                    }.orEmpty()
                 )
                 when (operation.kind) {
                     SyncOperationKind.COPY, SyncOperationKind.CREATE_DIRECTORY -> {
@@ -355,7 +385,8 @@ object SyncRunner {
         totalBytes: Long,
         completedOperations: Int,
         totalOperations: Int,
-        bytesCopied: (Long) -> Long
+        bytesCopied: (Long) -> Long,
+        sourceSnapshot: Map<String, SyncEntry>
     ) {
         validateStableRoot(targetRoot)
         val target = SyncScanner.pathFor(targetRoot, operation.relativePath)
@@ -365,7 +396,9 @@ object SyncRunner {
         when (operation.kind) {
             SyncOperationKind.DELETE -> deleteVerified(
                 targetRoot, target, expectedTarget!!,
-                sourceRoot ?: throw StaleSyncPlanException(), operation.relativePath, callbacks
+                sourceRoot ?: throw StaleSyncPlanException(), operation.relativePath, callbacks,
+                operation.replacementSourcePath, operation.expectedSource, sourceSnapshot,
+                operation.sourceSide, operation.resolutionPreparation
             )
             SyncOperationKind.CREATE_DIRECTORY -> {
                 val source = sourceRoot ?: throw StaleSyncPlanException()
@@ -526,11 +559,26 @@ object SyncRunner {
         expected: SyncEntry,
         sourceRoot: Path,
         relativePath: String,
-        callbacks: SyncCallbacks
+        callbacks: SyncCallbacks,
+        replacementSourcePath: String? = null,
+        expectedReplacementSource: SyncEntry? = null,
+        sourceSnapshot: Map<String, SyncEntry> = emptyMap(),
+        sourceSide: SyncSide? = null,
+        resolutionPreparation: Boolean = false
     ) {
         revalidate(root, target, expected, callbacks)
         validateStableRoot(root)
-        assertSourceMissing(sourceRoot, relativePath, callbacks)
+        if (replacementSourcePath == null) {
+            if (resolutionPreparation) {
+                assertSourceMissingForResolution(sourceRoot, relativePath, sourceSnapshot, callbacks)
+            } else {
+                assertSourceMissing(sourceRoot, relativePath, callbacks)
+            }
+        } else {
+            val expectedSource = expectedReplacementSource ?: throw StaleSyncPlanException()
+            assertReplacementSourceUnchanged(sourceRoot, replacementSourcePath, expectedSource,
+                sourceSnapshot, sourceSide, callbacks)
+        }
         SyncScanner.validateAncestors(root, target.parent ?: throw StaleSyncPlanException(), true)
 
         val token = UUID.randomUUID().toString()
@@ -558,7 +606,17 @@ object SyncRunner {
             }
 
             // Check the source again after capture to narrow the race with a newly-created file.
-            assertSourceMissing(sourceRoot, relativePath, callbacks)
+            if (replacementSourcePath == null) {
+                if (resolutionPreparation) {
+                    assertSourceMissingForResolution(sourceRoot, relativePath, sourceSnapshot, callbacks)
+                } else {
+                    assertSourceMissing(sourceRoot, relativePath, callbacks)
+                }
+            } else {
+                assertReplacementSourceUnchanged(sourceRoot, replacementSourcePath,
+                    expectedReplacementSource ?: throw StaleSyncPlanException(), sourceSnapshot,
+                    sourceSide, callbacks)
+            }
             if (readEntryIfMissing(target, callbacks) != null) {
                 // A replacement at the original name belongs to the outside writer. Keep both
                 // it and our captured backup for explicit recovery.
@@ -583,6 +641,36 @@ object SyncRunner {
         }
     }
 
+    private fun assertReplacementSourceUnchanged(
+        root: Path,
+        relativePath: String,
+        expectedRoot: SyncEntry,
+        capturedSnapshot: Map<String, SyncEntry>,
+        side: SyncSide?,
+        callbacks: SyncCallbacks
+    ) {
+        validateStableRoot(root)
+        val expectedSubtree = capturedSnapshot.filterKeys {
+            it == relativePath || SyncPlanner.isDescendant(it, relativePath)
+        }
+        if (expectedSubtree[relativePath] != expectedRoot) throw StaleSyncPlanException()
+        val sourcePath = SyncScanner.pathFor(root, relativePath)
+        SyncScanner.validateAncestors(root, sourcePath, includeLeaf = true)
+        val currentRoot = SyncScanner.readEntry(sourcePath, callbacks) ?: throw StaleSyncPlanException()
+        if (currentRoot != expectedRoot) throw StaleSyncPlanException()
+        val current = if (expectedRoot.directory) {
+            buildMap {
+                put(relativePath, currentRoot)
+                for ((path, entry) in SyncScanner.scan(sourcePath, callbacks, side)) {
+                    put("$relativePath/$path", entry)
+                }
+            }
+        } else {
+            mapOf(relativePath to currentRoot)
+        }
+        if (current != expectedSubtree) throw StaleSyncPlanException()
+    }
+
     private fun assertSourceMissing(root: Path, relativePath: String, callbacks: SyncCallbacks) {
         validateStableRoot(root)
         val segments = relativePath.split('/')
@@ -596,6 +684,37 @@ object SyncRunner {
             }
             if (attributes.isSymbolicLink || attributes.isOther) throw IOException("Unsafe sync path")
             if (!attributes.isDirectory) throw StaleSyncPlanException()
+        }
+        val source = SyncScanner.pathFor(root, relativePath)
+        if (readEntryIfMissing(source, callbacks) != null) throw StaleSyncPlanException()
+    }
+
+    /** Allows missing descendants beneath a captured file chosen for a file/directory replacement. */
+    private fun assertSourceMissingForResolution(
+        root: Path,
+        relativePath: String,
+        capturedSnapshot: Map<String, SyncEntry>,
+        callbacks: SyncCallbacks
+    ) {
+        validateStableRoot(root)
+        val segments = relativePath.split('/')
+        var current = root
+        for ((index, segment) in segments.dropLast(1).withIndex()) {
+            current = current.resolve(root.fileSystem.getPath(segment))
+            val attributes = try {
+                readNoFollow(current)
+            } catch (_: NoSuchFileException) {
+                return
+            }
+            if (attributes.isSymbolicLink || attributes.isOther) throw IOException("Unsafe sync path")
+            if (!attributes.isDirectory) {
+                val ancestor = segments.take(index + 1).joinToString("/")
+                val expected = capturedSnapshot[ancestor]
+                if (expected == null || expected.directory ||
+                    readEntryIfMissing(current, callbacks) != expected
+                ) throw StaleSyncPlanException()
+                return
+            }
         }
         val source = SyncScanner.pathFor(root, relativePath)
         if (readEntryIfMissing(source, callbacks) != null) throw StaleSyncPlanException()

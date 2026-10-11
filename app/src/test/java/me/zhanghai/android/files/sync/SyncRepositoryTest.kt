@@ -88,6 +88,48 @@ class SyncRepositoryTest {
         assertEquals(listOf("both.txt"), repository.get(conflictTask.id)!!.conflicts)
     }
 
+    @Test fun comparisonSnapshotsAndPendingResolutionSurviveReopenAndAreClearedWithTask() {
+        repository.insert(SyncRecord(task, status = SyncStatus.CONFLICT, conflicts = listOf("folder", "folder/file.txt")))
+        val left = mapOf("folder" to SyncEntry(true), "folder/file.txt" to SyncEntry(false, 1, "left"))
+        val right = mapOf("folder" to SyncEntry(true), "folder/file.txt" to SyncEntry(false, 1, "right"))
+        val comparison = SyncComparison(left, right, emptyMap(), "comparison-fingerprint", "left-root\u0000right-root",
+            listOf("folder", "folder/file.txt"))
+        val resolution = SyncResolution(comparison.originalPlanFingerprint, mapOf("folder" to SyncSide.RIGHT))
+        repository.saveComparison(task.id, comparison)
+        repository.update(repository.get(task.id)!!.copy(
+            pendingResolution = resolution, pendingPlanFingerprint = "resolved-plan-fingerprint"))
+
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(comparison, repository.comparison(task.id))
+        assertEquals(resolution, repository.get(task.id)!!.pendingResolution)
+        assertEquals("resolved-plan-fingerprint", repository.get(task.id)!!.pendingPlanFingerprint)
+
+        repository.remove(task.id)
+        assertNull(repository.comparison(task.id))
+    }
+
+    @Test fun legacyTaskStateWithoutPendingResolutionStillLoads() {
+        repository.insert(SyncRecord(task, status = SyncStatus.CONFLICT, conflicts = listOf("both.txt")))
+        repository.close()
+        val databaseFile = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db")
+        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { database ->
+            database.execSQL("UPDATE tasks SET state=? WHERE id=?", arrayOf(
+                JSONObject().apply {
+                    put("status", SyncStatus.CONFLICT.name); put("completed", 0); put("total", 0)
+                    put("bytes", 0); put("totalBytes", 0); put("lastRun", 0); put("detail", "")
+                    put("deletes", JSONArray()); put("fingerprint", JSONObject.NULL); put("initialized", false)
+                    put("conflicts", JSONArray(listOf("both.txt")))
+                }.toString(), task.id
+            ))
+        }
+
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        val restored = repository.get(task.id)!!
+        assertNull(restored.pendingResolution)
+        assertEquals(listOf("both.txt"), restored.conflicts)
+    }
+
     @Test fun checkpointsReplaceOnlyChangedHistoryAndPersistDeletion() {
         repository.insert(SyncRecord(task))
         val before = mapOf("a" to SyncEntry(false, 1, "old"), "b" to SyncEntry(true))

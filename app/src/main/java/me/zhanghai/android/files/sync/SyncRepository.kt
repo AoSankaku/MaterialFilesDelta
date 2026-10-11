@@ -15,6 +15,9 @@ internal class SyncRepository(context: Context) {
     ).apply {
         execSQL("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, config TEXT NOT NULL, state TEXT NOT NULL)")
         execSQL("CREATE TABLE IF NOT EXISTS baseline (task_id TEXT NOT NULL, path TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task_id,path))")
+        execSQL("CREATE TABLE IF NOT EXISTS comparisons (task_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, identity TEXT NOT NULL)")
+        execSQL("CREATE TABLE IF NOT EXISTS comparison_entries (task_id TEXT NOT NULL, snapshot TEXT NOT NULL, path TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task_id,snapshot,path))")
+        execSQL("CREATE TABLE IF NOT EXISTS comparison_conflicts (task_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(task_id,path))")
         execSQL("CREATE TABLE IF NOT EXISTS options (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
     }
 
@@ -62,6 +65,80 @@ internal class SyncRepository(context: Context) {
             }
         }
         return record.copy(baseline = baseline)
+    }
+
+    /** Loads the last paused comparison on demand; snapshots are stored outside task progress state. */
+    @Synchronized fun comparison(id: String): SyncComparison? {
+        val metadata = database.rawQuery(
+            "SELECT fingerprint,identity FROM comparisons WHERE task_id=?", arrayOf(id)
+        ).use { if (it.moveToFirst()) it.getString(0) to it.getString(1) else null } ?: return null
+        val snapshots = mutableMapOf(
+            "LEFT" to mutableMapOf<String, SyncEntry>(),
+            "RIGHT" to mutableMapOf<String, SyncEntry>(),
+            "BASELINE" to mutableMapOf<String, SyncEntry>()
+        )
+        database.rawQuery(
+            "SELECT snapshot,path,data FROM comparison_entries WHERE task_id=?", arrayOf(id)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                snapshots[cursor.getString(0)]?.put(cursor.getString(1), decodeEntry(JSONObject(cursor.getString(2))))
+            }
+        }
+        val conflicts = database.rawQuery(
+            "SELECT path FROM comparison_conflicts WHERE task_id=? ORDER BY path", arrayOf(id)
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+        return SyncComparison(
+            snapshots.getValue("LEFT").toMap(), snapshots.getValue("RIGHT").toMap(),
+            snapshots.getValue("BASELINE").toMap(), metadata.first, metadata.second, conflicts
+        )
+    }
+
+    @Synchronized fun saveComparison(id: String, comparison: SyncComparison) {
+        database.beginTransaction()
+        try {
+            val exists = database.rawQuery("SELECT 1 FROM tasks WHERE id=?", arrayOf(id)).use { it.moveToFirst() }
+            if (!exists) return
+            database.delete("comparison_entries", "task_id=?", arrayOf(id))
+            database.delete("comparison_conflicts", "task_id=?", arrayOf(id))
+            database.insertWithOnConflict("comparisons", null, ContentValues().apply {
+                put("task_id", id)
+                put("fingerprint", comparison.originalPlanFingerprint)
+                put("identity", comparison.identity)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
+            for ((snapshot, entries) in listOf(
+                "LEFT" to comparison.left, "RIGHT" to comparison.right, "BASELINE" to comparison.baseline
+            )) {
+                for ((path, entry) in entries) {
+                    database.insertOrThrow("comparison_entries", null, ContentValues().apply {
+                        put("task_id", id)
+                        put("snapshot", snapshot)
+                        put("path", path)
+                        put("data", encodeEntry(entry).toString())
+                    })
+                }
+            }
+            for (path in comparison.conflicts.distinct()) {
+                database.insertOrThrow("comparison_conflicts", null, ContentValues().apply {
+                    put("task_id", id)
+                    put("path", path)
+                })
+            }
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    @Synchronized fun clearComparison(id: String) {
+        database.beginTransaction()
+        try {
+            database.delete("comparison_entries", "task_id=?", arrayOf(id))
+            database.delete("comparison_conflicts", "task_id=?", arrayOf(id))
+            database.delete("comparisons", "task_id=?", arrayOf(id))
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
     }
 
     @Synchronized fun insert(record: SyncRecord) {
@@ -256,6 +333,9 @@ internal class SyncRepository(context: Context) {
         database.beginTransaction()
         try {
             database.delete("baseline", "task_id=?", arrayOf(id))
+            database.delete("comparison_entries", "task_id=?", arrayOf(id))
+            database.delete("comparison_conflicts", "task_id=?", arrayOf(id))
+            database.delete("comparisons", "task_id=?", arrayOf(id))
             if (logsAvailable) {
                 try {
                     database.delete("logs", "task_id=?", arrayOf(id))
@@ -418,6 +498,7 @@ internal class SyncRepository(context: Context) {
         put("detail", record.detail); put("deletes", JSONArray(record.pendingDeletes))
         put("fingerprint", record.pendingPlanFingerprint); put("initialized", record.initialized)
         put("conflicts", JSONArray(record.conflicts))
+        record.pendingResolution?.let { put("pendingResolution", encodeResolution(it)) }
     }
 
     private fun decodeRecord(config: String, state: String): SyncRecord {
@@ -433,9 +514,34 @@ internal class SyncRepository(context: Context) {
                 it.getLong("bytes"), it.getLong("totalBytes"), it.getLong("lastRun"), it.getString("detail"),
                 List(deletes.length()) { index -> deletes.getString(index) },
                 if (it.isNull("fingerprint")) null else it.getString("fingerprint"), initialized = it.optBoolean("initialized"),
-                conflicts = List(conflicts.length()) { index -> conflicts.getString(index) })
+                conflicts = List(conflicts.length()) { index -> conflicts.getString(index) },
+                pendingResolution = it.optJSONObject("pendingResolution")?.let { value ->
+                    runCatching { decodeResolution(value) }.getOrNull()
+                })
         }
     }
+
+    private fun encodeResolution(resolution: SyncResolution) = JSONObject().apply {
+        put("comparisonFingerprint", resolution.comparisonFingerprint)
+        put("mirrorSide", resolution.mirrorSide?.name)
+        put("choices", JSONObject().apply {
+            for ((path, side) in resolution.choices.toSortedMap()) put(path, side.name)
+        })
+    }
+
+    private fun decodeResolution(json: JSONObject) = SyncResolution(
+        json.getString("comparisonFingerprint"),
+        json.optJSONObject("choices")?.let { choices ->
+            buildMap {
+                val keys = choices.keys()
+                while (keys.hasNext()) {
+                    val path = keys.next()
+                    put(path, SyncSide.valueOf(choices.getString(path)))
+                }
+            }
+        }.orEmpty(),
+        json.optString("mirrorSide").takeIf(String::isNotEmpty)?.let(SyncSide::valueOf)
+    )
 
     private fun encodeEntry(entry: SyncEntry) = JSONObject().apply {
         put("directory", entry.directory); put("size", entry.size); put("digest", entry.digest)

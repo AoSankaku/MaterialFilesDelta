@@ -24,10 +24,12 @@ import org.mockito.Mockito
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.junit.Assume.assumeNoException
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -104,6 +106,254 @@ class SyncRunnerTest {
             assertEquals("right edit", fixture.right.resolve("source.txt").readText())
         } finally {
             fixture.close()
+        }
+    }
+
+    @Test
+    fun conflictComparisonCanBeResolvedWithFreshRunnerPlan() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("shared.txt").writeText("left")
+            fixture.right.resolve("shared.txt").writeText("right")
+            val baseline = mapOf("shared.txt" to entry("old"))
+            val conflict = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, null, Callbacks())
+            val comparison = conflict.comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("shared.txt" to SyncSide.LEFT))
+            val preview = SyncPlanner.resolve(SyncMode.TWO_WAY, comparison.left, comparison.right,
+                comparison.baseline, resolution, comparison.identity)
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, preview.fingerprint, Callbacks(), resolution = resolution)
+
+            assertEquals(SyncStatus.COMPLETE, result.status)
+            assertEquals("left", fixture.right.resolve("shared.txt").readText())
+            assertEquals(entry("left"), result.baseline.getValue("shared.txt"))
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun wholeFolderMirrorUsesTheChosenSideIncludingExtrasAndTypeReplacements() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("shared.txt").writeText("left edit")
+            fixture.right.resolve("shared.txt").writeText("right edit")
+            fixture.left.resolve("left-only.txt").writeText("discarded by mirror")
+            fixture.right.resolve("right-only/nested.txt").apply { parentFile!!.mkdirs(); writeText("kept") }
+            fixture.left.resolve("item/old.txt").apply { parentFile!!.mkdirs(); writeText("old child") }
+            fixture.right.resolve("item").writeText("chosen file")
+            val comparison = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                emptyMap(), null, Callbacks()).comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint, mirrorSide = SyncSide.RIGHT)
+            val preview = SyncPlanner.resolve(SyncMode.TWO_WAY, comparison.left, comparison.right,
+                comparison.baseline, resolution, comparison.identity)
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                emptyMap(), preview.fingerprint, Callbacks(), resolution = resolution)
+
+            assertEquals(SyncStatus.COMPLETE, result.status)
+            assertEquals("right edit", fixture.left.resolve("shared.txt").readText())
+            assertFalse(fixture.left.resolve("left-only.txt").exists())
+            assertEquals("kept", fixture.left.resolve("right-only/nested.txt").readText())
+            assertTrue(fixture.left.resolve("item").isFile)
+            assertEquals("chosen file", fixture.left.resolve("item").readText())
+            assertEquals(comparison.right, result.baseline)
+            assertEquals(comparison.right,
+                SyncScanner.scan(fixture.rightPath, Callbacks(), SyncSide.RIGHT))
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun staleResolutionIgnoresWarmDigestCacheAndDoesNotApplyOldChoice() {
+        val fixture = roots()
+        try {
+            val left = fixture.left.resolve("shared.txt")
+            val right = fixture.right.resolve("shared.txt")
+            left.writeText("left")
+            right.writeText("right")
+            assertTrue(left.setLastModified(1_700_000_000_000L))
+            assertTrue(right.setLastModified(1_700_000_000_000L))
+            val baseline = mapOf("shared.txt" to entry("old!"))
+            val warmed = Callbacks()
+            SyncScanner.scan(fixture.leftPath, warmed, SyncSide.LEFT, SyncDigestCache(fixture.leftPath, null))
+            SyncScanner.scan(fixture.rightPath, warmed, SyncSide.RIGHT, SyncDigestCache(fixture.rightPath, null))
+            val comparison = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, null, Callbacks(), warmed.cacheStates.toMap()).comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("shared.txt" to SyncSide.LEFT))
+
+            left.writeText("edit")
+            assertTrue(left.setLastModified(1_700_000_000_000L))
+            fixture.refresh(fixture.leftPath.resolve("shared.txt"))
+            val callbacks = Callbacks()
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, "approved-old-plan", callbacks, warmed.cacheStates.toMap(), resolution)
+
+            assertEquals(SyncStatus.CONFLICT, result.status)
+            assertEquals("resolution_stale", result.detail)
+            assertNotEquals(comparison.originalPlanFingerprint, result.comparison?.originalPlanFingerprint)
+            assertEquals("edit", left.readText())
+            assertEquals("right", right.readText())
+            assertTrue(callbacks.cacheStates.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun directoryReplacementRejectsUnexpectedSourceChildAfterTargetCapture() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("item/expected.txt").apply { parentFile!!.mkdirs(); writeText("expected") }
+            fixture.right.resolve("item").writeText("old file")
+            val comparison = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                emptyMap(), null, Callbacks()).comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("item" to SyncSide.LEFT))
+            val preview = SyncPlanner.resolve(SyncMode.TWO_WAY, comparison.left, comparison.right,
+                comparison.baseline, resolution, comparison.identity)
+            var injected = false
+            fixture.onRequest = { request ->
+                if (!injected && request.method == "MOVE" && request.path == "/right/item") {
+                    fixture.left.resolve("item/unexpected.txt").writeText("outside change")
+                    injected = true
+                }
+            }
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                emptyMap(), preview.fingerprint, Callbacks(), resolution = resolution)
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertTrue(injected)
+            assertEquals("old file", fixture.right.resolve("item").readText())
+            assertEquals("outside change", fixture.left.resolve("item/unexpected.txt").readText())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun explicitResolutionDeletionRequiresExactApprovalBeforeChangingTheTree() {
+        val fixture = roots()
+        try {
+            fixture.right.resolve("folder/old.txt").apply { parentFile!!.mkdirs(); writeText("edited") }
+            fixture.right.resolve("folder/new.txt").writeText("new")
+            val baseline = mapOf("folder" to SyncEntry(true), "folder/old.txt" to entry("old"))
+            val comparison = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, null, Callbacks()).comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("folder" to SyncSide.LEFT))
+
+            val review = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, null, Callbacks(), resolution = resolution)
+
+            assertEquals(SyncStatus.DELETION_REVIEW, review.status)
+            assertTrue(review.plan.requiresDeletionApproval)
+            assertTrue(fixture.right.resolve("folder/old.txt").exists())
+            assertTrue(fixture.right.resolve("folder/new.txt").exists())
+
+            val approved = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, review.plan.fingerprint, Callbacks(), resolution = resolution)
+
+            assertEquals(SyncStatus.COMPLETE, approved.status)
+            assertFalse(fixture.right.resolve("folder").exists())
+            assertTrue(approved.baseline.isEmpty())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun interruptedTypeReplacementCheckpointsCompletedPreparationDeletes() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("item").writeText("chosen file")
+            fixture.right.resolve("item/child.txt").apply { parentFile!!.mkdirs(); writeText("old child") }
+            val baseline = mapOf("item" to SyncEntry(true), "item/child.txt" to entry("old child"))
+            val comparison = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, null, Callbacks()).comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("item" to SyncSide.LEFT))
+            val preview = SyncPlanner.resolve(SyncMode.TWO_WAY, comparison.left, comparison.right,
+                comparison.baseline, resolution, comparison.identity)
+            var cancelled = false
+            val callbacks = Callbacks().apply {
+                onProgressAction = { status, completed, _, _, _ ->
+                    if (!cancelled && status == SyncStatus.SYNCING && completed == 1) {
+                        cancelled = true
+                        throw CancellationException()
+                    }
+                }
+            }
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                baseline, preview.fingerprint, callbacks, resolution = resolution)
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("cancelled", result.detail)
+            assertTrue(cancelled)
+            assertTrue(fixture.right.resolve("item").isDirectory)
+            assertFalse(fixture.right.resolve("item/child.txt").exists())
+            assertEquals(mapOf("item" to SyncEntry(true)), callbacks.checkpoints.last())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun replacementGuardRejectsSourceRootReplacedBySymlinkAfterScan() {
+        val root = File.createTempFile("sync-root-guard", "").apply { delete(); mkdir() }
+        val left = File(root, "left").apply { mkdir() }
+        val right = File(root, "right").apply { mkdir() }
+        val movedLeft = File(root, "left-original")
+        try {
+            val probeTarget = File(root, "symlink-probe-target").apply { mkdir() }
+            val probeLink = File(root, "symlink-probe-link")
+            try {
+                java.nio.file.Files.createSymbolicLink(probeLink.toPath(), probeTarget.toPath())
+                java.nio.file.Files.delete(probeLink.toPath())
+            } catch (exception: Exception) {
+                assumeNoException(exception)
+            }
+
+            File(left, "item/child.txt").apply { parentFile!!.mkdirs(); writeText("chosen child") }
+            File(right, "item").writeText("existing file")
+            val leftPath = Paths.get(left.toURI())
+            val rightPath = Paths.get(right.toURI())
+            val comparison = SyncRunner.run(leftPath, rightPath, SyncMode.TWO_WAY,
+                emptyMap(), null, Callbacks()).comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("item" to SyncSide.LEFT))
+            val preview = SyncPlanner.resolve(SyncMode.TWO_WAY, comparison.left, comparison.right,
+                comparison.baseline, resolution, comparison.identity)
+            var rootReplaced = false
+            val callbacks = Callbacks().apply {
+                onProgressAction = { status, completed, _, _, _ ->
+                    if (!rootReplaced && status == SyncStatus.SYNCING && completed == 0) {
+                        assertTrue(left.renameTo(movedLeft))
+                        java.nio.file.Files.createSymbolicLink(left.toPath(), movedLeft.toPath())
+                        rootReplaced = true
+                    }
+                }
+            }
+
+            val result = SyncRunner.run(leftPath, rightPath, SyncMode.TWO_WAY, emptyMap(),
+                preview.fingerprint, callbacks, resolution = resolution)
+
+            assertTrue(rootReplaced)
+            assertEquals(SyncStatus.ERROR, result.status)
+            assertEquals("existing file", File(right, "item").readText())
+        } finally {
+            if (java.nio.file.Files.isSymbolicLink(left.toPath())) {
+                java.nio.file.Files.deleteIfExists(left.toPath())
+            }
+            root.deleteRecursively()
         }
     }
 

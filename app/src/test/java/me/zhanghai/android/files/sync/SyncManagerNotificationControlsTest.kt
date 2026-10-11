@@ -19,6 +19,7 @@ import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -233,6 +234,77 @@ class SyncManagerNotificationControlsTest {
             assertEquals(state, repository().loadDigestCaches(task.id).getValue(SyncSide.LEFT))
         } finally {
             activeRuns().remove(task.id)
+        }
+    }
+
+    @Test fun conflictResolutionPreviewRejectsStaleApprovalAndConsumesTheExactApprovalOnce() {
+        SyncDavTestServer().use { dav ->
+            dav.left.resolve("shared.txt").writeText("left")
+            dav.right.resolve("shared.txt").writeText("right")
+            val remoteTask = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), mode = SyncMode.TWO_WAY,
+                blockMobileTwoWayOverride = false)
+            val captured = SyncRunner.run(dav.leftPath, dav.rightPath, SyncMode.TWO_WAY,
+                emptyMap(), null, NoOpSyncCallbacks())
+            val comparison = captured.comparison!!
+            updateRecord(record().copy(task = remoteTask, status = SyncStatus.CONFLICT,
+                conflicts = comparison.conflicts))
+            repository().saveComparison(task.id, comparison)
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("shared.txt" to SyncSide.LEFT))
+
+            val preview = SyncManager.prepareResolution(task.id, resolution)!!
+            assertFalse(SyncManager.approveResolution(task.id, resolution, "wrong-plan"))
+            repository().saveComparison(task.id, comparison.copy(originalPlanFingerprint = "refreshed"))
+            assertNull(SyncManager.prepareResolution(task.id, resolution))
+            assertFalse(SyncManager.approveResolution(task.id, resolution, preview.fingerprint))
+            repository().saveComparison(task.id, comparison)
+
+            val freshPreview = SyncManager.prepareResolution(task.id, resolution)!!
+            assertTrue(SyncManager.approveResolution(task.id, resolution, freshPreview.fingerprint))
+            assertEquals(resolution, repository().get(task.id)!!.pendingResolution)
+            val finished = CountDownLatch(1)
+            assertTrue(SyncManager.runManual(task.id, freshPreview.fingerprint) { finished.countDown() })
+            awaitRunFuture(runFuture(task.id))
+
+            assertTrue(awaitMainCallback(finished))
+            assertEquals(SyncStatus.COMPLETE, record().status)
+            assertEquals("left", dav.right.resolve("shared.txt").readText())
+            assertNull(repository().get(task.id)!!.pendingResolution)
+            assertNull(SyncManager.comparison(task.id))
+            assertFalse(SyncManager.approveResolution(task.id, resolution, freshPreview.fingerprint))
+        }
+    }
+
+    @Test fun manualRunConflictPersistsComparisonAndPublishesItsReviewFingerprint() {
+        SyncDavTestServer().use { dav ->
+            File(dav.left, "shared.txt").writeText("left version")
+            File(dav.right, "shared.txt").writeText("right version")
+            val remoteTask = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), mode = SyncMode.TWO_WAY,
+                blockMobileTwoWayOverride = false)
+            val baseline = mapOf("shared.txt" to SyncEntry(false, 3, "baseline"))
+            repository().checkpoint(task.id, emptyMap(), baseline)
+            updateRecord(record().copy(task = remoteTask, status = SyncStatus.IDLE))
+
+            val executorGate = blockSyncExecutor()
+            val finished = CountDownLatch(1)
+            try {
+                assertTrue(SyncManager.runManual(task.id, null) { finished.countDown() })
+                val future = runFuture(task.id)
+                executorGate.release.countDown()
+                awaitRunFuture(future)
+            } finally {
+                executorGate.release.countDown()
+            }
+
+            assertTrue("Conflict completion callback was not delivered", awaitMainCallback(finished))
+            val actual = record()
+            val comparison = SyncManager.comparison(task.id)!!
+            assertEquals(SyncStatus.CONFLICT, actual.status)
+            assertEquals(comparison.originalPlanFingerprint, actual.pendingPlanFingerprint)
+            assertEquals(comparison.conflicts, actual.conflicts)
+            assertEquals(setOf("shared.txt"), comparison.conflictRoots.toSet())
         }
     }
 
@@ -461,5 +533,12 @@ class SyncManagerNotificationControlsTest {
     private class ExecutorGate {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
+    }
+
+    private class NoOpSyncCallbacks : SyncCallbacks {
+        override fun checkCancelled() = Unit
+        override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) = Unit
+        override fun onOperation(operation: SyncOperation) = Unit
+        override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
     }
 }

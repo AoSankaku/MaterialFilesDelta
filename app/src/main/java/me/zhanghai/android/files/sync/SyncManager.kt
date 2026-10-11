@@ -213,6 +213,35 @@ object SyncManager {
     }
 
     fun logs(id: String): List<SyncLog> = synchronized(lock) { repository.logs(id) }
+    /** Returns the captured snapshots for a paused conflict, loading them only when requested. */
+    fun comparison(id: String): SyncComparison? = synchronized(lock) { repository.comparison(id) }
+
+    /** Builds a no-write preview against the persisted comparison. A missing or stale comparison returns null. */
+    fun prepareResolution(id: String, resolution: SyncResolution): SyncPlan? = synchronized(lock) {
+        val record = repository.get(id) ?: return@synchronized null
+        if (record.status != SyncStatus.CONFLICT) return@synchronized null
+        val comparison = repository.comparison(id) ?: return@synchronized null
+        if (resolution.comparisonFingerprint != comparison.originalPlanFingerprint) return@synchronized null
+        SyncPlanner.resolve(record.task.mode, comparison.left, comparison.right, comparison.baseline,
+            resolution, comparison.identity)
+    }
+
+    /** Atomically records a one-time resolution approval only while the reviewed conflict is current. */
+    fun approveResolution(id: String, resolution: SyncResolution, planFingerprint: String): Boolean =
+        synchronized(lock) {
+            if (id in runs) return@synchronized false
+            val record = repository.get(id) ?: return@synchronized false
+            if (record.status != SyncStatus.CONFLICT) return@synchronized false
+            val comparison = repository.comparison(id) ?: return@synchronized false
+            if (resolution.comparisonFingerprint != comparison.originalPlanFingerprint) return@synchronized false
+            val preview = SyncPlanner.resolve(record.task.mode, comparison.left, comparison.right,
+                comparison.baseline, resolution, comparison.identity)
+            if (preview.fingerprint != planFingerprint) return@synchronized false
+            mutateLocked(id) { it.copy(pendingResolution = resolution,
+                pendingPlanFingerprint = preview.fingerprint) }
+            true
+        }
+
     fun flushLogs(id: String) = synchronized(lock) {
         val run = runs[id] ?: return@synchronized
         if (!loggingEnabledLocked(id)) discardRunLogLocked(run)
@@ -316,6 +345,9 @@ object SyncManager {
                     record.status !in setOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR))) return false
             if (record.status == SyncStatus.DELETION_REVIEW && approval == null) return false
             if (approval != null && approval != record.pendingPlanFingerprint) return false
+            val resolution = if (manual && approval != null && approval == record.pendingPlanFingerprint) {
+                record.pendingResolution
+            } else null
             if (SyncNetworkPolicy.blocked(application, record.task, repository.blockMobileTwoWay)) {
                 // Keep deletion/conflict review intact when no execution has taken place.
                 mutateLocked(id, SyncNetworkPolicy::deferredBeforeStart)
@@ -324,16 +356,18 @@ object SyncManager {
             }
             val run = Run(id, manual)
             runs[id] = run
+            if (resolution != null) repository.clearDigestCache(id)
             SyncNotifications.clearPaused(application, id)
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,
                 bytes = 0, totalBytes = 0, detail = "",
-                conflicts = emptyList()) }
-            run.future = executor.submit { execute(run, record, approval, onFinished) }
+                conflicts = emptyList(), pendingResolution = null, pendingPlanFingerprint = null) }
+            run.future = executor.submit { execute(run, record, approval, resolution, onFinished) }
             return true
         }
     }
 
-    private fun execute(run: Run, record: SyncRecord, approval: String?, onFinished: () -> Unit) {
+    private fun execute(run: Run, record: SyncRecord, approval: String?, resolution: SyncResolution?,
+        onFinished: () -> Unit) {
         run.runnerThread = Thread.currentThread()
         val digestCacheStates = mutableMapOf<SyncSide, SyncDigestCacheState>()
         var baseline = record.baseline
@@ -458,13 +492,18 @@ object SyncManager {
             }.getOrDefault(emptyMap()))
             val result = NetworkTransferContext.withControl(transferControl) {
                 SyncRunner.run(Paths.get(URI(record.task.leftUri)), Paths.get(URI(record.task.rightUri)),
-                    record.task.mode, baseline, approval, callbacks, digestCacheStates.toMap())
+                    record.task.mode, baseline, approval, callbacks, digestCacheStates.toMap(), resolution)
             }
             recoveryRequired = result.detail == "recovery_required"
             callbacks.onCheckpoint(result.baseline)
             synchronized(lock) {
                 if (run.cancelled.get()) throw InterruptedIOException()
                 val networkDeferred = run.mobileDataBlocked && SyncNetworkPolicy.canDeferResult(result)
+                if (!networkDeferred && result.status == SyncStatus.CONFLICT && result.comparison != null) {
+                    repository.saveComparison(run.id, result.comparison)
+                } else {
+                    repository.clearComparison(run.id)
+                }
                 run.progressTotal = result.plan.operations.size
                 run.failure = result.failure
                 run.terminalEvent = if (networkDeferred) "MOBILE_DATA_BLOCKED" else result.status.name
@@ -485,8 +524,9 @@ object SyncManager {
                     pendingDeletes = if (result.status == SyncStatus.DELETION_REVIEW)
                         result.plan.operations.filter { op -> op.kind == SyncOperationKind.DELETE }
                             .map { op -> "${op.side.name}: ${op.relativePath}" } else emptyList(),
-                    pendingPlanFingerprint = if (result.status == SyncStatus.DELETION_REVIEW) result.plan.fingerprint else null,
-                    conflicts = result.plan.conflicts) }
+                    pendingPlanFingerprint = if (result.status == SyncStatus.DELETION_REVIEW ||
+                        result.status == SyncStatus.CONFLICT) result.plan.fingerprint else null,
+                    conflicts = result.plan.conflicts, pendingResolution = null) }
             }
             SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
         } catch (_: InterruptedIOException) {

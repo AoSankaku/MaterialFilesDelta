@@ -14,7 +14,11 @@ data class SyncOperation(
     val relativePath: String,
     val sourceSide: SyncSide? = null,
     val expectedSource: SyncEntry? = null,
-    val expectedTarget: SyncEntry? = null
+    val expectedTarget: SyncEntry? = null,
+    /** A source path whose captured subtree must remain unchanged while replacing a target type. */
+    val replacementSourcePath: String? = null,
+    /** Resolution deletes run before any creation/copy so directory replacements can be prepared. */
+    val resolutionPreparation: Boolean = false
 )
 
 data class SyncPlan(
@@ -41,6 +45,28 @@ data class SyncTask(
     fun isMobileTwoWayBlocked(global: Boolean): Boolean = blockMobileTwoWayOverride ?: global
 }
 
+/** Snapshots captured when a run paused on conflicts. Maps contain sync-relative paths. */
+data class SyncComparison(
+    val left: Map<String, SyncEntry>,
+    val right: Map<String, SyncEntry>,
+    val baseline: Map<String, SyncEntry>,
+    val originalPlanFingerprint: String,
+    /** Canonical root URIs, separated by NUL, as used for plan fingerprints. */
+    val identity: String,
+    val conflicts: List<String>
+) {
+    val conflictRoots: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        SyncPlanner.conflictRoots(conflicts)
+    }
+}
+
+/** A one-run choice for every conflict root, or one mirror direction for all roots. */
+data class SyncResolution(
+    val comparisonFingerprint: String,
+    val choices: Map<String, SyncSide> = emptyMap(),
+    val mirrorSide: SyncSide? = null
+)
+
 data class SyncSettings(
     val backgroundEnabled: Boolean = false,
     val blockMobileTwoWay: Boolean = true
@@ -59,7 +85,8 @@ data class SyncRecord(
     val pendingPlanFingerprint: String? = null,
     val baseline: Map<String, SyncEntry> = emptyMap(),
     val initialized: Boolean = false,
-    val conflicts: List<String> = emptyList()
+    val conflicts: List<String> = emptyList(),
+    val pendingResolution: SyncResolution? = null
 )
 
 data class SyncLog(
@@ -87,5 +114,6 @@ data class SyncRunResult(
     val baseline: Map<String, SyncEntry>,
     val plan: SyncPlan,
     val detail: String = "",
-    val failure: SyncFailureDiagnostic? = null
+    val failure: SyncFailureDiagnostic? = null,
+    val comparison: SyncComparison? = null
 )

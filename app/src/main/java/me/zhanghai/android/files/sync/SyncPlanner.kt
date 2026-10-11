@@ -144,6 +144,128 @@ object SyncPlanner {
         return SyncPlan(ordered, conflictList, deletionApproval, fingerprint)
     }
 
+    /** Resolves every conflict root against the exact comparison that the user reviewed. */
+    fun resolve(
+        mode: SyncMode,
+        left: Map<String, SyncEntry>,
+        right: Map<String, SyncEntry>,
+        baseline: Map<String, SyncEntry>,
+        resolution: SyncResolution,
+        identity: String = ""
+    ): SyncPlan {
+        val normalPlan = plan(mode, left, right, baseline, identity)
+        require(resolution.comparisonFingerprint == normalPlan.fingerprint) {
+            "Sync comparison is stale"
+        }
+        require(normalPlan.conflicts.isNotEmpty()) { "There are no conflicts to resolve" }
+
+        val roots = conflictRoots(normalPlan.conflicts)
+        val mirrorSide = resolution.mirrorSide
+        val selectedSides: Map<String, SyncSide> = if (mirrorSide != null) {
+            require(resolution.choices.isEmpty()) { "Mirror resolution cannot include per-root choices" }
+            mapOf("" to mirrorSide)
+        } else {
+            resolution.choices.keys.forEach(::validateRelativePath)
+            require(resolution.choices.keys == roots.toSet()) {
+                "A choice is required for each conflict root"
+            }
+            resolution.choices
+        }
+
+        // Full mirroring replaces the whole pair's ordinary plan. Per-conflict choices retain
+        // the already-safe operations outside selected conflict roots.
+        val operations = if (resolution.mirrorSide == null) {
+            normalPlan.operations.toMutableList()
+        } else {
+            mutableListOf()
+        }
+        val deleteKeys = mutableSetOf<Pair<SyncSide, String>>()
+        for ((root, sourceSide) in selectedSides.toSortedMap()) {
+            val source = if (sourceSide == SyncSide.LEFT) left else right
+            val targetSide = opposite(sourceSide)
+            val target = if (targetSide == SyncSide.LEFT) left else right
+            fun inScope(path: String): Boolean = root.isEmpty() || path == root || isDescendant(path, root)
+            val sourcePaths = source.keys.filter(::inScope).toSet()
+            val targetPaths = target.keys.filter(::inScope).toSet()
+
+            val pathsToDelete = (targetPaths - sourcePaths).toMutableSet()
+            for (path in sourcePaths.intersect(targetPaths)) {
+                if (source.getValue(path).directory != target.getValue(path).directory) {
+                    pathsToDelete += path
+                }
+            }
+
+            // Removing a directory to replace it with a file requires removing its entire
+            // captured subtree first. Ordinary subtree deletes retain source-missing guards.
+            for (path in pathsToDelete.toList()) {
+                if (target[path]?.directory == true && source[path]?.directory == false) {
+                    targetPaths.filterTo(pathsToDelete) { isDescendant(it, path) }
+                }
+            }
+
+            for (path in pathsToDelete) {
+                val targetEntry = target[path] ?: continue
+                val desiredEntry = source[path]
+                val replacementRoot = desiredEntry?.takeIf { it.directory != targetEntry.directory }
+                val operation = SyncOperation(
+                    kind = SyncOperationKind.DELETE,
+                    side = targetSide,
+                    relativePath = path,
+                    sourceSide = sourceSide,
+                    expectedSource = replacementRoot,
+                    expectedTarget = targetEntry,
+                    replacementSourcePath = replacementRoot?.let { path },
+                    resolutionPreparation = true
+                )
+                operations += operation
+                deleteKeys += targetSide to path
+            }
+
+            for (path in sourcePaths) {
+                val desiredEntry = source.getValue(path)
+                val targetEntry = target[path]
+                val isDeletedBeforeCreate = (targetSide to path) in deleteKeys
+                val targetAfterPreparation = if (isDeletedBeforeCreate) null else targetEntry
+                when {
+                    desiredEntry.directory && targetAfterPreparation == null -> operations += SyncOperation(
+                        SyncOperationKind.CREATE_DIRECTORY, targetSide, path, sourceSide, desiredEntry, null
+                    )
+                    desiredEntry.directory -> Unit
+                    desiredEntry != targetAfterPreparation -> operations += SyncOperation(
+                        SyncOperationKind.COPY, targetSide, path, sourceSide, desiredEntry,
+                        targetAfterPreparation
+                    )
+                }
+            }
+        }
+
+        val ordered = operations.distinct().sortedWith(OPERATION_ORDER)
+        val conflictList = emptyList<String>()
+        val deletionApproval = ordered.any { it.kind == SyncOperationKind.DELETE } ||
+            requiresDeletionApproval(ordered, baseline, left, right)
+        val fingerprint = fingerprint(mode, left, right, baseline, ordered, conflictList, identity, resolution)
+        return SyncPlan(ordered, conflictList, deletionApproval, fingerprint)
+    }
+
+    internal fun conflictRoots(conflicts: List<String>): List<String> {
+        val conflictSet = conflicts.toSet()
+        return conflictSet.sorted().filter { path ->
+            var ancestor = parentPath(path)
+            var hasConflictAncestor = false
+            while (ancestor != null) {
+                if (ancestor in conflictSet) {
+                    hasConflictAncestor = true
+                    break
+                }
+                ancestor = parentPath(ancestor)
+            }
+            !hasConflictAncestor
+        }
+    }
+
+    private fun opposite(side: SyncSide): SyncSide =
+        if (side == SyncSide.LEFT) SyncSide.RIGHT else SyncSide.LEFT
+
     private fun addCopy(
         operations: MutableList<SyncOperation>,
         sourceSide: SyncSide,
@@ -235,7 +357,8 @@ object SyncPlanner {
         baseline: Map<String, SyncEntry>,
         operations: List<SyncOperation>,
         conflicts: List<String>,
-        identity: String
+        identity: String,
+        resolution: SyncResolution? = null
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         DataOutputStream(DigestOutputStream(DISCARDING_OUTPUT_STREAM, digest)).use { output ->
@@ -252,7 +375,7 @@ object SyncPlanner {
                     entry(output, entry)
                 }
             }
-            string("material-files-sync-v1")
+            string("material-files-sync-v2")
             string(identity)
             string(mode.name)
             snapshot("left", left)
@@ -266,9 +389,21 @@ object SyncPlanner {
                 string(operation.sourceSide?.name.orEmpty())
                 entry(output, operation.expectedSource)
                 entry(output, operation.expectedTarget)
+                string(operation.replacementSourcePath.orEmpty())
+                output.writeBoolean(operation.resolutionPreparation)
             }
             output.writeInt(conflicts.size)
             conflicts.forEach(::string)
+            output.writeBoolean(resolution != null)
+            if (resolution != null) {
+                string(resolution.comparisonFingerprint)
+                string(resolution.mirrorSide?.name.orEmpty())
+                output.writeInt(resolution.choices.size)
+                for ((path, choice) in resolution.choices.toSortedMap()) {
+                    string(path)
+                    string(choice.name)
+                }
+            }
         }
         return digest.digest().toHexString().lowercase(Locale.ROOT)
     }
@@ -287,6 +422,13 @@ object SyncPlanner {
     }
 
     private val OPERATION_ORDER = compareBy<SyncOperation> {
+        when {
+            it.kind == SyncOperationKind.DELETE && it.resolutionPreparation -> 0
+            it.kind == SyncOperationKind.CREATE_DIRECTORY -> 1
+            it.kind == SyncOperationKind.COPY -> 2
+            else -> 3
+        }
+    }.thenBy {
         when (it.kind) {
             SyncOperationKind.CREATE_DIRECTORY -> 0
             SyncOperationKind.COPY -> 1

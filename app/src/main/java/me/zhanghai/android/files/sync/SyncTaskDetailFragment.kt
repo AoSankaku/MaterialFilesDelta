@@ -445,31 +445,7 @@ class SyncTaskDetailFragment : Fragment() {
     }
 
     private fun showConflictReview(current: SyncRecord) {
-        val conflicts = current.conflicts.toList()
-        if (conflicts.isEmpty()) {
-            showToast(R.string.sync_stale_conflicts)
-            return
-        }
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.sync_conflict_title)
-            .setMessage(R.string.sync_conflict_message)
-            .setView(createScrollablePaths(conflicts))
-            .setPositiveButton(R.string.sync_retry_after_conflicts, null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val latest = SyncManager.records.value.firstOrNull { it.task.id == taskId }
-                if (latest?.status != SyncStatus.CONFLICT || latest.conflicts != conflicts) {
-                    dialog.dismiss()
-                    showToast(R.string.sync_stale_conflicts)
-                    return@setOnClickListener
-                }
-                dialog.dismiss()
-                startManualSync()
-            }
-        }
-        dialog.show()
+        startActivity(SyncConflictActivity.createIntent(requireContext(), current.task.id))
     }
 
     private fun createScrollablePaths(paths: List<String>): ScrollView =
@@ -708,6 +684,7 @@ class SyncTaskDetailFragment : Fragment() {
     }
 
     private fun detailHelpMessage(detail: String, status: SyncStatus): Int? {
+        if (detail == "resolution_stale") return R.string.sync_resolution_outdated
         if (status == SyncStatus.CONFLICT || status == SyncStatus.DELETION_REVIEW) return null
         return when (detail) {
             "mobile_data" -> R.string.sync_mobile_data_help

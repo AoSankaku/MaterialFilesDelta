@@ -7,11 +7,14 @@ package me.zhanghai.android.files.filelist
 
 import android.app.Dialog
 import android.os.Bundle
+import android.view.LayoutInflater
 import androidx.appcompat.app.AppCompatDialogFragment
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.databinding.ConfirmDeleteFilesDialogBinding
 import me.zhanghai.android.files.trash.TrashManager
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.args
@@ -43,15 +46,23 @@ class ConfirmDeleteFilesDialogFragment : AppCompatDialogFragment() {
         }
         val builder = MaterialAlertDialogBuilder(requireContext(), theme)
             .setTitle(if (trashFiles.isEmpty()) R.string.trash_delete_permanently else R.string.trash_move)
-            .setMessage(message)
-            .setPositiveButton(actionRes) { _, _ -> listener.deleteFiles(files, trashFiles) }
-            .setNegativeButton(android.R.string.cancel, null)
-        if (trashFiles.isNotEmpty()) {
-            builder.setNeutralButton(R.string.trash_delete_permanently) { _, _ ->
-                show(files, requireParentFragment(), permanently = true)
-            }
+        val binding = ConfirmDeleteFilesDialogBinding.inflate(LayoutInflater.from(builder.context))
+        binding.deleteMessage.text = message
+        binding.confirmButton.setText(actionRes)
+        binding.confirmButton.setIconResource(if (trashFiles.isEmpty())
+            R.drawable.delete_forever_icon_control_normal_24dp
+            else R.drawable.delete_icon_control_normal_24dp)
+        binding.confirmButton.setOnClickListener {
+            listener.deleteFiles(files, trashFiles)
+            dismiss()
         }
-        return builder.create()
+        binding.permanentButton.isVisible = trashFiles.isNotEmpty()
+        binding.permanentButton.setOnClickListener {
+            show(files, requireParentFragment(), permanently = true)
+            dismiss()
+        }
+        binding.cancelButton.setOnClickListener { dismiss() }
+        return builder.setView(binding.root).create()
     }
 
     companion object {

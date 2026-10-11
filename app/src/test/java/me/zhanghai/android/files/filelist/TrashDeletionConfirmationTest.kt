@@ -3,9 +3,11 @@ package me.zhanghai.android.files.filelist
 import android.app.Application
 import android.os.Bundle
 import android.os.Looper
+import android.view.View
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
+import com.google.android.material.button.MaterialButton
 import java.net.URI
 import java.text.Collator
 import java8.nio.file.attribute.FileTime
@@ -50,8 +52,9 @@ class TrashDeletionConfirmationTest {
         val files = fileItemSetOf(local, unsupported)
         withDialog(files, fileItemSetOf(local)) { parent, dialog ->
             assertEquals(parent.getString(R.string.trash_mixed_message_format, 1, 1),
-                dialog.findViewById<android.widget.TextView>(android.R.id.message)!!.text.toString())
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                dialog.findViewById<android.widget.TextView>(R.id.deleteMessage)!!.text.toString())
+            assertEquals(View.VISIBLE, dialog.findViewById<View>(R.id.deleteMessage)!!.visibility)
+            dialog.button(R.id.confirmButton).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(files, parent.deleted)
             assertEquals(fileItemSetOf(local), parent.trashed)
@@ -61,7 +64,7 @@ class TrashDeletionConfirmationTest {
     @Test fun permanentDeletionNeedsItsOwnExplicitConfirmation() {
         val files = fileItemSetOf(file("photo.jpg"))
         withDialog(files, files) { parent, dialog ->
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+            dialog.button(R.id.permanentButton).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertNull(parent.deleted)
             parent.childFragmentManager.executePendingTransactions()
@@ -69,8 +72,10 @@ class TrashDeletionConfirmationTest {
                 .filterIsInstance<ConfirmDeleteFilesDialogFragment>().last()
                 .requireDialog() as AlertDialog
             assertEquals(parent.getString(R.string.trash_delete_permanently),
-                permanent.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
-            permanent.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                permanent.button(R.id.confirmButton).text.toString())
+            assertEquals(View.GONE, permanent.button(R.id.permanentButton).visibility)
+            assertNotNull(permanent.button(R.id.confirmButton).icon)
+            permanent.button(R.id.confirmButton).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(files, parent.deleted)
             assertTrue(parent.trashed!!.isEmpty())
@@ -80,12 +85,53 @@ class TrashDeletionConfirmationTest {
     @Test fun cancelDoesNotStartDeletion() {
         val files = fileItemSetOf(file("document.txt"))
         withDialog(files, files) { parent, dialog ->
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            dialog.button(R.id.cancelButton).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertNull(parent.deleted)
             assertNull(parent.trashed)
         }
     }
+
+    @Test
+    @Config(qualifiers = "en-w320dp-h640dp", fontScale = 1.5f)
+    fun buttonsHaveIconsAndKeepRequestedOrderOnNarrowScreens() {
+        assertButtonOrderAndIcons()
+    }
+
+    @Test
+    @Config(qualifiers = "ja-w720dp-h600dp-night")
+    fun buttonsKeepRequestedOrderOnWideScreensInJapanese() {
+        assertButtonOrderAndIcons()
+    }
+
+    private fun assertButtonOrderAndIcons() {
+        val files = fileItemSetOf(file("document.txt"))
+        withDialog(files, files) { parent, dialog ->
+            val decor = dialog.window!!.decorView
+            val metrics = parent.resources.displayMetrics
+            decor.measure(View.MeasureSpec.makeMeasureSpec(metrics.widthPixels, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST))
+            decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
+            val move = dialog.button(R.id.confirmButton)
+            val permanent = dialog.button(R.id.permanentButton)
+            val cancel = dialog.button(R.id.cancelButton)
+            assertEquals(parent.getString(R.string.trash_move), move.text.toString())
+            assertEquals(parent.getString(R.string.trash_delete_permanently), permanent.text.toString())
+            assertEquals(parent.getString(android.R.string.cancel), cancel.text.toString())
+            assertTrue(move.bottom <= permanent.top)
+            assertTrue(permanent.bottom <= cancel.top)
+            for (button in listOf(move, permanent, cancel)) {
+                assertEquals(View.VISIBLE, button.visibility)
+                assertTrue(button.height >= parent.resources.getDimensionPixelSize(R.dimen.touch_target_size))
+                assertNotNull(button.icon)
+                for (line in 0 until button.layout.lineCount) {
+                    assertEquals(0, button.layout.getEllipsisCount(line))
+                }
+            }
+        }
+    }
+
+    private fun AlertDialog.button(id: Int): MaterialButton = findViewById<MaterialButton>(id)!!
 
     private fun withDialog(files: FileItemSet, trashFiles: FileItemSet,
         action: (Parent, AlertDialog) -> Unit) {

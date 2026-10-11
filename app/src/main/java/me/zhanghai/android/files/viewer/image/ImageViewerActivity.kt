@@ -70,6 +70,8 @@ class ImageViewerActivity : AppActivity() {
     }
 
     companion object {
+        /** Previewing a sync conflict must not offer deletion of the source being compared. */
+        const val EXTRA_READ_ONLY_PREVIEW = "me.zhanghai.android.files.extra.READ_ONLY_IMAGE_PREVIEW"
         private val EXTRA_POSITION = "${ImageViewerActivity::class.java.name}.extra.POSITION"
         private val EXTRA_MIME_TYPES = "${ImageViewerActivity::class.java.name}.extra.MIME_TYPES"
 

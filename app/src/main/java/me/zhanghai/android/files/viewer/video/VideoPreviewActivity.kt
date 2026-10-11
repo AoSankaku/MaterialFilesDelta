@@ -11,14 +11,15 @@ import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.file.MimeType
-import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.file.isAudio
 import me.zhanghai.android.files.file.isVideo
+import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.guessFromPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.util.extraPath
 import java8.nio.file.Path
 
-/** Plays a video in-app so an unlocked vault stays foreground-owned. */
+/** Plays audio or video in-app so an unlocked vault stays foreground-owned. */
 class VideoPreviewActivity : AppActivity() {
     private var playerView: VideoPlaybackView? = null
     private var lockListenerRegistered = false
@@ -51,10 +52,21 @@ class VideoPreviewActivity : AppActivity() {
             CryptomatorSessions.forApplication(application).addLockListener(lockListener)
             lockListenerRegistered = true
         }
+        val playbackSnapshot = savedInstanceState?.let(::readPlaybackSnapshot)
+            ?: VideoPlaybackSnapshot.DEFAULT
         playerView = VideoPlaybackView(this).also { view ->
             setContentView(view)
-            view.open(path, mimeType)
+            view.open(path, mimeType, playbackSnapshot)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        playerView?.getPlaybackSnapshot()?.let { snapshot ->
+            outState.putLong(STATE_POSITION_MS, snapshot.positionMs)
+            outState.putFloat(STATE_PLAYBACK_RATE, snapshot.playbackRate)
+            outState.putBoolean(STATE_SHOULD_PLAY, snapshot.shouldPlay)
+        }
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {
@@ -79,10 +91,13 @@ class VideoPreviewActivity : AppActivity() {
 
     companion object {
         private const val EXTRA_MIME_TYPE = "me.zhanghai.android.files.extra.VIDEO_MIME_TYPE"
+        private const val STATE_POSITION_MS = "playback_position_ms"
+        private const val STATE_PLAYBACK_RATE = "playback_rate"
+        private const val STATE_SHOULD_PLAY = "playback_should_play"
 
         @JvmStatic
         fun isSupported(path: Path, mimeType: MimeType = MimeType.guessFromPath(path.toString())): Boolean =
-            path.fileName != null && mimeType.isVideo
+            path.fileName != null && (mimeType.isVideo || mimeType.isAudio)
 
         @JvmStatic
         fun createIntent(context: Context, path: Path, mimeType: MimeType): Intent =
@@ -98,4 +113,11 @@ class VideoPreviewActivity : AppActivity() {
 
     private fun parseMimeType(value: String): MimeType? =
         try { MimeType(value) } catch (_: IllegalArgumentException) { null }
+
+    private fun readPlaybackSnapshot(state: Bundle): VideoPlaybackSnapshot =
+        VideoPlaybackSnapshot(
+            positionMs = state.getLong(STATE_POSITION_MS).coerceAtLeast(0),
+            playbackRate = state.getFloat(STATE_PLAYBACK_RATE, VideoPlaybackRate.DEFAULT),
+            shouldPlay = state.getBoolean(STATE_SHOULD_PLAY, true)
+        )
 }

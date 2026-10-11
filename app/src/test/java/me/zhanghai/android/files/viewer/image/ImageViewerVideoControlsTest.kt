@@ -1,6 +1,7 @@
 package me.zhanghai.android.files.viewer.image
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
@@ -10,6 +11,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.ImageViewerFragmentBinding
 import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
+import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.systemuihelper.SystemUiHelper
 import org.junit.Assert.*
 import org.junit.Test
@@ -32,7 +34,8 @@ class ImageViewerVideoControlsTest {
     fun videoMenuReplacesDeleteWithDetailsWhileImageMenuKeepsDelete() {
         Robolectric.buildActivity(Host::class.java).setup().use { controller ->
             val host = controller.get()
-            val fragment = ImageViewerFragment()
+            val previewIntent = Intent()
+            val fragment = ImageViewerFragment().putArgs(ImageViewerFragment.Args(previewIntent, 0))
             val binding = ImageViewerFragmentBinding.inflate(host.layoutInflater)
             setField(fragment, "binding", binding)
             val path = LinuxFileSystemProvider.getPath(URI.create("file:///storage/emulated/0/video.mp4"))
@@ -47,6 +50,9 @@ class ImageViewerVideoControlsTest {
             fragment.onPrepareOptionsMenu(menu)
             assertTrue(menu.findItem(R.id.action_delete).isVisible)
             assertFalse(menu.findItem(R.id.action_video_details).isVisible)
+            previewIntent.putExtra(ImageViewerActivity.EXTRA_READ_ONLY_PREVIEW, true)
+            fragment.onPrepareOptionsMenu(menu)
+            assertFalse(menu.findItem(R.id.action_delete).isVisible)
         }
     }
 

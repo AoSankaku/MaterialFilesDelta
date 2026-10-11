@@ -75,6 +75,20 @@ Files with different contents are identified even when their sizes are equal.
 Open either version to inspect it. A conflicting folder can be expanded to show
 its differing descendants.
 
+Each file shows its selectable SHA-256 from the comparison. Images, audio, and
+videos open in the app; comparison image previews cannot delete the source.
+The audio player supports play/pause, seeking, and playback speed, with controls
+that stay visible. Playback stops when the app goes into the background.
+
+**Inspect media** checks one side at a time. It reads the complete file to verify
+that its current SHA-256 matches the comparison, then attempts a bounded image
+decode or a short VLC audio/video decode. The result distinguishes successful
+sample decoding, decoder-reported corruption, decode failure, unreadable files,
+unsupported formats or sizes, and timeout. A successful sample does not verify
+every frame or audio block; a decode failure can also mean an unsupported format.
+If the file changes, refresh the comparison before selecting a version. Checks
+can be cancelled and are cancelled when leaving the screen for the background.
+
 Choose left or right for each conflict, or use the folder buttons to choose all
 conflicts beneath that folder. **All conflicts: left/right** fills every choice;
 individual choices can still be changed afterward. Selecting a conflicting

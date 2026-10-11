@@ -6,4 +6,7 @@
     <string name="video_preview_play">再生</string>
     <string name="video_preview_pause">一時停止</string>
     <string name="video_preview_failed">この動画を再生できません。</string>
+    <string name="audio_preview_failed">この音声ファイルを再生できません。</string>
+    <string name="audio_preview_identity_format">音声 · %1$s</string>
+    <string name="audio_preview_icon_description">音声ファイル</string>
 </resources>

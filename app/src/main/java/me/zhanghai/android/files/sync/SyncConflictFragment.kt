@@ -32,13 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.SyncConflictFragmentBinding
-import me.zhanghai.android.files.file.MimeType
-import me.zhanghai.android.files.file.fileProviderUri
-import me.zhanghai.android.files.file.guessFromPath
-import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.filelist.toUserFriendlyString
-import me.zhanghai.android.files.util.createViewIntent
-import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.startActivitySafe
 
@@ -70,7 +64,8 @@ class SyncConflictFragment : Fragment() {
                 if (!model.expandedFolders.add(path)) model.expandedFolders.remove(path)
                 model.changed()
             },
-            onOpen = ::openVersion
+            onOpen = ::openVersion,
+            onInspect = { side, path -> model.inspect(taskId, requireContext(), side, path) }
         )
         binding.comparisonList.layoutManager = LinearLayoutManager(requireContext())
         binding.comparisonList.adapter = adapter
@@ -98,6 +93,11 @@ class SyncConflictFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         SyncManager.refresh()
+    }
+
+    override fun onStop() {
+        if (!requireActivity().isChangingConfigurations) model.cancelInspection()
+        super.onStop()
     }
 
     override fun onDestroyView() {
@@ -128,7 +128,8 @@ class SyncConflictFragment : Fragment() {
             presentation!!
             selection!!
             adapter.show(presentation, selection, model.expandedFolders, !model.busy,
-                friendlyRoot(current!!.task.leftUri), friendlyRoot(current.task.rightUri))
+                friendlyRoot(current!!.task.leftUri), friendlyRoot(current.task.rightUri),
+                model.inspections, model.activeInspection)
             binding.selectionSummary.text = selection.mirrorSide?.let { side ->
                 getString(R.string.sync_resolution_difference_count, presentation.differingPaths.size,
                     sideName(side), sideName(other(side)))
@@ -142,7 +143,7 @@ class SyncConflictFragment : Fragment() {
             !available -> R.string.sync_resolution_refresh
             else -> R.string.sync_resolution_review
         })
-        binding.reviewButton.isEnabled = !model.loading && !model.busy && !running && current != null &&
+        binding.reviewButton.isEnabled = !model.loading && !model.busy && model.activeInspection == null && !running && current != null &&
             current.status != SyncStatus.DELETION_REVIEW &&
             (!available || selection?.resolution() != null)
     }
@@ -274,8 +275,7 @@ class SyncConflictFragment : Fragment() {
             if (relativePath.isNotEmpty()) SyncPlanner.validateRelativePath(relativePath)
             val root = Paths.get(URI(if (side == SyncSide.LEFT) task.leftUri else task.rightUri))
             val path = if (relativePath.isEmpty()) root else root.resolve(relativePath)
-            val intent = if (entry?.directory == true) FileListActivity.createViewIntent(path)
-                else path.fileProviderUri.createViewIntent(MimeType.guessFromPath(relativePath)).apply { extraPath = path }
+            val intent = SyncPreviewIntents.create(requireContext(), path, entry?.directory == true)
             startActivitySafe(intent)
         } catch (_: Exception) { showToast(R.string.sync_resolution_load_failed) }
     }

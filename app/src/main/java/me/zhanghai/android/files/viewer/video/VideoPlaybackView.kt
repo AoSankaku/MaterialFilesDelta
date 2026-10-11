@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.GestureDetector
@@ -54,6 +55,7 @@ import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.guessFromPath
+import me.zhanghai.android.files.file.isAudio
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -67,6 +69,17 @@ data class VideoPlaybackInfo(
     val sizeBytes: Long? = null
 )
 
+/** Playback state retained by the activity across configuration changes. */
+data class VideoPlaybackSnapshot(
+    val positionMs: Long,
+    val playbackRate: Float,
+    val shouldPlay: Boolean
+) {
+    companion object {
+        val DEFAULT = VideoPlaybackSnapshot(0, VideoPlaybackRate.DEFAULT, true)
+    }
+}
+
 /** A lifecycle-owned libVLC surface and controls for one video page. */
 class VideoPlaybackView @JvmOverloads constructor(
     context: Context,
@@ -76,6 +89,10 @@ class VideoPlaybackView @JvmOverloads constructor(
     private val main = Handler(Looper.getMainLooper())
     private val openingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val videoLayout = VLCVideoLayout(context)
+    private val audioIdentity = LinearLayout(context)
+    private val audioIcon = ImageView(context)
+    private val audioTitle = TextView(context)
+    private val audioSubtitle = TextView(context)
     private val gestureSurface = View(context)
     private val message = TextView(context)
     private val previousButton = controlButton(R.drawable.video_control_previous, R.string.video_controls_previous_video)
@@ -100,6 +117,7 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     private var boundPath: Path? = null
     private var mimeType: MimeType? = null
+    private var isAudioMode = false
     private var active = false
     private var libVlc: LibVLC? = null
     private var mediaPlayer: MediaPlayer? = null
@@ -189,7 +207,8 @@ class VideoPlaybackView @JvmOverloads constructor(
     }
 
     private val hideControls = Runnable {
-        if (active && isPlaybackRunning && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK && speedDialog?.isShowing != true) {
+        if (shouldAutoHidePlaybackControls(isAudioMode, active, isPlaybackRunning)
+            && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK && speedDialog?.isShowing != true) {
             setControlsVisible(false)
         }
     }
@@ -199,6 +218,46 @@ class VideoPlaybackView @JvmOverloads constructor(
         isSaveEnabled = false
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         videoLayout.isSaveEnabled = false
+        audioIdentity.apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            setBackgroundColor(Color.rgb(22, 22, 22))
+            visibility = View.GONE
+            isSaveEnabled = false
+        }
+        audioIcon.apply {
+            setImageResource(R.drawable.audio_icon_white_24dp)
+            contentDescription = context.getString(R.string.audio_preview_icon_description)
+            layoutParams = LinearLayout.LayoutParams(dp(80), dp(80)).apply {
+                bottomMargin = dp(24)
+            }
+            isSaveEnabled = false
+        }
+        audioTitle.apply {
+            gravity = Gravity.CENTER
+            setTextAppearance(androidx.appcompat.R.style.TextAppearance_AppCompat_Title)
+            setTextColor(Color.WHITE)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+            isSaveEnabled = false
+        }
+        audioSubtitle.apply {
+            gravity = Gravity.CENTER
+            setTextAppearance(androidx.appcompat.R.style.TextAppearance_AppCompat_Body1)
+            setTextColor(0xFFCCCCCC.toInt())
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, dp(8), 0, 0)
+            isSaveEnabled = false
+        }
+        audioIdentity.addView(audioIcon)
+        audioIdentity.addView(audioTitle, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        audioIdentity.addView(audioSubtitle, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
         message.apply {
             text = context.getString(R.string.video_preview_failed)
             gravity = Gravity.CENTER
@@ -315,6 +374,7 @@ class VideoPlaybackView @JvmOverloads constructor(
             addView(seekBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
         }
         addView(videoLayout, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(audioIdentity, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         videoLayout.addOnLayoutChangeListener { view, left, top, right, bottom, _, _, _, _ ->
             view.pivotX = (right - left) / 2f
             view.pivotY = (bottom - top) / 2f
@@ -343,7 +403,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         })
         gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
-                toggleControls()
+                if (isAudioMode) showControls() else toggleControls()
                 return true
             }
 
@@ -371,26 +431,39 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     /** Bind a source without opening it until this page becomes active. */
     @MainThread
-    fun open(path: Path, mimeType: MimeType) {
+    fun open(path: Path, mimeType: MimeType) = open(path, mimeType, VideoPlaybackSnapshot.DEFAULT)
+
+    /** Bind a source and restore playback state saved by the hosting activity. */
+    @MainThread
+    fun open(path: Path, mimeType: MimeType, snapshot: VideoPlaybackSnapshot) {
         dismissSpeedDialog()
         releasePlayback()
         boundPath = path
         this.mimeType = mimeType
-        userWantsPlayback = true
-        savedPositionMs = 0
+        isAudioMode = mimeType.isAudio
+        videoLayout.visibility = if (isAudioMode) View.GONE else View.VISIBLE
+        audioIdentity.visibility = if (isAudioMode) View.VISIBLE else View.GONE
+        audioTitle.text = path.fileName?.toString() ?: path.toString()
+        audioSubtitle.text = context.getString(R.string.audio_preview_identity_format, mimeType.subtype)
+        userWantsPlayback = snapshot.shouldPlay
+        savedPositionMs = snapshot.positionMs.coerceAtLeast(0)
         playbackState.resetForNewSource()
-        playbackRate = VideoPlaybackRate.DEFAULT
+        if (savedPositionMs > 0) playbackState.prepareSeek(savedPositionMs)
+        playbackRate = VideoPlaybackRate.normalize(snapshot.playbackRate)
         cachedVideoWidth = null
         cachedVideoHeight = null
         cachedVideoSizeBytes = null
         updateSpeedControls()
         updateWindowSecureFlag()
         message.visibility = View.GONE
+        message.text = context.getString(
+            if (isAudioMode) R.string.audio_preview_failed else R.string.video_preview_failed
+        )
         gestureSurface.isEnabled = true
         setControlsVisible(true)
         resetZoom()
         if (active) {
-            brightnessSession.activate(this, activity?.window)
+            if (!isAudioMode) brightnessSession.activate(this, activity?.window)
             startPlayback()
         }
     }
@@ -401,7 +474,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         if (this.active == active) return
         this.active = active
         if (active) {
-            brightnessSession.activate(this, activity?.window)
+            if (!isAudioMode) brightnessSession.activate(this, activity?.window)
             gestureSurface.isEnabled = true
             val controlsWereVisible = areControlsVisible
             showControls()
@@ -428,6 +501,8 @@ class VideoPlaybackView @JvmOverloads constructor(
         releasePlayback(preservePosition = false)
         boundPath = null
         mimeType = null
+        isAudioMode = false
+        audioIdentity.visibility = View.GONE
         playbackState.resetForNewSource()
         playbackRate = VideoPlaybackRate.DEFAULT
         cachedVideoWidth = null
@@ -445,6 +520,23 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     val isPlaying: Boolean
         get() = mediaPlayer?.isPlaying == true
+
+    /** Capture the current position and play state before an activity recreation. */
+    fun getPlaybackSnapshot(): VideoPlaybackSnapshot {
+        val position = playbackState.pendingSeekPositionMs ?: run {
+            val playerPosition = try {
+                mediaPlayer?.time?.takeIf { it >= 0 }
+            } catch (_: RuntimeException) {
+                null
+            }
+            playerPosition ?: savedPositionMs
+        }
+        return VideoPlaybackSnapshot(
+            positionMs = position.coerceAtLeast(0),
+            playbackRate = playbackRate,
+            shouldPlay = userWantsPlayback && !playbackState.isCompleted
+        )
+    }
 
     private fun startPlayback() {
         val path = boundPath ?: return
@@ -536,7 +628,7 @@ class VideoPlaybackView @JvmOverloads constructor(
                 }
             }
             player.setEventListener(listener)
-            player.attachViews(videoLayout, null, false, true)
+            if (!isAudioMode) player.attachViews(videoLayout, null, false, true)
             sourceDescriptor = source.descriptor
             cacheVideoSize()
             vaultSource = source.vaultSource
@@ -865,6 +957,7 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     private fun onVideoTouch(view: View, event: MotionEvent): Boolean {
         gestureDetector.onTouchEvent(event)
+        if (isAudioMode) return true
         zoomDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -1084,7 +1177,8 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     private fun scheduleControlsHide() {
         main.removeCallbacks(hideControls)
-        if (active && isPlaybackRunning && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK && speedDialog?.isShowing != true) {
+        if (shouldAutoHidePlaybackControls(isAudioMode, active, isPlaybackRunning)
+            && !seeking && gestureMode != VideoGestureMath.Gesture.SEEK && speedDialog?.isShowing != true) {
             main.postDelayed(hideControls, CONTROLS_HIDE_DELAY_MS)
         }
     }

@@ -29,6 +29,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.android.controller.ActivityController
 import java.util.UUID
+import java.security.MessageDigest
+import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
@@ -60,6 +62,8 @@ class SyncConflictUiTest {
             val labels = descendants(list).filterIsInstance<TextView>().map { it.text.toString() }.toList()
             assertTrue(labels.any { it.contains(activity.getString(R.string.sync_resolution_same_size_differs)) })
             assertTrue(labels.any { it.contains(activity.getString(R.string.sync_resolution_changed)) })
+            assertTrue(labels.any { it.contains(digest("left")) })
+            assertTrue(labels.any { it.contains(digest("rght")) })
             val chooseLeft = descendants(list).filterIsInstance<MaterialRadioButton>()
                 .first { it.text.toString() == activity.getString(R.string.sync_resolution_use_left) }
             chooseLeft.performClick()
@@ -70,6 +74,22 @@ class SyncConflictUiTest {
             await { org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true }
             assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedService)
             assertEquals(SyncStatus.CONFLICT, SyncManager.records.value.single { it.task.id == activity.intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID) }.status)
+        }
+    }
+
+    @Test fun audioConflictPreviewOpensInsideTheAppAndShowsUninspectedMediaState() {
+        exerciseScreen("same.mp3") { controller ->
+            val activity = controller.get()
+            val list = activity.findViewById<View>(R.id.comparisonList)
+            val labels = descendants(list).filterIsInstance<TextView>().map { it.text.toString() }.toList()
+            assertTrue(labels.any { it == activity.getString(R.string.sync_resolution_inspect_not_checked) })
+            val preview = descendants(list).filterIsInstance<MaterialButton>().first {
+                it.text.toString() == activity.getString(R.string.sync_resolution_view_content)
+            }
+            preview.performClick()
+            val intent = shadowOf(activity).nextStartedActivity
+            assertEquals(VideoPreviewActivity::class.java.name, intent.component!!.className)
+            assertFalse(activity.findViewById<MaterialButton>(R.id.reviewButton).isEnabled)
         }
     }
 
@@ -94,14 +114,14 @@ class SyncConflictUiTest {
         }
     }
 
-    private fun exerciseScreen(test: (ActivityController<SyncConflictActivity>) -> Unit) {
+    private fun exerciseScreen(fileName: String = "same.txt", test: (ActivityController<SyncConflictActivity>) -> Unit) {
         val application = RuntimeEnvironment.getApplication()
         val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
         val id = UUID.randomUUID().toString()
-        val previous = SyncEntry(false, 4, "previous")
-        val left = mapOf("same.txt" to SyncEntry(false, 4, "left"))
-        val right = mapOf("same.txt" to SyncEntry(false, 4, "right"))
-        val baseline = mapOf("same.txt" to previous)
+        val previous = SyncEntry(false, 4, digest("prev"))
+        val left = mapOf(fileName to SyncEntry(false, 4, digest("left")))
+        val right = mapOf(fileName to SyncEntry(false, 4, digest("rght")))
+        val baseline = mapOf(fileName to previous)
         val plan = SyncPlanner.plan(SyncMode.TWO_WAY, left, right, baseline, "roots")
         val task = SyncTask(id, "Review", "file:///left", "file:///right", SyncMode.TWO_WAY)
         repository.insert(SyncRecord(task, status = SyncStatus.CONFLICT,
@@ -162,4 +182,7 @@ class SyncConflictUiTest {
     }
 
     private fun managerField(name: String) = SyncManager.javaClass.getDeclaredField(name).apply { isAccessible = true }
+
+    private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
 }

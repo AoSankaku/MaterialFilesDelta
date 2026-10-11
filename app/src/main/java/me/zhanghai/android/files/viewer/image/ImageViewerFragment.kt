@@ -69,6 +69,8 @@ import java.io.IOException
 
 class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     private val args by args<Args>()
+    private val readOnlyPreview: Boolean
+        get() = args.intent.getBooleanExtra(ImageViewerActivity.EXTRA_READ_ONLY_PREVIEW, false)
 
     private lateinit var paths: MutableList<Path>
     private var mimeTypesByPath: Map<Path, MimeType> = emptyMap()
@@ -263,7 +265,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         super.onPrepareOptionsMenu(menu)
 
         menu.findItem(R.id.action_delete)?.isVisible = paths.isNotEmpty()
-            && !isCurrentVideo && !currentPath.isArchivePath
+            && !readOnlyPreview && !isCurrentVideo && !currentPath.isArchivePath
         menu.findItem(R.id.action_video_details)?.isVisible = paths.isNotEmpty() && isCurrentVideo
         menu.findItem(R.id.action_share)?.isVisible = paths.isNotEmpty()
             && !currentPath.isCryptomatorContentPath
@@ -287,13 +289,14 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         }
 
     private fun confirmDelete() {
-        if (isCurrentVideo || currentPath.isArchivePath) {
+        if (readOnlyPreview || isCurrentVideo || currentPath.isArchivePath) {
             return
         }
         ConfirmDeleteDialogFragment.show(currentPath, this)
     }
 
     override fun delete(path: Path, trash: Boolean) {
+        if (readOnlyPreview) return
         if (path !in paths) return
         if (path.isRawVaultCiphertextPath) {
             MaterialAlertDialogBuilder(requireContext())
@@ -308,6 +311,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     }
 
     private fun deleteConfirmed(path: Path, trash: Boolean) {
+        if (readOnlyPreview) return
         if (path !in paths) return
         if (trash) {
             deletionModel.trash(path)

@@ -3,6 +3,7 @@
 package me.zhanghai.android.files.sync
 
 import android.content.Context
+import android.graphics.Typeface
 import android.text.format.Formatter
 import android.view.LayoutInflater
 import android.view.View
@@ -17,13 +18,19 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.radiobutton.MaterialRadioButton
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.SyncResolutionHeaderBinding
+import me.zhanghai.android.files.file.MimeType
+import me.zhanghai.android.files.file.guessFromPath
+import me.zhanghai.android.files.file.isAudio
+import me.zhanghai.android.files.file.isImage
+import me.zhanghai.android.files.file.isVideo
 
 internal class SyncComparisonAdapter(
     private val onChoose: (String, SyncSide) -> Unit,
     private val onChooseFolder: (String, SyncSide) -> Unit,
     private val onMirror: (SyncSide?) -> Unit,
     private val onExpand: (String) -> Unit,
-    private val onOpen: (SyncSide, String, SyncEntry?) -> Unit
+    private val onOpen: (SyncSide, String, SyncEntry?) -> Unit,
+    private val onInspect: (SyncSide, String) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private sealed interface Row {
         data object Header : Row
@@ -37,18 +44,26 @@ internal class SyncComparisonAdapter(
     private var enabled = false
     private var leftRoot = ""
     private var rightRoot = ""
+    private var rowsMirrorSide: SyncSide? = null
+    private var inspections: Map<SyncInspectionKey, SyncInspectionState> = emptyMap()
+    private var activeInspection: SyncInspectionKey? = null
 
     fun show(
         presentation: SyncComparisonPresentation, selection: SyncResolutionSelection,
-        expanded: Set<String>, enabled: Boolean, leftRoot: String, rightRoot: String
+        expanded: Set<String>, enabled: Boolean, leftRoot: String, rightRoot: String,
+        inspections: Map<SyncInspectionKey, SyncInspectionState>, activeInspection: SyncInspectionKey?
     ) {
+        val rebuildRows = !::presentation.isInitialized || this.presentation !== presentation ||
+            rowsMirrorSide != selection.mirrorSide || this.expanded != expanded
         this.presentation = presentation
         this.selection = selection
         this.expanded = expanded.toSet()
         this.enabled = enabled
         this.leftRoot = leftRoot
         this.rightRoot = rightRoot
-        rows = buildList {
+        this.inspections = inspections.toMap()
+        this.activeInspection = activeInspection
+        if (rebuildRows) rows = buildList {
             add(Row.Header)
             if (selection.mirrorSide != null) {
                 presentation.differingPaths.forEach { add(Row.Entry(it)) }
@@ -69,6 +84,7 @@ internal class SyncComparisonAdapter(
                 }
             }
         }
+        rowsMirrorSide = selection.mirrorSide
         notifyDataSetChanged()
     }
 
@@ -170,8 +186,14 @@ internal class SyncComparisonAdapter(
         private val differenceText = text(context)
         private val leftDetails = text(context)
         private val rightDetails = text(context)
+        private val leftHash = hashText(context)
+        private val rightHash = hashText(context)
+        private val leftInspection = text(context)
+        private val rightInspection = text(context)
         private val openLeft = button(context, R.string.sync_resolution_view_content)
         private val openRight = button(context, R.string.sync_resolution_view_content)
+        private val inspectLeft = button(context, R.string.sync_resolution_inspect)
+        private val inspectRight = button(context, R.string.sync_resolution_inspect)
         private val choices = RadioGroup(context).apply { orientation = RadioGroup.HORIZONTAL }
         private val keepLeft = MaterialRadioButton(context).apply {
             id = View.generateViewId(); setText(R.string.sync_resolution_use_left); minHeight = dp(context, 48)
@@ -189,12 +211,15 @@ internal class SyncComparisonAdapter(
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(context, 8), 0, dp(context, 4))
             }
-            listOf(Triple(SyncSide.LEFT, leftDetails, openLeft), Triple(SyncSide.RIGHT, rightDetails, openRight))
-                .forEach { (side, details, open) ->
+            listOf(SyncSide.LEFT, SyncSide.RIGHT).forEach { side ->
+                    val isLeft = side == SyncSide.LEFT
                     val sideColumn = column(context).apply { setPadding(dp(context, 2), 0, dp(context, 2), 0) }
                     sideColumn.addView(text(context, android.R.style.TextAppearance_Material_Subhead).apply { text = sideName(context, side) })
-                    sideColumn.addView(details)
-                    sideColumn.addView(open)
+                    sideColumn.addView(if (isLeft) leftDetails else rightDetails)
+                    sideColumn.addView(if (isLeft) leftHash else rightHash)
+                    sideColumn.addView(if (isLeft) openLeft else openRight)
+                    sideColumn.addView(if (isLeft) leftInspection else rightInspection)
+                    sideColumn.addView(if (isLeft) inspectLeft else inspectRight)
                     sides.addView(sideColumn, weight())
                 }
             container.addView(sides)
@@ -215,6 +240,10 @@ internal class SyncComparisonAdapter(
             rightDetails.text = details(row.path, SyncSide.RIGHT)
             bindOpen(openLeft, row.path, SyncSide.LEFT, left)
             bindOpen(openRight, row.path, SyncSide.RIGHT, right)
+            bindHash(leftHash, left)
+            bindHash(rightHash, right)
+            bindInspection(leftInspection, inspectLeft, row.path, SyncSide.LEFT, left)
+            bindInspection(rightInspection, inspectRight, row.path, SyncSide.RIGHT, right)
             val isUnit = row.unit == row.path && selection.mirrorSide == null
             choices.isVisible = isUnit
             choices.setOnCheckedChangeListener(null)
@@ -256,6 +285,39 @@ internal class SyncComparisonAdapter(
             button.setOnClickListener { onOpen(side, path, entry) }
         }
 
+        private fun bindHash(view: TextView, entry: SyncEntry?) {
+            view.isVisible = entry != null && !entry.directory
+            view.text = itemView.context.getString(R.string.sync_resolution_sha256,
+                entry?.digest?.takeIf { it.isNotEmpty() } ?: itemView.context.getString(R.string.sync_resolution_hash_unavailable))
+        }
+
+        private fun bindInspection(view: TextView, button: MaterialButton, path: String, side: SyncSide, entry: SyncEntry?) {
+            val mime = MimeType.guessFromPath(path)
+            val inspectable = entry != null && !entry.directory && (mime.isImage || mime.isAudio || mime.isVideo)
+            view.isVisible = inspectable
+            button.isVisible = inspectable
+            if (!inspectable) return
+            val context = itemView.context
+            val key = SyncInspectionKey(side, path)
+            val state = inspections[key]
+            val running = key == activeInspection
+            button.isEnabled = enabled && (activeInspection == null || running)
+            button.setText(if (running) R.string.sync_resolution_inspect_cancel else R.string.sync_resolution_inspect)
+            button.contentDescription = context.getString(R.string.sync_resolution_inspect_description, sideName(context, side), path)
+            button.setOnClickListener { onInspect(side, path) }
+            view.text = if (running) {
+                if ((state?.bytesRead ?: 0) < entry!!.size) context.getString(R.string.sync_resolution_inspect_reading,
+                    Formatter.formatFileSize(context, state?.bytesRead ?: 0), Formatter.formatFileSize(context, entry.size))
+                else context.getString(R.string.sync_resolution_inspect_decoding)
+            } else {
+                val result = state?.result
+                val label = context.getString(inspectionLabel(result?.status))
+                if (result?.status == SyncMediaInspectionStatus.CHANGED && result.actualDigest != null) {
+                    "$label\n${context.getString(R.string.sync_resolution_current_sha256, result.actualDigest)}"
+                } else label
+            }
+        }
+
         private fun details(path: String, side: SyncSide): String {
             val context = itemView.context
             val entry = presentation.snapshot(side)[path]
@@ -275,6 +337,16 @@ internal class SyncComparisonAdapter(
     }
 
     companion object {
+        internal fun inspectionLabel(status: SyncMediaInspectionStatus?): Int = when (status) {
+            null -> R.string.sync_resolution_inspect_not_checked
+            SyncMediaInspectionStatus.SAMPLE_OK -> R.string.sync_resolution_inspect_sample_ok
+            SyncMediaInspectionStatus.CORRUPTION_DETECTED -> R.string.sync_resolution_inspect_corrupt
+            SyncMediaInspectionStatus.DECODE_FAILED -> R.string.sync_resolution_inspect_decode_failed
+            SyncMediaInspectionStatus.UNREADABLE -> R.string.sync_resolution_inspect_unreadable
+            SyncMediaInspectionStatus.CHANGED -> R.string.sync_resolution_inspect_changed
+            SyncMediaInspectionStatus.UNSUPPORTED -> R.string.sync_resolution_inspect_unsupported
+            SyncMediaInspectionStatus.TIMEOUT -> R.string.sync_resolution_inspect_timeout
+        }
         internal fun differenceLabel(left: SyncEntry?, right: SyncEntry?): Int = when {
             left == null -> R.string.sync_resolution_right_only
             right == null -> R.string.sync_resolution_left_only
@@ -300,6 +372,12 @@ internal class SyncComparisonAdapter(
         }
         private fun text(context: Context, appearance: Int = android.R.style.TextAppearance_Material_Body1): TextView =
             TextView(context).apply { setTextAppearance(context, appearance) }
+        private fun hashText(context: Context): TextView = text(context).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setTextIsSelectable(true)
+            setPadding(0, dp(context, 8), 0, dp(context, 4))
+        }
         private fun button(context: Context, label: Int): MaterialButton =
             (LayoutInflater.from(context).inflate(R.layout.sync_resolution_text_button, null) as MaterialButton)
                 .apply { setText(label) }

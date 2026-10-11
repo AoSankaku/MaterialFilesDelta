@@ -8,4 +8,7 @@
     <string name="video_preview_play">Play</string>
     <string name="video_preview_pause">Pause</string>
     <string name="video_preview_failed">This video could not be played.</string>
+    <string name="audio_preview_failed">This audio file could not be played.</string>
+    <string name="audio_preview_identity_format">Audio · %1$s</string>
+    <string name="audio_preview_icon_description">Audio file</string>
 </resources>

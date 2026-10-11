@@ -54,4 +54,20 @@
     <string name="sync_resolution_refresh">Refresh comparison</string>
     <string name="sync_resolution_reload">Reload comparison</string>
     <string name="sync_resolution_working">Preparing changes…</string>
+    <string name="sync_resolution_sha256">SHA-256 at comparison:\n%1$s</string>
+    <string name="sync_resolution_current_sha256">Current SHA-256:\n%1$s</string>
+    <string name="sync_resolution_hash_unavailable">Unavailable</string>
+    <string name="sync_resolution_inspect">Inspect media</string>
+    <string name="sync_resolution_inspect_cancel">Cancel inspection</string>
+    <string name="sync_resolution_inspect_description">Inspect %1$s: %2$s</string>
+    <string name="sync_resolution_inspect_not_checked">Media: not inspected</string>
+    <string name="sync_resolution_inspect_reading">Checking current SHA-256: %1$s / %2$s</string>
+    <string name="sync_resolution_inspect_decoding">Decoding a media sample…</string>
+    <string name="sync_resolution_inspect_sample_ok">Sample decoded successfully. The entire media content has not been verified.</string>
+    <string name="sync_resolution_inspect_corrupt">The decoder reported corrupt data in the inspected sample.</string>
+    <string name="sync_resolution_inspect_decode_failed">Could not decode the sample. The file may be corrupt or its format unsupported.</string>
+    <string name="sync_resolution_inspect_unreadable">Could not read the file. Check the connection and permissions.</string>
+    <string name="sync_resolution_inspect_changed">The file has changed since comparison. Refresh the comparison before choosing a version.</string>
+    <string name="sync_resolution_inspect_unsupported">Inspection unavailable for this format or file size. Try opening the content.</string>
+    <string name="sync_resolution_inspect_timeout">Inspection timed out; integrity is unknown. Try opening the content.</string>
 </resources>

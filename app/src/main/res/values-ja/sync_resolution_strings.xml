@@ -54,4 +54,20 @@
     <string name="sync_resolution_refresh">比較を更新</string>
     <string name="sync_resolution_reload">比較を再読み込み</string>
     <string name="sync_resolution_working">変更内容を準備中…</string>
+    <string name="sync_resolution_sha256">比較時のSHA-256：\n%1$s</string>
+    <string name="sync_resolution_current_sha256">現在のSHA-256：\n%1$s</string>
+    <string name="sync_resolution_hash_unavailable">取得できません</string>
+    <string name="sync_resolution_inspect">メディアを検査</string>
+    <string name="sync_resolution_inspect_cancel">検査を中止</string>
+    <string name="sync_resolution_inspect_description">%1$sを検査：%2$s</string>
+    <string name="sync_resolution_inspect_not_checked">メディア：未検査</string>
+    <string name="sync_resolution_inspect_reading">現在のSHA-256を確認中：%1$s / %2$s</string>
+    <string name="sync_resolution_inspect_decoding">メディアのサンプルをデコード中…</string>
+    <string name="sync_resolution_inspect_sample_ok">サンプルのデコードに成功しました。ファイル全体の内容は未検査です。</string>
+    <string name="sync_resolution_inspect_corrupt">検査したサンプルで、デコーダーが破損データを検出しました。</string>
+    <string name="sync_resolution_inspect_decode_failed">サンプルをデコードできませんでした。破損または未対応形式の可能性があります。</string>
+    <string name="sync_resolution_inspect_unreadable">ファイルを読み取れませんでした。接続とアクセス権を確認してください。</string>
+    <string name="sync_resolution_inspect_changed">比較後にファイルが変わりました。比較を更新してから採用する側を選んでください。</string>
+    <string name="sync_resolution_inspect_unsupported">この形式・サイズは検査できません。内容を開いて確認してください。</string>
+    <string name="sync_resolution_inspect_timeout">検査がタイムアウトしました。破損の有無は不明です。内容を開いて確認してください。</string>
 </resources>

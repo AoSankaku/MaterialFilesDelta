@@ -12,7 +12,10 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.slider.Slider
 import com.google.android.material.button.MaterialButton
+import java8.nio.file.Paths
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.file.asMimeType
+import org.mockito.Mockito.mock
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -94,8 +97,54 @@ class VideoPlaybackViewControlsTest {
         }
     }
 
+    @Test
+    fun audioModeShowsFileIdentityAndRestoresPlaybackState() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val view = VideoPlaybackView(controller.get())
+            val snapshot = VideoPlaybackSnapshot(positionMs = 42_000, playbackRate = 1.5f, shouldPlay = false)
+            try {
+                view.open(Paths.get("/music/voice-note.mp3"), "audio/mpeg".asMimeType(), snapshot)
+
+                assertEquals(View.VISIBLE, (field(view, "audioIdentity") as View).visibility)
+                assertEquals("voice-note.mp3", (field(view, "audioTitle") as android.widget.TextView).text)
+                assertTrue(view.areControlsVisible)
+                assertEquals(snapshot, view.getPlaybackSnapshot())
+                assertTrue((field(view, "playPauseButton") as ImageButton).isEnabled)
+                assertTrue((field(view, "seekBar") as SeekBar).isEnabled)
+                assertTrue((field(view, "speedButton") as View).isEnabled)
+            } finally {
+                view.clearSource()
+            }
+        }
+    }
+
+    @Test
+    fun snapshotPrefersPendingSeekOverPlayersUninitializedPosition() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val view = VideoPlaybackView(controller.get())
+            val snapshot = VideoPlaybackSnapshot(positionMs = 60_000, playbackRate = 1f, shouldPlay = true)
+            try {
+                view.open(Paths.get("/music/voice-note.mp3"), "audio/mpeg".asMimeType(), snapshot)
+                val player = mock(org.videolan.libvlc.MediaPlayer::class.java)
+                setField(view, "mediaPlayer", player)
+                setField(view, "savedPositionMs", 2_000L)
+
+                // MediaPlayer.time is native and uninitialized in this test. Returning the pending
+                // seek proves the snapshot doesn't query that value before VLC has applied it.
+                assertEquals(60_000L, view.getPlaybackSnapshot().positionMs)
+            } finally {
+                setField(view, "mediaPlayer", null)
+                view.clearSource()
+            }
+        }
+    }
+
     private fun field(target: Any, name: String): Any? =
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
+
+    private fun setField(target: Any, name: String, value: Any?) {
+        target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
+    }
 
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) {
         (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) }

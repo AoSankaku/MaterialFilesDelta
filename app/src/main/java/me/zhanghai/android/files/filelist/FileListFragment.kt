@@ -128,6 +128,8 @@ import me.zhanghai.android.files.ui.ScrollingViewOnApplyWindowInsetsListener
 import me.zhanghai.android.files.ui.SpeedDialViewOnBackPressedCallback
 import me.zhanghai.android.files.ui.ThemedFastScroller
 import me.zhanghai.android.files.ui.ToolbarActionMode
+import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
+import me.zhanghai.android.files.viewer.video.shouldOpenAudioPreview
 import me.zhanghai.android.files.ui.classifyFilePaneGesture
 import me.zhanghai.android.files.util.DebouncedRunnable
 import me.zhanghai.android.files.util.Failure
@@ -1901,6 +1903,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val mimeType = file.mimeType
         if (path.isCryptomatorContentPath && !path.isCryptomatorPath) {
             showToast(R.string.cryptomator_operation_unsupported)
+            return
+        }
+        if (shouldOpenAudioPreview(mimeType, withChooser, path.isCryptomatorPath)) {
+            startActivitySafe(VideoPreviewActivity.createIntent(requireContext(), path, mimeType))
             return
         }
         if ((mimeType.isImage || mimeType.isVideo) && (!withChooser || path.isCryptomatorPath)) {

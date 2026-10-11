@@ -226,6 +226,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private lateinit var bottomActionMode: ToolbarActionMode
 
+    private enum class BottomActionModeType { SELECTION, PICK, PASTE }
+
+    private var bottomActionModeType: BottomActionModeType? = null
+
     private lateinit var layoutManager: GridLayoutManager
 
     private lateinit var adapter: FileListAdapter
@@ -1378,6 +1382,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onSelectedFilesChanged(files: FileItemSet) {
         updateOverlayToolbar()
+        updateBottomToolbar()
         adapter.replaceSelectedFiles(files)
     }
 
@@ -1405,36 +1410,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             overlayActionMode.title = getString(R.string.file_list_select_title_format, files.size)
             overlayActionMode.setMenuResource(R.menu.file_list_select)
             val menu = overlayActionMode.menu
-            val isAnyFileReadOnly = files.any { it.path.fileSystem.isReadOnly || it.path.isCryptomatorPath }
-            menu.findItem(R.id.action_cut).isVisible = !isAnyFileReadOnly
-            val areAllFilesArchivePaths = files.all { it.path.isArchivePath }
-            menu.findItem(R.id.action_copy)
-                .setIcon(
-                    if (areAllFilesArchivePaths) {
-                        R.drawable.extract_icon_control_normal_24dp
-                    } else {
-                        R.drawable.copy_icon_control_normal_24dp
-                    }
-                )
-                .setTitle(
-                    if (areAllFilesArchivePaths) {
-                        R.string.file_list_select_action_extract
-                    } else {
-                        R.string.copy
-                    }
-                )
-            menu.findItem(R.id.action_delete).isVisible = !isAnyFileReadOnly
-            val hasSameParent = files.map { it.path.parent }.distinct().size == 1
-            val canRename = !isShowingRecentFiles &&
-                files.none { it.path.fileSystem.isReadOnly || it.path.isCryptomatorPath } &&
-                (files.size == 1 || (!viewModel.searchState.isSearching && hasSameParent))
-            menu.findItem(R.id.action_rename).isVisible = canRename
             val areAllFilesArchiveFiles = files.all { it.isArchiveFile }
             menu.findItem(R.id.action_extract).isVisible = areAllFilesArchiveFiles
             val isCurrentPathReadOnly = viewModel.currentPath.fileSystem.isReadOnly
             menu.findItem(R.id.action_archive).isVisible = !isShowingRecentFiles && !isCurrentPathReadOnly
             if (files.any { it.path.isCryptomatorContentPath }) {
-                listOf(R.id.action_copy, R.id.action_archive, R.id.action_extract,
+                listOf(R.id.action_archive, R.id.action_extract,
                     R.id.action_share, R.id.action_copy_path)
                     .forEach { menu.findItem(it)?.isVisible = false }
             }
@@ -1448,7 +1429,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 override fun onToolbarActionModeMenuItemClicked(
                     toolbarActionMode: ToolbarActionMode,
                     item: MenuItem
-                ): Boolean = onOverlayActionModeMenuItemClicked(item)
+                ): Boolean = onSelectionActionModeMenuItemClicked(item)
 
                 override fun onToolbarActionModeFinished(toolbarActionMode: ToolbarActionMode) {
                     onOverlayActionModeFinished()
@@ -1457,7 +1438,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
-    private fun onOverlayActionModeMenuItemClicked(item: MenuItem): Boolean =
+    private fun onSelectionActionModeMenuItemClicked(item: MenuItem): Boolean =
         when (item.itemId) {
             R.id.action_open -> {
                 pickFiles(viewModel.selectedFiles)
@@ -1601,13 +1582,22 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun updateBottomToolbar() {
-        if (currentVaultRoot != null || isShowingRecentFiles &&
-                viewModel.pickOptions?.mode != PickOptions.Mode.OPEN_FILE) {
-            if (bottomActionMode.isActive) bottomActionMode.finish()
+        val pickOptions = viewModel.pickOptions
+        val selectedFiles = viewModel.selectedFiles
+        val isSelectingFiles = pickOptions == null && selectedFiles.isNotEmpty()
+        if (!isSelectingFiles && (currentVaultRoot != null || isShowingRecentFiles &&
+                pickOptions?.mode != PickOptions.Mode.OPEN_FILE)) {
+            finishBottomActionMode()
             return
         }
-        val pickOptions = viewModel.pickOptions
-        if (pickOptions != null) {
+        if (isSelectingFiles) {
+            bottomActionModeType = BottomActionModeType.SELECTION
+            bottomActionMode.title = null
+            binding.bottomCreateFileNameEdit.isVisible = false
+            bottomActionMode.setMenuResource(R.menu.file_list_select_bottom)
+            updateSelectionBottomMenu(selectedFiles, bottomActionMode.menu)
+        } else if (pickOptions != null) {
+            bottomActionModeType = BottomActionModeType.PICK
             bottomActionMode.setMenuResource(R.menu.file_list_pick_bottom)
             val menu = bottomActionMode.menu
             when (pickOptions.mode) {
@@ -1641,9 +1631,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     menu.findItem(R.id.action_create).isVisible = false
                 }
                 else -> {
-                    if (bottomActionMode.isActive) {
-                        bottomActionMode.finish()
-                    }
+                    finishBottomActionMode()
                     return
                 }
             }
@@ -1651,11 +1639,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             val pasteState = viewModel.pasteState
             val files = pasteState.files
             if (files.isEmpty()) {
-                if (bottomActionMode.isActive) {
-                    bottomActionMode.finish()
-                }
+                finishBottomActionMode()
                 return
             }
+            bottomActionModeType = BottomActionModeType.PASTE
             val areAllFilesArchivePaths = files.all { it.path.isArchivePath }
             bottomActionMode.title = getString(
                 if (pasteState.copy) {
@@ -1695,9 +1682,36 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
+    private fun updateSelectionBottomMenu(files: FileItemSet, menu: Menu) {
+        val isAnyFileReadOnly = files.any { it.path.fileSystem.isReadOnly || it.path.isCryptomatorPath }
+        menu.findItem(R.id.action_cut).isVisible = !isAnyFileReadOnly
+        menu.findItem(R.id.action_delete).isVisible = !isAnyFileReadOnly
+        val areAllFilesArchivePaths = files.all { it.path.isArchivePath }
+        menu.findItem(R.id.action_copy)
+            .setIcon(
+                if (areAllFilesArchivePaths) R.drawable.extract_icon_control_normal_24dp
+                else R.drawable.copy_icon_control_normal_24dp
+            )
+            .setTitle(if (areAllFilesArchivePaths) R.string.file_list_select_action_extract else R.string.copy)
+            .isVisible = files.none { it.path.isCryptomatorContentPath }
+        val hasSameParent = files.map { it.path.parent }.distinct().size == 1
+        val canRename = !isShowingRecentFiles && !isAnyFileReadOnly &&
+            (files.size == 1 || (!viewModel.searchState.isSearching && hasSameParent))
+        menu.findItem(R.id.action_rename)
+            .setTitle(if (files.size > 1) R.string.batch_rename_title else R.string.rename)
+            .isVisible = canRename
+    }
+
+    private fun finishBottomActionMode() {
+        if (bottomActionMode.isActive) bottomActionMode.finish()
+        else bottomActionModeType = null
+    }
+
     private fun onBottomToolbarNavigationIconClicked() {
         val pickOptions = viewModel.pickOptions
-        if (pickOptions != null) {
+        if (bottomActionModeType == BottomActionModeType.SELECTION) {
+            viewModel.clearSelectedFiles()
+        } else if (pickOptions != null) {
             requireActivity().finish()
         } else {
             bottomActionMode.finish()
@@ -1705,6 +1719,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onBottomActionModeMenuItemClicked(item: MenuItem): Boolean {
+        if (bottomActionModeType == BottomActionModeType.SELECTION) {
+            return onSelectionActionModeMenuItemClicked(item)
+        }
         return when (item.itemId) {
             R.id.action_open -> {
                 pickPaths(linkedSetOf(viewModel.currentPath))
@@ -1737,8 +1754,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onBottomActionModeFinished() {
+        val mode = bottomActionModeType
+        bottomActionModeType = null
+        if (mode == BottomActionModeType.SELECTION) {
+            viewModel.clearSelectedFiles()
+            return
+        }
         val pickOptions = viewModel.pickOptions
-        if (pickOptions == null && currentVaultRoot == null && !isShowingRecentFiles) {
+        if (mode == BottomActionModeType.PASTE && pickOptions == null &&
+            currentVaultRoot == null && !isShowingRecentFiles) {
             viewModel.clearPasteState()
         }
     }

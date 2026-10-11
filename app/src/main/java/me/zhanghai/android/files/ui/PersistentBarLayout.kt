@@ -32,6 +32,7 @@ class PersistentBarLayout @JvmOverloads constructor(
     private val bottomDragger = ViewDragHelper.create(this, ViewDragCallback(Gravity.BOTTOM))
 
     private var lastInsets: WindowInsets? = null
+    private val measuredBarRanges = mutableMapOf<View, Int>()
 
     init {
         if (fitsSystemWindows) {
@@ -74,8 +75,7 @@ class PersistentBarLayout @JvmOverloads constructor(
         for (child in children) {
             if (isBarView(child)) {
                 val childLayoutParams = child.layoutParams as LayoutParams
-                val childRange = (childLayoutParams.topMargin + child.measuredHeight
-                    + childLayoutParams.bottomMargin)
+                val childRange = getBarRange(child)
                 val childConsumedInset = (childRange * childLayoutParams.offset).toInt()
                 contentInsets = if (isTopBarView(child)) {
                     contentInsets.replaceSystemWindowInsets(
@@ -132,6 +132,8 @@ class PersistentBarLayout @JvmOverloads constructor(
         setMeasuredDimension(widthSize, heightSize)
         var hasTopBar = false
         var hasBottomBar = false
+        var hasBarRangeChanged = false
+        val measuredBars = mutableSetOf<View>()
         for (child in children) {
             if (child.visibility == View.GONE) {
                 continue
@@ -159,10 +161,22 @@ class PersistentBarLayout @JvmOverloads constructor(
                     childLayoutParams.height
                 )
                 child.measure(childWidthSpec, childHeightSpec)
+                if (isBar) {
+                    measuredBars.add(child)
+                    val childRange = getBarRange(child)
+                    val previousRange = measuredBarRanges.put(child, childRange)
+                    if (previousRange != null && previousRange != childRange) {
+                        hasBarRangeChanged = true
+                    }
+                }
             } else check(isContentView(child)) {
                 ("Child $child does not have a valid layout_gravity - must be Gravity.LEFT,"
                     + " Gravity.RIGHT, Gravity.NO_GRAVITY or Gravity.FILL")
             }
+        }
+        measuredBarRanges.keys.retainAll(measuredBars)
+        if (hasBarRangeChanged) {
+            resetBarsToRequestedState()
         }
         updateContentViewsWindowInsets()
         measureContentViews()
@@ -177,8 +191,7 @@ class PersistentBarLayout @JvmOverloads constructor(
             }
             if (isBarView(child)) {
                 val childLayoutParams = child.layoutParams as LayoutParams
-                val childRange = (childLayoutParams.topMargin + child.measuredHeight
-                    + childLayoutParams.bottomMargin)
+                val childRange = getBarRange(child)
                 contentHeight -= (childRange * childLayoutParams.offset).toInt()
             }
         }
@@ -207,6 +220,12 @@ class PersistentBarLayout @JvmOverloads constructor(
         // A settling dragger keeps absolute coordinates from the previous window size. In
         // particular, opening the keyboard while showing a picker bar can leave it off screen.
         // Finish at the requested state before laying out the bars in the resized window.
+        resetBarsToRequestedState()
+        updateContentViewsWindowInsets()
+        measureContentViews()
+    }
+
+    private fun resetBarsToRequestedState() {
         topDragger.abort()
         bottomDragger.abort()
         for (child in children) {
@@ -215,8 +234,6 @@ class PersistentBarLayout @JvmOverloads constructor(
                 childLayoutParams.offset = if (childLayoutParams.isShown) 1f else 0f
             }
         }
-        updateContentViewsWindowInsets()
-        measureContentViews()
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -271,8 +288,7 @@ class PersistentBarLayout @JvmOverloads constructor(
 
     private fun computeBarViewTop(barView: View): Int {
         val childLayoutParams = barView.layoutParams as LayoutParams
-        val childRange = (childLayoutParams.topMargin + barView.measuredHeight
-            + childLayoutParams.bottomMargin)
+        val childRange = getBarRange(barView)
         return if (isTopBarView(barView)) {
             (-childRange + (childRange * childLayoutParams.offset).toInt()
                 + childLayoutParams.topMargin)
@@ -469,6 +485,12 @@ class PersistentBarLayout @JvmOverloads constructor(
         return getChildGravity(child) and Gravity.VERTICAL_GRAVITY_MASK
     }
 
+    private fun getBarRange(barView: View): Int {
+        val childLayoutParams = barView.layoutParams as LayoutParams
+        return (childLayoutParams.topMargin + barView.measuredHeight
+            + childLayoutParams.bottomMargin).coerceAtLeast(0)
+    }
+
     private inner class ViewDragCallback(private val gravity: Int) : ViewDragHelper.Callback() {
         override fun tryCaptureView(child: View, pointerId: Int): Boolean = false
 
@@ -477,13 +499,15 @@ class PersistentBarLayout @JvmOverloads constructor(
         ) {
             val childRange = getViewVerticalDragRange(changedView)
             val childLayoutParams = changedView.layoutParams as LayoutParams
-            if (isTopBarView(changedView)) {
-                childLayoutParams.offset = (top - childLayoutParams.topMargin + childRange)
-                    .toFloat() / childRange
+            childLayoutParams.offset = if (childRange == 0) {
+                if (childLayoutParams.isShown) 1f else 0f
             } else {
-                val height = height
-                childLayoutParams.offset = ((childLayoutParams.topMargin + height - top).toFloat()
-                    / childRange)
+                val offset = if (isTopBarView(changedView)) {
+                    (top - childLayoutParams.topMargin + childRange).toFloat() / childRange
+                } else {
+                    (childLayoutParams.topMargin + height - top).toFloat() / childRange
+                }
+                offset.coerceIn(0f, 1f)
             }
             changedView.isInvisible = childLayoutParams.offset <= 0
             updateContentViewsWindowInsets()
@@ -505,8 +529,7 @@ class PersistentBarLayout @JvmOverloads constructor(
             if (!isBarView(child)) {
                 return 0
             }
-            val childLayoutParams = child.layoutParams as LayoutParams
-            return childLayoutParams.topMargin + child.height + childLayoutParams.bottomMargin
+            return getBarRange(child)
         }
 
         override fun clampViewPositionHorizontal(child: View, left: Int, dx: Int): Int = child.left

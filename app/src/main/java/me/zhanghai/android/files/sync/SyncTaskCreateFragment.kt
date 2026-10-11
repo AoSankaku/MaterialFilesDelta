@@ -24,6 +24,7 @@ import me.zhanghai.android.files.databinding.SyncTaskCreateFragmentBinding
 import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.filelist.name
 import me.zhanghai.android.files.filelist.toUserFriendlyString
+import me.zhanghai.android.files.util.hideSoftInput
 import me.zhanghai.android.files.util.launchSafe
 import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.viewModels
@@ -63,6 +64,7 @@ class SyncTaskCreateFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        binding.root.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         (requireActivity() as AppCompatActivity).title = getString(R.string.sync_create_task_title)
         binding.leftPathButton.setOnClickListener { chooseFolder(SyncSide.LEFT) }
         binding.rightPathButton.setOnClickListener { chooseFolder(SyncSide.RIGHT) }
@@ -85,6 +87,9 @@ class SyncTaskCreateFragment : Fragment() {
     }
 
     private fun chooseFolder(side: SyncSide) {
+        binding.taskNameEdit.hideSoftInput()
+        binding.taskNameEdit.clearFocus()
+        binding.root.requestFocus()
         pendingFolderSide = side
         val initialPath = if (side == SyncSide.LEFT) leftPath else rightPath
         openDirectoryLauncher.launchSafe(initialPath, this)

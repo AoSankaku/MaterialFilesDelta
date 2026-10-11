@@ -46,6 +46,8 @@
     <string name="sync_logging_help">詳細な同期イベントを端末に30日間保存します（1タスク500件、全体2000件）。1回の実行でパス付きの操作詳細は最大100件です。ログはいつでも消去できます。</string>
     <string name="sync_save_task">タスクを保存</string>
     <string name="sync_task_enabled">このタスクを定期実行</string>
+    <string name="sync_task_schedule_content_description">%1$sの定期実行</string>
+    <string name="sync_task_toggle_failed">タスクのON/OFF設定を保存できませんでした。</string>
     <string name="sync_now">今すぐ同期</string>
     <string name="sync_pause">一時停止</string>
     <string name="sync_resume">再開</string>

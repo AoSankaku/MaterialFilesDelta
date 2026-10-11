@@ -123,7 +123,9 @@ object SyncManager {
             if (!enabled) cancelLocked(id, "task_disabled")
             mutateLocked(id) {
                 // Enabling a task must not silently grant a deletion approval or resolve a conflict.
-                val status = if (!enabled) SyncStatus.PAUSED
+                val needsReview = it.status in setOf(SyncStatus.CONFLICT, SyncStatus.DELETION_REVIEW) ||
+                    (it.status == SyncStatus.PAUSED && it.detail in setOf("recovery_required", "plan_changed"))
+                val status = if (needsReview) it.status else if (!enabled) SyncStatus.PAUSED
                     else if (it.status == SyncStatus.PAUSED) SyncStatus.IDLE else it.status
                 it.copy(task = it.task.copy(enabled = enabled), status = status)
             }

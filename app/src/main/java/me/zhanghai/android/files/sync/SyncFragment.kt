@@ -45,6 +45,7 @@ import me.zhanghai.android.files.util.showToast
 class SyncFragment : Fragment() {
     private lateinit var binding: SyncFragmentBinding
     private val taskBindings = mutableMapOf<String, SyncTaskItemBinding>()
+    private val pendingTaskChanges = mutableSetOf<String>()
     private var pendingBackgroundOptIn = false
     private var awaitingNotificationSettings = false
     private var isChangingBackgroundSetting = false
@@ -194,6 +195,16 @@ class SyncFragment : Fragment() {
             record.task.name.ifBlank { getString(R.string.sync_title) }, statusText(record)
         )
         item.taskNameText.text = record.task.name.ifBlank { getString(R.string.sync_title) }
+        item.taskEnabledSwitch.apply {
+            setOnCheckedChangeListener(null)
+            isChecked = record.task.enabled
+            isEnabled = record.task.id !in pendingTaskChanges
+            contentDescription = getString(R.string.sync_task_schedule_content_description,
+                item.taskNameText.text)
+            setOnCheckedChangeListener { _, enabled ->
+                onTaskEnabledChanged(record.task.id, enabled)
+            }
+        }
         item.pathsText.text = getString(
             R.string.sync_task_paths, displayPath(record.task.leftUri), displayPath(record.task.rightUri)
         )
@@ -221,6 +232,26 @@ class SyncFragment : Fragment() {
             record.status == SyncStatus.DELETION_REVIEW ||
             (record.status == SyncStatus.PAUSED &&
                 (record.detail == "recovery_required" || record.detail == "plan_changed"))
+
+    private fun onTaskEnabledChanged(id: String, enabled: Boolean) {
+        if (!pendingTaskChanges.add(id)) return
+        taskBindings[id]?.taskEnabledSwitch?.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { SyncManager.setTaskEnabled(id, enabled) }
+            } catch (exception: Exception) {
+                if (exception is CancellationException) throw exception
+                if (view != null) showToast(R.string.sync_task_toggle_failed)
+            } finally {
+                pendingTaskChanges.remove(id)
+                if (view != null) {
+                    val record = SyncManager.records.value.find { it.task.id == id }
+                    val item = taskBindings[id]
+                    if (record != null && item != null) renderTask(record, item)
+                }
+            }
+        }
+    }
 
     private fun statusText(record: SyncRecord): String = getString(
         when {

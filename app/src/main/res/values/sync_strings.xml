@@ -46,6 +46,8 @@
     <string name="sync_logging_help">Detailed sync events are stored on this device for up to 30 days (500 entries per task, 2000 total). At most 100 file operations per run include path details. You can clear the log at any time.</string>
     <string name="sync_save_task">Save task</string>
     <string name="sync_task_enabled">Run this task on its schedule</string>
+    <string name="sync_task_schedule_content_description">Scheduled sync for %1$s</string>
+    <string name="sync_task_toggle_failed">Could not save this task’s ON/OFF setting.</string>
     <string name="sync_now">Sync now</string>
     <string name="sync_pause">Pause</string>
     <string name="sync_resume">Resume</string>

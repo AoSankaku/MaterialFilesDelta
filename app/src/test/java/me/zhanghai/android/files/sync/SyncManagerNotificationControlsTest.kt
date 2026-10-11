@@ -5,6 +5,7 @@ package me.zhanghai.android.files.sync
 import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
+import android.app.job.JobScheduler
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import org.json.JSONObject
@@ -29,6 +30,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -58,6 +60,7 @@ class SyncManagerNotificationControlsTest {
         StartupRecovery.initializeGate(application)
         SyncManager.initialize()
         application.getSystemService(NotificationManager::class.java).cancelAll()
+        SyncScheduler.reschedule(application, false)
 
         root = File(application.cacheDir, "sync-notification-${UUID.randomUUID()}").apply { mkdirs() }
         val left = File(root, "left").apply { mkdirs() }
@@ -71,6 +74,7 @@ class SyncManagerNotificationControlsTest {
     @After fun tearDown() {
         SyncManager.cancelManual()
         assertTrue("Sync run did not retire before its test database was closed", awaitNoActiveRuns())
+        SyncScheduler.reschedule(application, false)
         resetSyncManager(reopenRepository = false)
         root.deleteRecursively()
         RecoveryStore(application).clearFailure()
@@ -128,6 +132,73 @@ class SyncManagerNotificationControlsTest {
             task = task.copy(enabled = false)))
         assertFalse(SyncManager.resumeFromNotification(task.id) {})
         assertEquals(SyncStatus.PAUSED, record().status)
+    }
+
+    @Test fun taskToggleReconcilesSharedScheduleAndCancelsOnlyItsScheduledRun() {
+        val firstTask = task.copy(enabled = true, backgroundEnabledOverride = true)
+        updateRecord(record().copy(task = firstTask, status = SyncStatus.IDLE))
+        val secondRoot = File(root, "second").apply { mkdirs() }
+        val secondLeft = File(secondRoot, "left").apply { mkdirs() }
+        val secondRight = File(secondRoot, "right").apply { mkdirs() }
+        val secondTask = SyncTask(
+            "notification-controls-second", "Second task", secondLeft.toURI().toString(),
+            secondRight.toURI().toString(), SyncMode.ONE_WAY, backgroundEnabledOverride = true
+        )
+        repository().insert(SyncRecord(secondTask, status = SyncStatus.IDLE))
+        SyncManager.refresh()
+
+        assertTrue(SyncManager.reschedule(application))
+        assertEquals(1, scheduledJobCount())
+        assertEquals(setOf(firstTask.id, secondTask.id), dueTaskIds().toSet())
+
+        val scheduledRun = newRun(firstTask.id, manual = false)
+        activeRuns()[firstTask.id] = scheduledRun
+        SyncManager.setTaskEnabled(firstTask.id, false)
+        assertTrue(isCancelled(scheduledRun))
+        activeRuns().remove(firstTask.id)
+        assertEquals(1, scheduledJobCount())
+        assertEquals(listOf(secondTask.id), dueTaskIds())
+
+        SyncManager.setTaskEnabled(secondTask.id, false)
+        assertEquals(0, scheduledJobCount())
+        assertTrue(dueTaskIds().isEmpty())
+
+        SyncManager.setTaskEnabled(firstTask.id, true)
+        assertEquals(1, scheduledJobCount())
+        assertEquals(listOf(firstTask.id), dueTaskIds())
+    }
+
+    @Test fun disablingAndReenablingPreservesAttentionAndRecoveryState() {
+        val pendingDeletes = listOf("deleted.txt")
+        val pendingPlanFingerprint = "approved-plan"
+        val conflicts = listOf("conflict.txt")
+        val protectedRecords = listOf(
+            record().copy(status = SyncStatus.CONFLICT, detail = "conflict",
+                pendingDeletes = pendingDeletes, pendingPlanFingerprint = pendingPlanFingerprint,
+                conflicts = conflicts),
+            record().copy(status = SyncStatus.DELETION_REVIEW, detail = "deletion_review",
+                pendingDeletes = pendingDeletes, pendingPlanFingerprint = pendingPlanFingerprint,
+                conflicts = conflicts),
+            record().copy(status = SyncStatus.PAUSED, detail = "recovery_required",
+                pendingDeletes = pendingDeletes, pendingPlanFingerprint = pendingPlanFingerprint,
+                conflicts = conflicts),
+            record().copy(status = SyncStatus.PAUSED, detail = "plan_changed",
+                pendingDeletes = pendingDeletes, pendingPlanFingerprint = pendingPlanFingerprint,
+                conflicts = conflicts)
+        )
+
+        for (protectedRecord in protectedRecords) {
+            val initial = protectedRecord.copy(task = task.copy(
+                enabled = true, backgroundEnabledOverride = true
+            ))
+            updateRecord(initial)
+
+            SyncManager.setTaskEnabled(task.id, false)
+            assertPreservedProtectedState(initial, enabled = false)
+
+            SyncManager.setTaskEnabled(task.id, true)
+            assertPreservedProtectedState(initial, enabled = true)
+        }
     }
 
     @Test fun cancelledRunPublishesResumeOnlyAfterActualFinallyAndOldCompletionKeepsSameIdResume() {
@@ -291,11 +362,32 @@ class SyncManagerNotificationControlsTest {
         }
     }
 
-    private fun newRun(id: String): Any {
+    private fun newRun(id: String, manual: Boolean = true): Any {
         val runClass = Class.forName("me.zhanghai.android.files.sync.SyncManager\$Run")
         val constructor = runClass.getDeclaredConstructor(String::class.java, Boolean::class.javaPrimitiveType!!)
             .apply { isAccessible = true }
-        return constructor.newInstance(id, true)
+        return constructor.newInstance(id, manual)
+    }
+
+    private fun isCancelled(run: Any): Boolean =
+        (run.javaClass.getDeclaredField("cancelled").apply { isAccessible = true }
+            .get(run) as AtomicBoolean).get()
+
+    private fun scheduledJobCount(): Int = application.getSystemService(JobScheduler::class.java)
+        .allPendingJobs.count { it.service?.className == SyncJobService::class.java.name }
+
+    private fun dueTaskIds(): List<String> = SyncSchedulePolicy.dueTasks(
+        SyncManager.records.value, System.currentTimeMillis(), backgroundEnabled = false
+    ).map { it.task.id }
+
+    private fun assertPreservedProtectedState(initial: SyncRecord, enabled: Boolean) {
+        val actual = record()
+        assertEquals(enabled, actual.task.enabled)
+        assertEquals(initial.status, actual.status)
+        assertEquals(initial.detail, actual.detail)
+        assertEquals(initial.pendingDeletes, actual.pendingDeletes)
+        assertEquals(initial.pendingPlanFingerprint, actual.pendingPlanFingerprint)
+        assertEquals(initial.conflicts, actual.conflicts)
     }
 
     private fun resetSyncManager(reopenRepository: Boolean) {

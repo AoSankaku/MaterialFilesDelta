@@ -53,6 +53,7 @@ import me.zhanghai.android.files.util.isMaterial3Theme
 import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.valueCompat
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.coroutines.ContinuationInterceptor
 
 class FileListAdapter(
@@ -198,6 +199,42 @@ class FileListAdapter(
             listener.clearSelectedFiles()
         }
         listener.selectFile(file, !selected)
+    }
+
+    private fun selectFileRange(file: FileItem) {
+        val position = getDisplayedPosition(file) ?: return
+        if (!isFileSelectable(getItem(position))) {
+            return
+        }
+        if (file in selectedFiles) {
+            return
+        }
+        val selectedPositions = selectedFiles.mapNotNull { selectedFile ->
+            getDisplayedPosition(selectedFile)
+        }
+        val anchorPosition = selectedPositions.minWithOrNull(
+            compareBy<Int>({ abs(it - position) }, { it })
+        )
+        val startPosition = anchorPosition?.coerceAtMost(position) ?: position
+        val endPosition = anchorPosition?.coerceAtLeast(position) ?: position
+        val files = fileItemSetOf()
+        for (index in startPosition..endPosition) {
+            val item = getItem(index)
+            if (isFileSelectable(item)) {
+                files.add(item)
+            }
+        }
+        if (files.isNotEmpty()) {
+            listener.selectFiles(files, true)
+        }
+    }
+
+    private fun getDisplayedPosition(file: FileItem): Int? {
+        val position = filePositionMap[file.path] ?: return null
+        if (position !in 0 until itemCount || getItem(position).path != file.path) {
+            return null
+        }
+        return position
     }
 
     fun selectAllFiles() {
@@ -417,8 +454,19 @@ class FileListAdapter(
             setOnLongClickListener {
                 if (selectedFiles.isEmpty()) {
                     selectFile(file)
-                } else {
+                } else if (Settings.FILE_LIST_OPEN_ON_LONG_CLICK_WHILE_SELECTING.valueCompat) {
                     listener.openFile(file)
+                } else if (file in selectedFiles) {
+                    // Keep an already selected item selected on long press.
+                } else if (pickOptions != null && isDirectory && !isFileSelectable(file)) {
+                    listener.openFile(file)
+                } else if (getDisplayedPosition(file) != null) {
+                    val pickOptions = pickOptions
+                    if (pickOptions != null && !pickOptions.allowMultiple) {
+                        selectFile(file)
+                    } else {
+                        selectFileRange(file)
+                    }
                 }
                 true
             }

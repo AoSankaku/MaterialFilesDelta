@@ -55,6 +55,8 @@
     <bool name="pref_default_value_file_list_animation">true</bool>
     <string name="pref_key_file_list_refresh_on_pane_switch">key_file_list_refresh_on_pane_switch</string>
     <bool name="pref_default_value_file_list_refresh_on_pane_switch">false</bool>
+    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting</string>
+    <bool name="pref_default_value_file_list_open_on_long_click_while_selecting">false</bool>
     <string name="pref_key_file_list_use_storage_names">key_file_list_use_storage_names</string>
     <bool name="pref_default_value_file_list_use_storage_names">true</bool>
     <string name="pref_key_file_name_ellipsize">key_file_name_ellipsize</string>

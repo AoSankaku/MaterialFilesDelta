@@ -56,12 +56,17 @@ class FileJobService : Service() {
     private fun startJob(job: FileJob) {
         // Synchronize on runningJobs to prevent a job from removing itself before being added.
         synchronized(runningJobs) {
-            val future = executorService.submit {
-                job.runOn(this)
-                synchronized(runningJobs) {
-                    runningJobs.remove(job)
-                    updateWakeWifiLockLocked()
+            val future = try {
+                executorService.submit {
+                    job.runOn(this)
+                    synchronized(runningJobs) {
+                        runningJobs.remove(job)
+                        updateWakeWifiLockLocked()
+                    }
                 }
+            } catch (e: RuntimeException) {
+                job.removeMoveProgress()
+                throw e
             }
             runningJobs[job] = future
             updateWakeWifiLockLocked()
@@ -70,7 +75,10 @@ class FileJobService : Service() {
 
     private fun cancelJob(id: Int) {
         synchronized(runningJobs) {
-            runningJobs.removeFirst { it.key.id == id }?.value?.cancel(true)
+            runningJobs.removeFirst { it.key.id == id }?.let { (job, future) ->
+                job.removeMoveProgress()
+                future.cancel(true)
+            }
             updateWakeWifiLockLocked()
         }
     }
@@ -82,7 +90,10 @@ class FileJobService : Service() {
 
         synchronized(runningJobs) {
             while (runningJobs.isNotEmpty()) {
-                runningJobs.removeFirst().value.cancel(true)
+                runningJobs.removeFirst().let { (job, future) ->
+                    job.removeMoveProgress()
+                    future.cancel(true)
+                }
             }
             updateWakeWifiLockLocked()
         }
@@ -105,12 +116,21 @@ class FileJobService : Service() {
 
         @MainThread
         private fun startJob(job: FileJob, context: Context) {
-            val instance = instance
-            if (instance != null) {
-                instance.startJob(job)
-            } else {
-                pendingJobs.add(job)
-                context.startService(Intent(context, FileJobService::class.java))
+            if (job is MoveFileJob) {
+                FileJobProgress.register(job.createInitialProgressSnapshot(context))
+            }
+            try {
+                val instance = instance
+                if (instance != null) {
+                    instance.startJob(job)
+                } else {
+                    pendingJobs.add(job)
+                    context.startService(Intent(context, FileJobService::class.java))
+                }
+            } catch (e: RuntimeException) {
+                pendingJobs.remove(job)
+                job.removeMoveProgress()
+                throw e
             }
         }
 
@@ -225,7 +245,7 @@ class FileJobService : Service() {
 
         @MainThread
         fun cancelJob(id: Int) {
-            pendingJobs.removeFirst { it.id == id }
+            pendingJobs.removeFirst { it.id == id }?.removeMoveProgress()
             instance?.cancelJob(id)
         }
     }

@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.filejob
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -153,6 +154,11 @@ private fun FileJob.postNotification(
         }
     }.build()
     service.notificationManager.notify(id, notification)
+    if (this is MoveFileJob) {
+        FileJobProgress.update(
+            FileJobProgressSnapshot(id, title, text, max, progress, indeterminate)
+        )
+    }
 }
 
 private const val PROGRESS_INTERVAL_MILLIS = 200L
@@ -171,14 +177,7 @@ private fun FileJob.showToast(text: CharSequence, duration: Int = Toast.LENGTH_S
     }
 }
 
-private fun FileJob.getFileName(path: Path): String =
-    if (path.isCryptomatorPath) {
-        path.cryptomatorVaultRoot.fileName?.toString() ?: getString(R.string.cryptomator_vault)
-    } else if (path.isAbsolute && path.nameCount == 0) {
-        path.fileSystem.separator
-    } else {
-        path.fileName.toString()
-    }
+private fun FileJob.getFileName(path: Path): String = getDisplayFileName(path, service)
 
 private fun FileJob.getTargetFileName(source: Path): Path {
     if (source.isArchivePath) {
@@ -1166,6 +1165,22 @@ class MoveFileJob(
     private val targetDirectory: Path,
     private val confirmationOverride: (() -> Boolean)? = null
 ) : FileJob() {
+    internal fun createInitialProgressSnapshot(context: Context): FileJobProgressSnapshot {
+        val targetName = getDisplayFileName(targetDirectory, context)
+        val title = if (sources.size == 1) {
+            context.getString(
+                R.string.file_job_move_notification_title_one_format,
+                getDisplayFileName(sources.single(), context), targetName
+            )
+        } else {
+            context.resources.getQuantityString(
+                R.plurals.file_job_move_notification_title_multiple_format,
+                sources.size, sources.size, targetName
+            )
+        }
+        return FileJobProgressSnapshot(id, title, null, sources.size, 0, true)
+    }
+
     @Throws(IOException::class)
     override fun run() {
         if (!targetDirectory.isCryptomatorPath && sources.any { it.isCryptomatorContentPath }) {
@@ -1284,6 +1299,16 @@ class MoveFileJob(
         })
     }
 }
+
+private fun getDisplayFileName(path: Path, context: Context): String =
+    if (path.isCryptomatorPath) {
+        path.cryptomatorVaultRoot.fileName?.toString()
+            ?: context.getString(R.string.cryptomator_vault)
+    } else if (path.isAbsolute && path.nameCount == 0) {
+        path.fileSystem.separator
+    } else {
+        path.fileName?.toString() ?: path.toString()
+    }
 
 @Throws(IOException::class)
 private fun FileJob.copyForMove(

@@ -409,6 +409,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             ScrollingViewOnApplyWindowInsetsListener(binding.recyclerView, fastScroller)
         )
         binding.speedDialView.inflate(R.menu.file_list_speed_dial)
+        binding.fileMoveProgress.bind(
+            viewLifecycleOwner, binding.swipeRefreshLayout, binding.speedDialView
+        )
         binding.speedDialView.setOnActionSelectedListener {
             if (!isFileListInitialized) {
                 showToast(R.string.loading)
@@ -2514,6 +2517,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val emptyView: View,
         val swipeRefreshLayout: SwipeRefreshLayout,
         val recyclerView: RecyclerView,
+        val fileMoveProgress: FileMoveProgressView,
         val bottomBarLayout: ViewGroup,
         val bottomToolbar: Toolbar,
         val bottomCreateFileNameEdit: EditText,
@@ -2541,6 +2545,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     appBarBinding.breadcrumbLayout, contentBinding.contentLayout,
                     contentBinding.progress, contentBinding.errorText, contentBinding.emptyView,
                     contentBinding.swipeRefreshLayout, contentBinding.recyclerView,
+                    contentBinding.fileMoveProgress,
                     bottomBarBinding.bottomBarLayout, bottomBarBinding.bottomToolbar,
                     bottomBarBinding.bottomCreateFileNameEdit, speedDialBinding.speedDialView
                 )

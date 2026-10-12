@@ -63,5 +63,13 @@
                 android:fitsSystemWindows="true"
                 tools:listitem="@layout/file_item_list" />
         </androidx.swiperefreshlayout.widget.ThemedSwipeRefreshLayout>
+
+        <me.zhanghai.android.files.filelist.FileMoveProgressView
+            android:id="@+id/fileMoveProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="?colorSurface"
+            android:visibility="gone" />
     </me.zhanghai.android.files.ui.CoordinatorScrollingFrameLayout>
 </merge>

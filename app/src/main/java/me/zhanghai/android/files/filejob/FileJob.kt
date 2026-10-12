@@ -28,7 +28,14 @@ abstract class FileJob {
             e.printStackTrace()
             service.showToast(e.toString())
         } finally {
+            removeMoveProgress()
             service.notificationManager.cancel(id)
+        }
+    }
+
+    internal fun removeMoveProgress() {
+        if (this is MoveFileJob) {
+            FileJobProgress.remove(id)
         }
     }
 

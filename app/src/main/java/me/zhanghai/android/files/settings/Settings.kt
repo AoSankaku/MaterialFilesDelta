@@ -142,6 +142,12 @@ object Settings {
             R.bool.pref_default_value_file_list_refresh_on_pane_switch
         )
 
+    val FILE_LIST_OPEN_ON_LONG_CLICK_WHILE_SELECTING: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_file_list_open_on_long_click_while_selecting,
+            R.bool.pref_default_value_file_list_open_on_long_click_while_selecting
+        )
+
     val FILE_LIST_USE_STORAGE_NAMES: SettingLiveData<Boolean> =
         BooleanSettingLiveData(
             R.string.pref_key_file_list_use_storage_names,

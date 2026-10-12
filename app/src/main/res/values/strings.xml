@@ -108,6 +108,7 @@
         <item quantity="one">Preparing to move %1$,d file (%2$s)</item>
         <item quantity="other">Preparing to move %1$,d files (%2$s)</item>
     </plurals>
+    <string name="file_move_progress_multiple_format">%1$d moves in progress</string>
     <string name="file_job_move_notification_title_one_format">Moving “%1$s” to “%2$s”</string>
     <plurals name="file_job_move_notification_title_multiple_format">
         <item quantity="one">Moving %1$,d file to “%2$s”</item>
@@ -797,6 +798,8 @@
     <string name="settings_black_night_mode">Black night mode</string>
     <string name="settings_file_list_animation_title">File list animation</string>
     <string name="settings_file_list_refresh_on_pane_switch_title">Reload latest contents when switching panes</string>
+    <string name="settings_file_list_open_on_long_click_while_selecting_title">Long press to open while selecting</string>
+    <string name="settings_file_list_open_on_long_click_while_selecting_summary">When on, long pressing a file or folder while items are selected opens it. When off, select all items between it and the nearest selected item.</string>
     <string name="settings_file_list_refresh_on_pane_switch_summary">When off, keep loaded folders until you refresh manually or restart the app. Creating, moving, and deleting items in Material Files still updates the list.</string>
     <string name="file_list_internal_storage_title" translatable="false">Internal Storage</string>
     <string name="settings_file_list_use_storage_names_title">Show storage names</string>

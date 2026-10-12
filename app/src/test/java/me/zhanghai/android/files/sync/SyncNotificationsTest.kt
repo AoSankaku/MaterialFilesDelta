@@ -140,7 +140,9 @@ class SyncNotificationsTest {
             val text = context.getString(R.string.sync_notification_transferring_progress, percent,
                 Formatter.formatFileSize(context, bytes), Formatter.formatFileSize(context, totalBytes))
             assertEquals(text, notification.extras.getCharSequence(Notification.EXTRA_TEXT))
-            assertEquals("$text\n${context.getString(R.string.sync_notification_copying_progress, 0, 1)}",
+            assertEquals("$text\n${context.getString(R.string.sync_notification_copying_progress, 0, 1)}\n" +
+                "${context.getString(R.string.sync_eta_final_check_follows)}\n" +
+                context.getString(R.string.sync_eta_estimating, context.getString(R.string.sync_eta_transfer_phase)),
                 notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
             assertEquals(percent * 10, notification.extras.getInt(Notification.EXTRA_PROGRESS))
             assertEquals(1000, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
@@ -189,13 +191,23 @@ class SyncNotificationsTest {
     @Test fun knownScanTotalsShowOverallPercentageAndExpandedCounts() {
         val record = SyncRecord(task, status = SyncStatus.SCANNING, scanProgress =
             SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 2, 5, 512, 1024))
-        val display = SyncScanPresentation.from(context, record)
+        val display = SyncProgressPresentation.from(context, record)
         val notification = SyncNotifications.progress(context, record)
         assertEquals(display.summary, notification.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertEquals(display.text, notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
         assertEquals(500, notification.extras.getInt(Notification.EXTRA_PROGRESS))
         assertEquals(1000, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
         assertFalse(notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+    }
+
+    @Test fun remainingTimeAppearsInTheNotificationHeaderAndExpandedBody() {
+        val record = SyncRecord(task, status = SyncStatus.SCANNING, estimatedRemainingMillis = 300_000,
+            scanProgress = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 1, 2, 512, 1024))
+        val display = SyncProgressPresentation.from(context, record)
+        val notification = SyncNotifications.progress(context, record)
+        assertEquals(display.remainingText, notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals(display.text, notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        assertTrue(notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().contains("about 5 minutes"))
     }
 
     @Test fun inventoryDiscoveryAndFinalVerificationHaveDistinctLabels() {

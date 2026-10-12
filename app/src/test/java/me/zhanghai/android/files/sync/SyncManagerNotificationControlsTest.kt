@@ -86,7 +86,7 @@ class SyncManagerNotificationControlsTest {
         SyncDavTestServer().use { dav ->
             val remoteTask = task.copy(leftUri = dav.leftPath.toUri().toString(),
                 rightUri = dav.rightPath.toUri().toString())
-            updateRecord(record().copy(task = remoteTask))
+            updateRecord(record().copy(task = remoteTask, estimatedRemainingMillis = 120_000))
             val fakeRun = newRun(task.id)
             activeRuns()[task.id] = fakeRun
 
@@ -95,6 +95,7 @@ class SyncManagerNotificationControlsTest {
             assertFalse(SyncManager.pauseFromNotification(task.id))
             assertEquals(SyncStatus.PAUSED, record().status)
             assertEquals("pausing", record().detail)
+            assertNull(record().estimatedRemainingMillis)
 
             updateRecord(record().copy(detail = "interrupted"))
             val finished = CountDownLatch(1)
@@ -154,8 +155,10 @@ class SyncManagerNotificationControlsTest {
 
         val scheduledRun = newRun(firstTask.id, manual = false)
         activeRuns()[firstTask.id] = scheduledRun
+        updateRecord(record().copy(status = SyncStatus.SCANNING, estimatedRemainingMillis = 120_000))
         SyncManager.setTaskEnabled(firstTask.id, false)
         assertTrue(isCancelled(scheduledRun))
+        assertNull(record().estimatedRemainingMillis)
         activeRuns().remove(firstTask.id)
         assertEquals(1, scheduledJobCount())
         assertEquals(listOf(secondTask.id), dueTaskIds())

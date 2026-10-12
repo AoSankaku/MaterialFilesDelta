@@ -105,6 +105,16 @@ class SyncRepositoryTest {
         assertEquals(progress, repository.get(task.id)!!.scanProgress)
     }
 
+    @Test fun remainingTimeSurvivesReopenButIsClearedForAnInterruptedRun() {
+        repository.insert(SyncRecord(task, status = SyncStatus.SCANNING, estimatedRemainingMillis = 300_000))
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(300_000L, repository.get(task.id)!!.estimatedRemainingMillis)
+        repository.recoverInterrupted()
+        assertEquals(SyncStatus.PAUSED, repository.get(task.id)!!.status)
+        assertNull(repository.get(task.id)!!.estimatedRemainingMillis)
+    }
+
     @Test fun restartDoesNotApproveDeletionsOrResolveConflicts() {
         repository.insert(SyncRecord(task, status = SyncStatus.DELETION_REVIEW,
             pendingDeletes = listOf("RIGHT: a", "RIGHT: b"), pendingPlanFingerprint = "specific-plan"))

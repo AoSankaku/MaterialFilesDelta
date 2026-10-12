@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_eta_scan_phase">Scan</string>
+    <string name="sync_eta_transfer_phase">Transfer</string>
+    <string name="sync_eta_final_phase">Final verification</string>
+    <string name="sync_eta_remaining">%1$s time left: %2$s</string>
+    <string name="sync_eta_estimating">%1$s time left: estimating…</string>
+    <string name="sync_eta_collecting">%1$s time left: calculating total work…</string>
+    <string name="sync_eta_finished">%1$s complete</string>
+    <string name="sync_eta_final_check_follows">A final folder check follows the transfer.</string>
+    <string name="sync_eta_finishing">finishing shortly</string>
+    <string name="sync_eta_under_minute">about a minute or less</string>
+    <plurals name="sync_eta_minutes">
+        <item quantity="one">about %1$d minute</item>
+        <item quantity="other">about %1$d minutes</item>
+    </plurals>
+    <string name="sync_eta_hours">about %1$d h</string>
+    <string name="sync_eta_hours_minutes">about %1$d h %2$d min</string>
+    <string name="sync_eta_days">about %1$d d</string>
+    <string name="sync_eta_days_hours">about %1$d d %2$d h</string>
+</resources>

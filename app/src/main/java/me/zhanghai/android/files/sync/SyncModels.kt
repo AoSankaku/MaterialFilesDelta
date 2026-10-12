@@ -99,7 +99,9 @@ data class SyncRecord(
     val initialized: Boolean = false,
     val conflicts: List<String> = emptyList(),
     val pendingResolution: SyncResolution? = null,
-    val scanProgress: SyncScanProgress? = null
+    val scanProgress: SyncScanProgress? = null,
+    /** Estimate for the current scan/transfer phase, sampled from a monotonic clock. */
+    val estimatedRemainingMillis: Long? = null
 )
 
 data class SyncLog(

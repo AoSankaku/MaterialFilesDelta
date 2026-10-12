@@ -49,10 +49,11 @@ internal object SyncNotifications {
             .setContentTitle(record?.task?.name ?: context.getString(R.string.sync_title))
             .setContentText(text)
             .apply {
-                if (progress?.details != null) {
+                if (progress?.details != null || progress?.remainingText != null) {
                     setStyle(NotificationCompat.BigTextStyle().bigText(progress.text))
                 }
             }
+            .setSubText(progress?.remainingText)
             .setContentIntent(open(context))
             .apply {
                 record?.takeIf { it.status in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING) }?.let {

@@ -64,6 +64,18 @@ folder check after transfer has its own clearly labeled progress. The task list,
 details and notifications use the same scan progress; reopening the app retains
 the current run's totals. The progress notification disappears when the run ends.
 
+The task list, details, and notifications also show approximate time remaining
+for the current scan, transfer, or final verification. Estimates use recent
+progress and a monotonic clock, and start after a short observation period.
+While total work is being discovered or a usable processing rate has not yet
+been measured, the UI shows that it is calculating instead. Changing from the
+left folder to the right does not restart
+a scan estimate. Transfer estimates cover the transfer phase; a final folder
+check follows it. Connection speed, cache hits, and the mix of large files and
+small metadata operations can change the estimate. Estimates update with work
+progress, rather than counting down while a connection is stalled. Reopening a
+screen retains the active estimate; restarting or resuming a run measures again.
+
 Tasks show state, completed/total operations, transferred bytes, last run time,
 and whether logging is enabled. Content hashing detects changes without relying on server clocks;
 reading remote file contents can consume substantial bandwidth.

@@ -436,7 +436,7 @@ internal class SyncRepository(context: Context) {
     fun recoverInterrupted() {
         for (record in list()) {
             if (record.status == SyncStatus.SCANNING || record.status == SyncStatus.SYNCING) {
-                update(record.copy(status = SyncStatus.PAUSED, detail = "interrupted"))
+                update(record.copy(status = SyncStatus.PAUSED, detail = "interrupted", estimatedRemainingMillis = null))
                 if (record.task.logEnabled) appendLog(record.task.id, "INTERRUPTED")
             }
         }
@@ -498,6 +498,7 @@ internal class SyncRepository(context: Context) {
         put("detail", record.detail); put("deletes", JSONArray(record.pendingDeletes))
         put("fingerprint", record.pendingPlanFingerprint); put("initialized", record.initialized)
         put("conflicts", JSONArray(record.conflicts))
+        record.estimatedRemainingMillis?.let { put("estimatedRemainingMillis", it) }
         record.pendingResolution?.let { put("pendingResolution", encodeResolution(it)) }
         record.scanProgress?.let { progress ->
             put("scanProgress", JSONObject().apply {
@@ -532,7 +533,9 @@ internal class SyncRepository(context: Context) {
                 },
                 scanProgress = it.optJSONObject("scanProgress")?.let { value ->
                     runCatching { decodeScanProgress(value) }.getOrNull()
-                })
+                },
+                estimatedRemainingMillis = if (it.isNull("estimatedRemainingMillis")) null else
+                    runCatching { it.getLong("estimatedRemainingMillis").takeIf { value -> value >= 0 } }.getOrNull())
         }
     }
 

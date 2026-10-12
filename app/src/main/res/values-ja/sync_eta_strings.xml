@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_eta_scan_phase">スキャン</string>
+    <string name="sync_eta_transfer_phase">転送</string>
+    <string name="sync_eta_final_phase">最終確認</string>
+    <string name="sync_eta_remaining">%1$sの残り：%2$s</string>
+    <string name="sync_eta_estimating">%1$sの残り：計算中…</string>
+    <string name="sync_eta_collecting">%1$sの残り：総量を集計中…</string>
+    <string name="sync_eta_finished">%1$s完了</string>
+    <string name="sync_eta_final_check_follows">転送後にフォルダーの最終確認を行います。</string>
+    <string name="sync_eta_finishing">まもなく完了</string>
+    <string name="sync_eta_under_minute">約1分以内</string>
+    <plurals name="sync_eta_minutes">
+        <item quantity="other">約%1$d分</item>
+    </plurals>
+    <string name="sync_eta_hours">約%1$d時間</string>
+    <string name="sync_eta_hours_minutes">約%1$d時間%2$d分</string>
+    <string name="sync_eta_days">約%1$d日</string>
+    <string name="sync_eta_days_hours">約%1$d日%2$d時間</string>
+</resources>

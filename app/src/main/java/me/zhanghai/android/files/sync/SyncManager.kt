@@ -134,7 +134,8 @@ object SyncManager {
                     (it.status == SyncStatus.PAUSED && it.detail in setOf("recovery_required", "plan_changed"))
                 val status = if (needsReview) it.status else if (!enabled) SyncStatus.PAUSED
                     else if (it.status == SyncStatus.PAUSED) SyncStatus.IDLE else it.status
-                it.copy(task = it.task.copy(enabled = enabled), status = status)
+                it.copy(task = it.task.copy(enabled = enabled), status = status,
+                    estimatedRemainingMillis = null)
             }
         }
         if (!enabled) SyncNotifications.clearPaused(application, id)
@@ -195,7 +196,7 @@ object SyncManager {
         synchronized(lock) {
             runs[id]?.stopReason = "user_pause"
             cancelLocked(id, "user_pause")
-            mutateLocked(id) { it.copy(status = SyncStatus.PAUSED) }
+            mutateLocked(id) { it.copy(status = SyncStatus.PAUSED, estimatedRemainingMillis = null) }
             if (id !in runs) logLocked(id, "PAUSED", details = SyncLogData.encode("reason" to "user_pause"))
         }
     }
@@ -208,7 +209,8 @@ object SyncManager {
         if (record.status !in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)) return@synchronized false
         run.stopReason = "notification_pause"
         run.cancel()
-        mutateLocked(id) { it.copy(status = SyncStatus.PAUSED, detail = "pausing") }
+        mutateLocked(id) { it.copy(status = SyncStatus.PAUSED, detail = "pausing",
+            estimatedRemainingMillis = null) }
         true
     }
 
@@ -361,6 +363,7 @@ object SyncManager {
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,
                 bytes = 0, totalBytes = 0, detail = "",
                 scanProgress = null,
+                estimatedRemainingMillis = null,
                 conflicts = emptyList(), pendingResolution = null, pendingPlanFingerprint = null) }
             run.future = executor.submit { execute(run, record, approval, resolution, onFinished) }
             return true
@@ -412,11 +415,19 @@ object SyncManager {
                 if (!clearScanProgress && now - lastProgress < 250 &&
                     (status == SyncStatus.SCANNING || total == 0 || completed != total)) return
                 lastProgress = now
+                val estimatedRemainingMillis = when (status) {
+                    SyncStatus.SYNCING -> run.timeEstimator.updateTransfer(completed, total, bytes, totalBytes, now)
+                    else -> {
+                        run.timeEstimator.reset()
+                        null
+                    }
+                }
                 synchronized(lock) {
                     cancellationCheck.checkImmediate()
                     mutateLocked(run.id) { it.copy(status = status, completed = completed, total = total,
                         bytes = bytes, totalBytes = totalBytes,
-                        scanProgress = if (status == SyncStatus.SCANNING) it.scanProgress else null) }
+                        scanProgress = if (status == SyncStatus.SCANNING) it.scanProgress else null,
+                        estimatedRemainingMillis = estimatedRemainingMillis) }
                 }
                 if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
             }
@@ -436,9 +447,11 @@ object SyncManager {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (!transitioned && !complete && now - run.lastScanProgressAt < 250) return
                 run.lastScanProgressAt = now
+                val estimatedRemainingMillis = run.timeEstimator.updateScan(progress, now)
                 synchronized(lock) {
                     cancellationCheck.checkImmediate()
-                    mutateLocked(run.id) { it.copy(status = SyncStatus.SCANNING, scanProgress = progress) }
+                    mutateLocked(run.id) { it.copy(status = SyncStatus.SCANNING, scanProgress = progress,
+                        estimatedRemainingMillis = estimatedRemainingMillis) }
                 }
                 if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
             }
@@ -547,6 +560,7 @@ object SyncManager {
                 }
                 mutateLocked(run.id) { it.copy(status = if (networkDeferred) SyncStatus.IDLE else result.status,
                     detail = if (networkDeferred) "mobile_data" else result.detail,
+                    estimatedRemainingMillis = null,
                     lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis,
                     initialized = result.status == SyncStatus.COMPLETE || it.initialized,
                     pendingDeletes = if (result.status == SyncStatus.DELETION_REVIEW)
@@ -570,6 +584,7 @@ object SyncManager {
                 mutateLocked(run.id) { it.copy(status = if (networkDeferred || (!recoveryRequired && run.retryAllowed && it.task.enabled))
                     SyncStatus.IDLE else SyncStatus.PAUSED, detail = if (recoveryRequired) "recovery_required"
                     else if (networkDeferred) "mobile_data" else "interrupted",
+                    estimatedRemainingMillis = null,
                     lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis) }
             }
             if (recoveryRequired) SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
@@ -584,6 +599,7 @@ object SyncManager {
                 mutateLocked(run.id) { it.copy(status = if (recoveryRequired) SyncStatus.PAUSED else if (run.cancelled.get()) {
                     if (run.retryAllowed && it.task.enabled) SyncStatus.IDLE else SyncStatus.PAUSED
                 } else SyncStatus.ERROR,
+                    estimatedRemainingMillis = null,
                     detail = if (recoveryRequired) "recovery_required" else "io_error") }
             }
             SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
@@ -731,6 +747,7 @@ object SyncManager {
     private class Run(val id: String, val manual: Boolean) {
         val runId: String = UUID.randomUUID().toString().take(8)
         val cancelled = AtomicBoolean()
+        val timeEstimator = SyncTimeEstimator()
         var future: Future<*>? = null
         var logBuffer: SyncLogBuffer? = null
         var startedAtMillis = 0L

@@ -51,10 +51,10 @@ class SyncScreenDeviceTest : InstrumentationTestCase() {
         val id = fixture.task.id
         val scan = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 1, 2,
             512L * 1024 * 1024, 1024L * 1024 * 1024)
-        val record = fixture.copy(scanProgress = scan)
+        val record = fixture.copy(scanProgress = scan, estimatedRemainingMillis = 120_000)
         repository.update(record)
         onMain { SyncManager.refresh() }
-        val expected = SyncScanPresentation.from(instrumentation.targetContext, record).text
+        val expected = SyncProgressPresentation.from(instrumentation.targetContext, record).text
         val overview = launch(Intent(instrumentation.targetContext, SyncActivity::class.java))
         await("Overview should show the percentage and checked totals") {
             var value = ""
@@ -88,16 +88,27 @@ class SyncScreenDeviceTest : InstrumentationTestCase() {
         onMain { SyncManager.refresh() }
         await("Final inventory should use the counting stage") {
             text(reopened, R.id.progressText).contains(reopened.getString(R.string.sync_scan_final_check)) &&
-                text(reopened, R.id.progressText).contains("123")
+                text(reopened, R.id.progressText).contains("123") &&
+                text(reopened, R.id.progressText).contains(reopened.getString(
+                    R.string.sync_eta_collecting, reopened.getString(R.string.sync_eta_final_phase)))
         }
         onMain { assertTrue(reopened.findViewById<ProgressBar>(R.id.progress).isIndeterminate) }
+        val finalChecking = record.copy(scanProgress = scan.copy(finalCheck = true),
+            estimatedRemainingMillis = 60_000)
+        repository.update(finalChecking)
+        onMain { SyncManager.refresh() }
+        val finalDisplay = SyncProgressPresentation.from(instrumentation.targetContext, finalChecking)
+        await("Final verification should show its own remaining time") {
+            text(reopened, R.id.progressText) == finalDisplay.text
+        }
 
         // Transfer bytes must advance both app screens before the first operation completes.
         var currentDetail = reopened
         for (percent in listOf(25, 50, 75)) {
             val transferring = record.copy(status = SyncStatus.SYNCING, scanProgress = null,
                 completed = 0, total = 4, bytes = 1024L * 1024 * 1024 * percent / 100,
-                totalBytes = 1024L * 1024 * 1024)
+                totalBytes = 1024L * 1024 * 1024,
+                estimatedRemainingMillis = (100 - percent) * 6_000L)
             repository.update(transferring)
             onMain { SyncManager.refresh() }
             val display = SyncProgressPresentation.from(instrumentation.targetContext, transferring)
@@ -124,6 +135,8 @@ class SyncScreenDeviceTest : InstrumentationTestCase() {
                 assertEquals(percent * 10, currentDetail.findViewById<ProgressBar>(R.id.progress).progress)
                 val notification = SyncNotifications.progress(instrumentation.targetContext, transferring)
                 assertEquals(display.text, notification.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+                assertEquals(display.remainingText,
+                    notification.extras.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT))
             }
         }
         repository.update(record.copy(status = SyncStatus.COMPLETE, scanProgress = null))

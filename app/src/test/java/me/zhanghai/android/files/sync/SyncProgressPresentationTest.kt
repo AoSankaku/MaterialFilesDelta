@@ -41,8 +41,10 @@ class SyncProgressPresentationTest {
             SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 1, 2, 512, 1024))
         val scan = SyncScanPresentation.from(context, record)
         val display = SyncProgressPresentation.from(context, record)
-        assertEquals(scan.text, display.text)
+        assertEquals(scan.summary, display.summary)
+        assertEquals(scan.details, display.details)
         assertEquals(scan.progress, display.progress)
+        assertTrue(display.remainingText!!.contains("estimating"))
     }
 
     @Test fun unknownTotalsShowTheCheckedCapacityWithoutAnInventedPercentage() {
@@ -51,5 +53,38 @@ class SyncProgressPresentationTest {
         assertNull(display.progress)
         assertTrue(display.text.contains(Formatter.formatFileSize(context, record.bytes)))
         assertFalse(display.text.contains("%"))
+    }
+
+    @Test @Config(qualifiers = "ja") fun scanAndFinalVerificationEstimatesHaveJapanesePhaseLabels() {
+        val record = SyncRecord(task, status = SyncStatus.SCANNING, estimatedRemainingMillis = 90_000,
+            scanProgress = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 1, 2, 512, 1024))
+        assertEquals("スキャンの残り：約2分", SyncProgressPresentation.from(context, record).remainingText)
+        val final = record.copy(estimatedRemainingMillis = 65L * 60_000,
+            scanProgress = record.scanProgress!!.copy(finalCheck = true))
+        assertEquals("最終確認の残り：約1時間5分", SyncProgressPresentation.from(context, final).remainingText)
+    }
+
+    @Test fun transferEstimateExplainsThatFinalVerificationFollows() {
+        val record = SyncRecord(task, status = SyncStatus.SYNCING, total = 4,
+            bytes = 512, totalBytes = 1024, estimatedRemainingMillis = 300_000)
+        val display = SyncProgressPresentation.from(context, record)
+        assertEquals("Transfer time left: about 5 minutes", display.remainingText)
+        assertTrue(display.text.contains("A final folder check follows"))
+    }
+
+    @Test fun discoveryDoesNotReuseAnEstimateFromThePreviousPhase() {
+        val record = SyncRecord(task, status = SyncStatus.SCANNING, estimatedRemainingMillis = 300_000,
+            scanProgress = SyncScanProgress(SyncScanStage.DISCOVERING, SyncSide.LEFT, 123))
+        val display = SyncProgressPresentation.from(context, record)
+        assertEquals("Scan time left: calculating total work…", display.remainingText)
+        assertNull(display.progress)
+    }
+
+    @Test fun formattingHandlesShortAndVeryLargeDurationsWithoutOverflow() {
+        assertEquals("finishing shortly", SyncProgressPresentation.formatRemaining(context, 0))
+        assertEquals("about a minute or less", SyncProgressPresentation.formatRemaining(context, 59_000))
+        assertEquals("about 1 minute", SyncProgressPresentation.formatRemaining(context, 60_000))
+        assertEquals("about 1 d 1 h", SyncProgressPresentation.formatRemaining(context, 25L * 60 * 60_000))
+        assertTrue(SyncProgressPresentation.formatRemaining(context, Long.MAX_VALUE).isNotEmpty())
     }
 }

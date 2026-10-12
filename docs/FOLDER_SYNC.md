@@ -76,6 +76,21 @@ small metadata operations can change the estimate. Estimates update with work
 progress, rather than counting down while a connection is stalled. Reopening a
 screen retains the active estimate; restarting or resuming a run measures again.
 
+For WebDAV/Nextcloud, scanning uses fresh folder listings to collect file
+metadata together. Each folder is checked again before and after its captured
+contents are processed; unexpected changes or incomplete listings stop the scan.
+Unchanged files can reuse validated digests, while changed files still undergo
+content verification. The initial scan and final verification use the same path.
+
+The global network bandwidth limit defaults to 80 Mbps (about 10 MB/s); set it
+to 0 in the overview's bandwidth setting for unlimited throughput. The limit
+includes remote content verification as well as copying. First runs and runs
+with large changed files can read substantial content from both storage sides.
+A slow SD card, Android's document-provider queries, missing modification times,
+or network/server latency can each limit performance. A dashboard's folder view
+does not perform this full content comparison. See [the focused WebDAV scan
+benchmark](SYNC_PERFORMANCE.md) for the reproducible metadata-only measurement.
+
 Tasks show state, completed/total operations, transferred bytes, last run time,
 and whether logging is enabled. Content hashing detects changes without relying on server clocks;
 reading remote file contents can consume substantial bandwidth.

@@ -29,6 +29,7 @@ import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.provider.linux.syscall.Syscall
 import me.zhanghai.android.files.provider.linux.syscall.SyscallException
 import me.zhanghai.android.files.provider.sftp.isSftpPath
+import me.zhanghai.android.files.provider.webdav.WebDavDirectorySnapshot
 import me.zhanghai.android.files.provider.webdav.WebDavPath
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
 import me.zhanghai.android.files.settings.Settings
@@ -107,8 +108,17 @@ object SyncScanner {
         } catch (exception: Exception) {
             throw SyncPathFailure(side, "", exception)
         }
+        val rootSnapshot = try {
+            (validatedRoot as? WebDavPath)?.let { WebDavDirectorySnapshot.read(it) }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (exception: Exception) {
+            throw SyncPathFailure(side, "", exception)
+        }
         val rootAttributes = try {
-            readAttributes(validatedRoot).also { attributes ->
+            (rootSnapshot?.attributes ?: readAttributes(validatedRoot)).also { attributes ->
                 requireSafeAttributes(validatedRoot, attributes)
                 if (!attributes.isDirectory) throw IOException("Sync root changed during scan")
             }
@@ -123,67 +133,89 @@ object SyncScanner {
         var visited = 0
         var totalBytes = 0L
 
-        fun walk(directory: Path, parent: String, depth: Int): List<SyncScanNode> {
+        fun walk(
+            directory: Path,
+            parent: String,
+            depth: Int,
+            expectedAttributes: BasicFileAttributes? = null,
+            capturedSnapshot: WebDavDirectorySnapshot? = null
+        ): List<SyncScanNode> {
             callbacks.checkCancelled()
             if (depth > MAX_DEPTH) throw IOException("Sync tree is too deep")
-            val directoryAttributes = readAttributes(directory)
+            val snapshot = capturedSnapshot ?: (directory as? WebDavPath)?.let(WebDavDirectorySnapshot::read)
+            val directoryAttributes = snapshot?.attributes ?: readAttributes(directory)
             requireSafeAttributes(directory, directoryAttributes)
             if (!directoryAttributes.isDirectory) throw IOException("Sync tree changed during scan")
-            if (CryptomatorVault.isVaultRoot(directory)) throw IOException("Unsupported sync root")
+            if (expectedAttributes != null) verifyInventoryAttributes(directory, expectedAttributes, directoryAttributes)
+            if (snapshot == null && CryptomatorVault.isVaultRoot(directory)) {
+                throw IOException("Unsupported sync root")
+            }
             val nodes = mutableListOf<SyncScanNode>()
             val names = HashSet<String>()
-            val stream = directory.newDirectoryStream()
-            try {
-                val iterator = stream.iterator()
-                while (iterator.hasNext()) {
-                    callbacks.checkCancelled()
-                    val child = iterator.next()
-                    val name = nameOf(child)
-                    val relative = if (parent.isEmpty()) name else "$parent/$name"
-                    try {
-                        if (!names.add(name)) throw IOException("Ambiguous sync filename")
-                        if (name == VAULT_MARKER || name == MASTER_KEY_MARKER) {
-                            throw IOException("Unsupported sync root")
-                        }
-                        if (name.startsWith(RESERVED_PREFIX)) throw SyncRecoveryException()
-                        SyncPlanner.validateRelativePath(relative)
-                        val attributes = readAttributes(child)
-                        requireSafeAttributes(child, attributes)
-                        visited++
-                        if (visited > MAX_ENTRIES) throw IOException("Sync tree is too large")
-                        progress.discovered(side)
-                        if (attributes.isDirectory) {
-                            val children = walk(child, relative, depth + 1)
-                            nodes += SyncScanNode(relative, child, attributes, children)
-                        } else {
-                            if (attributes.size() < 0) throw IOException("Invalid sync file size")
-                            totalBytes = saturatedAdd(totalBytes, attributes.size())
-                            nodes += SyncScanNode(relative, child, attributes, emptyList())
-                        }
-                    } catch (exception: CancellationException) {
-                        throw exception
-                    } catch (exception: InterruptedIOException) {
-                        throw exception
-                    } catch (exception: SyncPathFailure) {
-                        throw exception
-                    } catch (exception: Exception) {
-                        throw SyncPathFailure(side, relative, exception)
+            fun addChild(child: Path, name: String, capturedAttributes: BasicFileAttributes? = null) {
+                val relative = if (parent.isEmpty()) name else "$parent/$name"
+                try {
+                    if (!names.add(name)) throw IOException("Ambiguous sync filename")
+                    if (name == VAULT_MARKER || name == MASTER_KEY_MARKER) {
+                        throw IOException("Unsupported sync root")
                     }
+                    if (name.startsWith(RESERVED_PREFIX)) throw SyncRecoveryException()
+                    SyncPlanner.validateRelativePath(relative)
+                    val attributes = capturedAttributes ?: readAttributes(child)
+                    requireSafeAttributes(child, attributes)
+                    visited++
+                    if (visited > MAX_ENTRIES) throw IOException("Sync tree is too large")
+                    progress.discovered(side)
+                    if (attributes.isDirectory) {
+                        val children = walk(child, relative, depth + 1, attributes)
+                        nodes += SyncScanNode(relative, child, attributes, children)
+                    } else {
+                        if (attributes.size() < 0) throw IOException("Invalid sync file size")
+                        totalBytes = saturatedAdd(totalBytes, attributes.size())
+                        nodes += SyncScanNode(relative, child, attributes, emptyList())
+                    }
+                } catch (exception: CancellationException) {
+                    throw exception
+                } catch (exception: InterruptedIOException) {
+                    throw exception
+                } catch (exception: SyncPathFailure) {
+                    throw exception
+                } catch (exception: Exception) {
+                    throw SyncPathFailure(side, relative, exception)
                 }
-            } catch (e: DirectoryIteratorException) {
-                val cause = e.cause ?: e
-                when (cause) {
-                    is CancellationException, is InterruptedIOException, is SyncPathFailure -> throw cause
-                    else -> throw SyncPathFailure(side, parent, cause)
+            }
+
+            if (snapshot != null) {
+                for ((name, member) in snapshot.members) {
+                    callbacks.checkCancelled()
+                    addChild(member.path, name, member.attributes)
                 }
-            } finally {
-                stream.close()
+            } else {
+                val stream = directory.newDirectoryStream()
+                try {
+                    val iterator = stream.iterator()
+                    while (iterator.hasNext()) {
+                        callbacks.checkCancelled()
+                        val child = iterator.next()
+                        val name = nameOf(child)
+                        addChild(child, name)
+                    }
+                } catch (e: DirectoryIteratorException) {
+                    val cause = e.cause ?: e
+                    when (cause) {
+                        is CancellationException, is InterruptedIOException, is SyncPathFailure -> throw cause
+                        else -> throw SyncPathFailure(side, parent, cause)
+                    }
+                } finally {
+                    stream.close()
+                }
             }
             return nodes
         }
 
         val rootNode = try {
-            SyncScanNode("", validatedRoot, rootAttributes, walk(validatedRoot, "", 0))
+            SyncScanNode("", validatedRoot, rootAttributes,
+                walk(validatedRoot, "", 0, rootAttributes, rootSnapshot))
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: InterruptedIOException) {
@@ -194,6 +226,20 @@ object SyncScanner {
             throw SyncPathFailure(side, "", exception)
         }
         return SyncScanInventory(side, validatedRoot, rootAttributes, rootNode, visited, totalBytes)
+    }
+
+    private fun verifyInventoryAttributes(
+        path: Path,
+        expected: BasicFileAttributes,
+        current: BasicFileAttributes
+    ) {
+        requireSafeAttributes(path, current)
+        if (expected.isDirectory != current.isDirectory || expected.isRegularFile != current.isRegularFile ||
+            expected.size() != current.size() || expected.lastModifiedTime() != current.lastModifiedTime() ||
+            (expected.fileKey() != null && expected.fileKey() != current.fileKey())
+        ) {
+            throw IOException("Sync entry changed during inventory")
+        }
     }
 
     /** Hashes or reuses the captured files after validating their captured metadata again. */
@@ -241,6 +287,122 @@ object SyncScanner {
                 (expected.fileKey() != null && current.fileKey() != expected.fileKey())
             ) {
                 throw IOException("Sync entry changed during scan")
+            }
+        }
+
+        fun verifyMetadataIgnoringModificationTime(
+            node: SyncScanNode,
+            expected: BasicFileAttributes,
+            current: BasicFileAttributes
+        ) {
+            requireSafeAttributes(node.path, current)
+            if (current.isDirectory != expected.isDirectory || current.isRegularFile != expected.isRegularFile ||
+                current.size() != expected.size() ||
+                (expected.fileKey() != null && current.fileKey() != expected.fileKey())
+            ) {
+                throw IOException("Sync entry changed during scan")
+            }
+        }
+
+        fun verifyDirectorySnapshot(node: SyncScanNode, snapshot: WebDavDirectorySnapshot) {
+            verifyMetadata(node, snapshot.attributes)
+            val expectedChildren = node.children.associateBy { nameOf(it.path) }
+            if (snapshot.members.keys != expectedChildren.keys) {
+                throw IOException("WebDAV directory contents changed during scan")
+            }
+            for ((name, member) in snapshot.members) {
+                val child = expectedChildren[name] ?: throw IOException("Unexpected WebDAV member")
+                if (name == VAULT_MARKER || name == MASTER_KEY_MARKER) {
+                    throw IOException("Unsupported sync root")
+                }
+                if (name.startsWith(RESERVED_PREFIX)) throw SyncRecoveryException()
+                SyncPlanner.validateRelativePath(child.relativePath)
+                if (member.path != child.path) throw IOException("WebDAV member path changed during scan")
+                verifyMetadata(child, member.attributes)
+            }
+        }
+
+        fun walkWebDav(node: SyncScanNode, isRoot: Boolean, parentAttributes: BasicFileAttributes?) {
+            callbacks.checkCancelled()
+            try {
+                if (parentAttributes != null) verifyMetadata(node, parentAttributes)
+                val path = node.path as? WebDavPath ?: throw IOException("Mixed WebDAV scan paths")
+                if (node.attributes.isDirectory) {
+                    if (!isRoot) {
+                        verifyRootIdentity(node.relativePath)
+                        validateAncestors(inventory.root, node.path, includeLeaf = false)
+                    }
+                    val entrySnapshot = WebDavDirectorySnapshot.read(path)
+                    verifyDirectorySnapshot(node, entrySnapshot)
+                    if (!isRoot) {
+                        putUnique(entries, node.relativePath, SyncEntry(directory = true))
+                        progress.entryCompleted(inventory.side)
+                    }
+                    for (child in node.children) {
+                        val childName = nameOf(child.path)
+                        val member = entrySnapshot.members[childName]
+                            ?: throw IOException("Missing WebDAV member in directory snapshot")
+                        walkWebDav(child, isRoot = false, parentAttributes = member.attributes)
+                    }
+                    val exitSnapshot = WebDavDirectorySnapshot.read(path)
+                    verifyDirectorySnapshot(node, exitSnapshot)
+                    if (!isRoot) {
+                        verifyRootIdentity(node.relativePath)
+                        validateAncestors(inventory.root, node.path, includeLeaf = false)
+                    }
+                    if (isRoot && validateRoot(inventory.root) != inventory.root) {
+                        throw IOException("Sync root changed during scan")
+                    }
+                    return
+                }
+
+                val snapshotAttributes = parentAttributes
+                    ?: throw IOException("Missing WebDAV parent snapshot")
+                val hasKnownModificationTime = snapshotAttributes.lastModifiedTime().toMillis() > 0
+                val attributesForHash = if (hasKnownModificationTime) {
+                    snapshotAttributes
+                } else {
+                    WebDavDirectorySnapshot.readFreshFileAttributes(path).also {
+                        verifyMetadataIgnoringModificationTime(node, snapshotAttributes, it)
+                    }
+                }
+                val cachedDigest = if (hasKnownModificationTime) {
+                    digestCache?.find(node.relativePath, snapshotAttributes)
+                } else null
+                val digest = cachedDigest ?: hashFile(
+                    node.path,
+                    attributesForHash,
+                    callbacks,
+                    hashBuffer,
+                    finalAttributesReader = if (hasKnownModificationTime) null else ({
+                        WebDavDirectorySnapshot.readFreshFileAttributes(path)
+                    })
+                ) { bytes ->
+                    physicalBytesHashed = saturatedAdd(physicalBytesHashed, bytes)
+                    progress.bytesChecked(inventory.side, bytes)
+                    callbacks.onProgress(SyncStatus.SCANNING, 0, 0, physicalBytesHashed, 0)
+                }.also { value ->
+                    if (hasKnownModificationTime &&
+                        digestCache?.remember(node.relativePath, snapshotAttributes, value) == true
+                    ) {
+                        cachedFilesSeen += node.relativePath
+                    }
+                }
+                if (cachedDigest != null) {
+                    cachedFilesSeen += node.relativePath
+                    progress.bytesChecked(inventory.side, snapshotAttributes.size())
+                }
+                putUnique(entries, node.relativePath,
+                    SyncEntry(directory = false, size = snapshotAttributes.size(), digest = digest))
+                progress.entryCompleted(inventory.side)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: InterruptedIOException) {
+                throw exception
+            } catch (exception: SyncPathFailure) {
+                throw exception
+            } catch (exception: Exception) {
+                throw SyncPathFailure(inventory.side, node.relativePath, exception)
             }
         }
 
@@ -318,7 +480,11 @@ object SyncScanner {
         callbacks.onProgress(SyncStatus.SCANNING, 0, 0, 0, 0)
         progress.checking(inventory.side)
         try {
-            walk(inventory.rootNode, isRoot = true)
+            if (inventory.root is WebDavPath) {
+                walkWebDav(inventory.rootNode, isRoot = true, parentAttributes = null)
+            } else {
+                walk(inventory.rootNode, isRoot = true)
+            }
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: InterruptedIOException) {
@@ -361,6 +527,7 @@ object SyncScanner {
         initialAttributes: BasicFileAttributes,
         callbacks: SyncCallbacks,
         buffer: ByteArray = ByteArray(BUFFER_SIZE),
+        finalAttributesReader: (() -> BasicFileAttributes)? = null,
         onBytes: (Long) -> Unit
     ): String {
         require(buffer.size >= BUFFER_SIZE) { "Hash buffer must be at least $BUFFER_SIZE bytes" }
@@ -378,7 +545,7 @@ object SyncScanner {
                 onBytes(count.toLong())
             }
         }
-        val finalAttributes = readAttributes(path)
+        val finalAttributes = finalAttributesReader?.invoke() ?: readAttributes(path)
         if (!finalAttributes.isRegularFile || finalAttributes.isSymbolicLink ||
             finalAttributes.size() != initialAttributes.size() || total != initialAttributes.size() ||
             finalAttributes.lastModifiedTime() != initialAttributes.lastModifiedTime() ||

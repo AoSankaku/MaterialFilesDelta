@@ -47,6 +47,7 @@ internal class SyncDavTestServer : AutoCloseable {
     val forbiddenPaths = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     val requests = java.util.Collections.synchronizedList(mutableListOf<Request>())
     @Volatile var onRequest: ((Request) -> Unit)? = null
+    @Volatile var transformPropfindResponse: ((Request, ByteArray) -> ByteArray)? = null
 
     data class Request(val method: String, val path: String, val depth: String?)
 
@@ -157,7 +158,8 @@ internal class SyncDavTestServer : AutoCloseable {
             }
             append("</d:multistatus>")
         }.toByteArray(Charsets.UTF_8)
-        respond(exchange, 207, body)
+        val request = Request(exchange.requestMethod, requestPath, exchange.requestHeaders.getFirst("Depth"))
+        respond(exchange, 207, transformPropfindResponse?.invoke(request, body) ?: body)
     }
 
     private fun move(exchange: HttpExchange, source: File) {

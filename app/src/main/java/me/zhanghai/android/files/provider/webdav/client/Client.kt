@@ -179,6 +179,49 @@ object Client {
         }
     }
 
+    /** Returns a fresh collection listing without reading or populating the one-shot UI cache. */
+    @Throws(DavException::class)
+    internal fun findFreshDirectoryProperties(path: Path): FreshDirectoryProperties {
+        var self: Response? = null
+        val members = mutableListOf<Response>()
+        try {
+            DavCollection(getClient(path.authority), path.url).propfind(1, *FILE_PROPERTIES) {
+                    response, relation ->
+                when (relation) {
+                    Response.HrefRelation.SELF -> {
+                        if (self != null) throw DavException("Duplicate response for self")
+                        response.checkFreshSuccess()
+                        self = response
+                    }
+                    Response.HrefRelation.MEMBER -> {
+                        response.checkFreshSuccess()
+                        members += response
+                    }
+                    Response.HrefRelation.OTHER ->
+                        throw DavException("Unexpected response outside directory snapshot")
+                }
+            }
+        } catch (e: IOException) {
+            throw e.toDavException()
+        }
+        return FreshDirectoryProperties(
+            self = self ?: throw DavException("Couldn't find a response for self"),
+            members = members
+        )
+    }
+
+    /** Reads one resource directly, bypassing the one-shot UI metadata cache. */
+    @Throws(DavException::class)
+    internal fun findFreshProperties(path: Path): Response {
+        try {
+            val response = findProperties(DavResource(getClient(path.authority), path.url), *FILE_PROPERTIES)
+            response.checkFreshSuccess()
+            return response
+        } catch (e: IOException) {
+            throw e.toDavException()
+        }
+    }
+
     @Throws(DavException::class, IOException::class)
     internal fun findProperties(resource: DavResource, vararg properties: Property.Name): Response {
         var responseRef: Response? = null
@@ -254,11 +297,36 @@ object Client {
         }
     }
 
+    /** Also rejects failed propstats, which Response.isSuccess() does not inspect. */
+    private fun Response.checkFreshSuccess() {
+        if (!isSuccess()) checkSuccess()
+        for (failedPropStat in propstat.filterNot { it.isSuccess() }) {
+            val status = failedPropStat.status ?: throw DavException("Invalid WebDAV property status")
+            // Some servers report unsupported optional properties (such as creationdate) as 404.
+            // The snapshot parser rejects missing required properties after applying type-specific
+            // rules, while resource-level and other property failures remain fail-closed here.
+            if (status.code == HttpURLConnection.HTTP_NOT_FOUND) continue
+            throw when (status.code) {
+                HttpURLConnection.HTTP_UNAUTHORIZED -> UnauthorizedException(status.message)
+                HttpURLConnection.HTTP_FORBIDDEN -> ForbiddenException(status.message)
+                HttpURLConnection.HTTP_CONFLICT -> ConflictException(status.message)
+                HttpURLConnection.HTTP_PRECON_FAILED -> PreconditionFailedException(status.message)
+                HttpURLConnection.HTTP_UNAVAILABLE -> ServiceUnavailableException(status.message)
+                else -> HttpException(status.code, status.message)
+            }
+        }
+    }
+
     interface Path {
         val authority: Authority
         val url: HttpUrl
         fun resolve(other: String): Path
     }
+
+    internal data class FreshDirectoryProperties(
+        val self: Response,
+        val members: List<Response>
+    )
 
     private class OkHttpAuthenticatorInterceptor(
         private val authenticator: Authenticator,

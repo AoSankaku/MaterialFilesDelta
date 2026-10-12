@@ -1,0 +1,56 @@
+# In-app sync recovery
+
+When a task shows **Recovery needed**, open its details and select **Recover
+files**. Sync now and Resume also open recovery while the task needs attention.
+Keep both roots accessible, including the SD card and remote connection.
+
+Each item compares the current original, source, stage and backup. The screen
+shows which side each version belongs to, its path, type, size and freshly
+computed SHA-256. Missing versions and unreadable versions have separate states.
+Hashes come from complete reads without the normal scan cache. Directory hashes
+cover their contents and names. A comparison can therefore take time for large
+files or remote folders.
+
+Images, audio, video and text can be previewed within the app. Temporary filenames
+do not retain their extension, so a legacy item can ask which preview type to use.
+Text previews are bounded and read-only. Media inspection checks samples; a
+successful sample does not certify that every part of a media file is intact.
+
+For temporary files created by an older app version, the original filename may
+not be recorded. Stage and backup hashes and previews are still available.
+Choose a candidate or enter the original filename in the same folder before
+selecting an action. The app does not guess an association from similar names
+or file sizes. Choosing a preview type does not associate a filename.
+
+Available actions depend on the actual versions:
+
+- **Restore stage / Restore backup / Restore captured copy** puts the selected version at the original
+  path. File restoration stages a new copy and verifies it before replacing the
+  original. The confirmation identifies the original being replaced and temporary
+  files being removed.
+- **Continue** finishes an interrupted operation only when current versions and
+  the live source satisfy its recorded expectations. A partial stage, changed
+  source or conflicting original prevents continuation.
+- **Clean up temporary files** keeps the verified original and removes only the
+  reviewed temporary versions. It is unavailable when it would discard the only
+  remaining copy. An unfinished verified deletion can be completed through
+  Continue after checking that its source still justifies deletion.
+
+The app checks the comparison again immediately before applying an action. If
+anything changes, refresh and review the new versions. Cleanup captures a
+temporary file under a private name, verifies the captured bytes and then deletes
+it; changed or unverified data remains available for recovery. Neither cleanup
+nor delete continuation recursively removes non-empty directories. A complete
+directory version can be restored to a missing original path; replacing an
+existing directory requires resolving its contents first.
+
+Recovery saves its root bindings, original and temporary paths, expected versions
+and transaction phases before changing files. These mandatory records remain
+when optional logging is disabled and survive application restart. Phase labels
+describe progress; the current files and hashes decide which actions are safe.
+Keep the task until recovery is complete, so its associations remain available.
+
+After all items are resolved, the task stays paused. Select **Sync now** explicitly
+to scan both roots and review any new conflicts or deletions. Recovery invalidates
+old scan caches and approvals and retains the last sync baseline; it does not
+silently approve a new synchronization plan.

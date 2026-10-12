@@ -105,6 +105,58 @@ class SyncRepositoryTest {
         assertEquals(progress, repository.get(task.id)!!.scanProgress)
     }
 
+    @Test fun recoveryJournalsSurviveReopenAndBlockTaskDeletionUntilResolved() {
+        repository.insert(SyncRecord(task))
+        val journal = SyncRecoveryJournal(
+            id = "transaction-1",
+            kind = SyncRecoveryKind.COPY,
+            side = SyncSide.RIGHT,
+            relativePath = "photo.jpg",
+            sourceSide = SyncSide.LEFT,
+            sourceRelativePath = "photo.jpg",
+            sourceRootUri = "file:///left",
+            targetRootUri = "file:///right",
+            stageRelativePath = ".materialfiles-sync-transaction-1.stage",
+            backupRelativePath = ".materialfiles-sync-transaction-1.backup",
+            expectedSource = SyncEntry(false, 4, "a".repeat(64)),
+            expectedTarget = SyncEntry(false, 3, "b".repeat(64)),
+            expectedSourceSha256 = "a".repeat(64),
+            expectedTargetSha256 = "b".repeat(64),
+            cleanupRelativePath = ".materialfiles-sync-transaction-1.stage",
+            cleanupCaptureRelativePath = ".materialfiles-sync-transaction-2.backup",
+            cleanupExpectedEntry = SyncEntry(false, 4, "a".repeat(64)),
+            cleanupExpectedSha256 = "a".repeat(64),
+            cleanupKeeperSide = SyncSide.RIGHT,
+            cleanupKeeperRelativePath = "photo.jpg",
+            cleanupKeeperEntry = SyncEntry(false, 4, "a".repeat(64)),
+            cleanupKeeperSha256 = "a".repeat(64),
+            cleanupRequiresMissingTarget = false,
+            phase = SyncRecoveryPhase.BACKUP_CAPTURED
+        )
+        repository.saveRecoveryJournal(task.id, journal)
+        assertTrue(repository.hasRecoveryJournals(task.id))
+
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(listOf(journal), repository.getRecoveryJournals(task.id))
+        assertThrows(IllegalStateException::class.java) { repository.remove(task.id) }
+
+        val deleteCleanup = journal.copy(kind = SyncRecoveryKind.DELETE,
+            expectedSource = null, expectedSourceSha256 = null,
+            cleanupKeeperSide = null, cleanupKeeperRelativePath = null,
+            cleanupKeeperEntry = null, cleanupKeeperSha256 = null,
+            cleanupRequiresMissingTarget = true)
+        repository.saveRecoveryJournal(task.id, deleteCleanup)
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(listOf(deleteCleanup), repository.getRecoveryJournals(task.id))
+
+        repository.removeRecoveryJournal(task.id, journal.id)
+        assertFalse(repository.hasRecoveryJournals(task.id))
+        repository.remove(task.id)
+        assertNull(repository.get(task.id))
+    }
+
     @Test fun remainingTimeSurvivesReopenButIsClearedForAnInterruptedRun() {
         repository.insert(SyncRecord(task, status = SyncStatus.SCANNING, estimatedRemainingMillis = 300_000))
         repository.close()

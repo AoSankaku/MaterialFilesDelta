@@ -67,6 +67,34 @@ class SyncRunnerTest {
     }
 
     @Test
+    fun recoveryJournalFailureStopsCopyBeforeAnyPutOrMoveEvenWhenLogsAreDisabled() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("photo.txt").writeText("new content")
+            fixture.right.resolve("photo.txt").writeText("old content")
+            val callbacks = object : Callbacks() {
+                override val loggingEnabled: Boolean get() = false
+                override fun onRecoveryJournal(journal: SyncRecoveryJournal) {
+                    assertEquals(SyncRecoveryPhase.PREPARED, journal.phase)
+                    assertTrue(fixture.requests.none { it.method == "PUT" || it.method == "MOVE" })
+                    throw IOException("durable journal unavailable")
+                }
+            }
+
+            val result = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, emptyMap(), null, callbacks
+            )
+
+            assertEquals(SyncStatus.ERROR, result.status)
+            assertEquals("callback_error", result.detail)
+            assertEquals("old content", fixture.right.resolve("photo.txt").readText())
+            assertTrue(fixture.requests.none { it.method == "PUT" || it.method == "MOVE" })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun initialTwoWayMergeThenTrackedEditsAndDeletesConverge() {
         val fixture = roots()
         try {

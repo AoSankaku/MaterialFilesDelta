@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import java8.nio.file.Paths
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.viewer.image.ImageViewerActivity
@@ -34,6 +35,16 @@ class SyncPreviewIntentsTest {
             assertEquals(path, intent.extraPath)
             assertEquals(0, intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         }
+    }
+
+    @Test fun recoveryArtifactUsesTheMappedOriginalFileMimeType() {
+        val stage = Paths.get("/comparison/right/.materialfiles-sync-abc.stage")
+        val intent = SyncPreviewIntents.create(
+            RuntimeEnvironment.getApplication(), stage, false, MimeType("audio/mpeg")
+        )
+        assertEquals(VideoPreviewActivity::class.java.name, intent.component!!.className)
+        assertEquals(stage, intent.extraPath)
+        assertEquals("audio/mpeg", intent.type)
     }
 
     @Test fun imagesAreLimitedToTheChosenFileAndUseReadOnlyPreview() {

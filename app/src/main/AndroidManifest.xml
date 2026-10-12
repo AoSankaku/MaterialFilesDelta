@@ -317,6 +317,12 @@
             android:label="@string/sync_conflict_title"
             android:theme="@style/Theme.MaterialFiles" />
 
+        <activity
+            android:name="me.zhanghai.android.files.sync.SyncRecoveryActivity"
+            android:exported="false"
+            android:label="@string/sync_recovery_title"
+            android:theme="@style/Theme.MaterialFiles" />
+
         <service
             android:name="me.zhanghai.android.files.sync.SyncForegroundService"
             android:exported="false"

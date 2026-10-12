@@ -18,9 +18,14 @@ import me.zhanghai.android.files.viewer.image.ImageViewerActivity
 import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
 
 internal object SyncPreviewIntents {
-    fun create(context: Context, path: Path, directory: Boolean): Intent {
+    fun create(
+        context: Context,
+        path: Path,
+        directory: Boolean,
+        mimeTypeOverride: MimeType? = null
+    ): Intent {
         if (directory) return FileListActivity.createViewIntent(path)
-        val mimeType = MimeType.guessFromPath(path.toString())
+        val mimeType = mimeTypeOverride ?: MimeType.guessFromPath(path.toString())
         return when {
             mimeType.isImage -> Intent(context, ImageViewerActivity::class.java)
                 .setAction(Intent.ACTION_VIEW).setType(mimeType.value).apply {

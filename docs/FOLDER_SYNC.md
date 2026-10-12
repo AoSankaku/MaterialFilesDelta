@@ -180,8 +180,12 @@ Inspect conflicting files and choose the versions to keep in the comparison
 screen, or make their contents agree manually and retry. Check
 connections and permissions before retrying errors. `.materialfiles-sync-*` names
 are reserved for sibling stages and backups. A leftover stage/backup pauses
-future work: inspect it and the original path, restore the desired version, then
-remove remaining reserved files. Do not delete backups before checking contents.
+future work. Open **Recover files** in the task to compare the original, stage,
+backup and source, then restore a version, continue the interrupted operation,
+or keep the original and clean up temporary files. Recovery records are saved
+independently of optional logs. Older temporary files without records can also
+be inspected; choose their original filename explicitly before making changes.
+See [in-app recovery](SYNC_RECOVERY.md) for the procedure and safety limits.
 Synchronization does not provide historical versions or an app recycle bin.
 
 SAF pairs within the same granted tree can be used. Different SAF grants, or a

@@ -10,6 +10,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import java.security.MessageDigest
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.app.RecoveryStore
 import me.zhanghai.android.files.app.StartupRecovery
@@ -36,6 +38,7 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
@@ -81,6 +84,157 @@ class SyncManagerNotificationControlsTest {
         RecoveryStore(application).clearFailure()
         StartupRecovery.initializeGate(application)
     }
+
+    @Test fun unresolvedJournalSurvivesStartupAndBlocksSyncAndTaskRemoval() {
+        SyncDavTestServer().use { dav ->
+            val remoteTask = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), logEnabled = false)
+            updateRecord(record().copy(task = remoteTask, status = SyncStatus.SYNCING))
+            val token = UUID.randomUUID().toString()
+            repository().saveRecoveryJournal(task.id, SyncRecoveryJournal(token, SyncRecoveryKind.COPY,
+                SyncSide.RIGHT, "file.txt", SyncSide.LEFT, "file.txt", remoteTask.leftUri,
+                remoteTask.rightUri, ".materialfiles-sync-$token.stage", ".materialfiles-sync-$token.backup",
+                recoveryEntry("NEW"), recoveryEntry("OLD"), phase = SyncRecoveryPhase.STAGING))
+            managerField("initialized").setBoolean(SyncManager, false)
+
+            SyncManager.initialize()
+
+            assertEquals(SyncStatus.PAUSED, record().status)
+            assertEquals("recovery_required", record().detail)
+            assertFalse(SyncManager.runManual(task.id, null) {})
+            try {
+                SyncManager.deleteTask(task.id)
+                throw AssertionError("Task removal must preserve unresolved provenance")
+            } catch (_: IllegalStateException) {
+            }
+            assertTrue(repository().hasRecoveryJournals(task.id))
+            assertEquals(remoteTask, record().task)
+        }
+    }
+
+    @Test fun legacyRecoveryCleanupKeepsOriginalAndInvalidatesApprovalsWithoutResettingBaseline() {
+        SyncDavTestServer().use { dav ->
+            dav.left.resolve("file.txt").writeText("NEW")
+            dav.right.resolve("file.txt").writeText("OLD")
+            val token = UUID.randomUUID().toString()
+            val stage = dav.right.resolve(".materialfiles-sync-$token.stage").apply { writeText("PART") }
+            val backup = dav.right.resolve(".materialfiles-sync-$token.backup").apply { writeText("OLD") }
+            val baseline = mapOf("file.txt" to recoveryEntry("OLD"))
+            repository().checkpoint(task.id, emptyMap(), baseline)
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString()), status = SyncStatus.PAUSED,
+                detail = "recovery_required", pendingPlanFingerprint = "obsolete",
+                pendingDeletes = listOf("RIGHT: old"), conflicts = listOf("file.txt")))
+
+            runBlocking {
+                val item = SyncManager.getRecoveryItems(task.id).single()
+                assertNull(item.journal)
+                assertNull(item.targetRelativePath)
+                val comparison = SyncManager.compareRecovery(task.id, item, "file.txt")
+                SyncManager.applyRecovery(task.id, comparison, SyncRecoveryAction.CLEANUP)
+            }
+
+            assertEquals("OLD", dav.right.resolve("file.txt").readText())
+            assertEquals("NEW", dav.left.resolve("file.txt").readText())
+            assertFalse(stage.exists())
+            assertFalse(backup.exists())
+            assertEquals(baseline, repository().get(task.id)!!.baseline)
+            assertEquals(SyncStatus.PAUSED, record().status)
+            assertEquals("recovery_resolved", record().detail)
+            assertNull(record().pendingPlanFingerprint)
+            assertTrue(record().pendingDeletes.isEmpty())
+            assertTrue(record().conflicts.isEmpty())
+        }
+    }
+
+    @Test fun legacyContinueVerifiesContentAndAvoidsRepeatingAnUnsupportedUploadHashProof() {
+        SyncDavTestServer(emitEntityTags = true, computeUploadSha256 = true,
+            nextcloudLayout = true).use { dav ->
+            dav.left.resolve("file.txt").writeText("NEW")
+            dav.right.resolve("file.txt").writeText("OLD")
+            val token = UUID.randomUUID().toString()
+            dav.right.resolve(".materialfiles-sync-$token.stage").writeText("NEW")
+            dav.right.resolve(".materialfiles-sync-$token.backup").writeText("OLD")
+            dav.transformPutHeaders = { _, headers -> headers.toMutableMap().apply {
+                if (containsKey("X-Hash-SHA256")) put("X-Hash-SHA256", listOf("0".repeat(64)))
+            } }
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString()), status = SyncStatus.PAUSED,
+                detail = "recovery_required"))
+
+            runBlocking {
+                val item = SyncManager.getRecoveryItems(task.id).single()
+                assertTrue(SyncManager.compareRecovery(task.id, item).availableActions.isEmpty())
+                val comparison = SyncManager.compareRecovery(task.id, item, "file.txt")
+                assertTrue(SyncRecoveryAction.CONTINUE in comparison.availableActions)
+                SyncManager.applyRecovery(task.id, comparison, SyncRecoveryAction.CONTINUE)
+                assertTrue(SyncManager.getRecoveryItems(task.id).isEmpty())
+            }
+
+            assertEquals("NEW", dav.right.resolve("file.txt").readText())
+            assertTrue(dav.right.listFiles()!!.none { it.name.startsWith(".materialfiles-sync-") })
+            assertTrue(dav.requests.filter { it.method == "PUT" }.all { it.requestedHash == null })
+            assertFalse(repository().hasRecoveryJournals(task.id))
+            assertEquals("recovery_resolved", record().detail)
+        }
+    }
+
+    @Test fun queuedRecoveryReservesTaskBeforeItReachesTheSerialExecutor() {
+        SyncDavTestServer().use { dav ->
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString()), status = SyncStatus.PAUSED,
+                detail = "recovery_required"))
+            val gate = blockSyncExecutor()
+            val caller = Executors.newSingleThreadExecutor()
+            try {
+                val pending = caller.submit<List<SyncRecoveryItem>> {
+                    runBlocking { SyncManager.getRecoveryItems(task.id) }
+                }
+                val reservations = managerField("recoveryTasks").get(SyncManager) as Set<*>
+                val managerLock = managerField("lock").get(SyncManager)
+                fun reserved() = synchronized(managerLock) { task.id in reservations }
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!reserved() && System.nanoTime() < deadline) Thread.sleep(10)
+                assertTrue(reserved())
+                assertFalse(SyncManager.runManual(task.id, null) {})
+                try {
+                    SyncManager.deleteTask(task.id)
+                    throw AssertionError("Queued recovery must protect task metadata")
+                } catch (_: IllegalStateException) {
+                }
+                gate.release.countDown()
+                assertTrue(pending.get(10, TimeUnit.SECONDS).isEmpty())
+                assertFalse(reserved())
+            } finally {
+                gate.release.countDown()
+                caller.shutdownNow()
+            }
+        }
+    }
+
+    @Test fun normalSyncPersistsJournalBeforePutAndRetiresItOnlyAfterCheckpoint() {
+        SyncDavTestServer().use { dav ->
+            dav.left.resolve("file.txt").writeText("NEW")
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), logEnabled = false),
+                status = SyncStatus.IDLE, detail = ""))
+            val journalObserved = AtomicBoolean(false)
+            dav.onRequest = { request ->
+                if (request.method == "PUT") journalObserved.set(repository().hasRecoveryJournals(task.id))
+            }
+            assertTrue(SyncManager.runManual(task.id, null) {})
+            awaitRunFuture(runFuture(task.id))
+
+            assertTrue(journalObserved.get())
+            assertEquals(SyncStatus.COMPLETE, record().status)
+            assertEquals(recoveryEntry("NEW"), repository().get(task.id)!!.baseline["file.txt"])
+            assertFalse(repository().hasRecoveryJournals(task.id))
+        }
+    }
+
+    private fun recoveryEntry(text: String) = SyncEntry(false, text.toByteArray().size.toLong(),
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) })
 
     @Test fun pauseRejectsStaleClicksAndResumeWaitsForRunRetirement() {
         SyncDavTestServer().use { dav ->
@@ -411,8 +565,12 @@ class SyncManagerNotificationControlsTest {
 
     private fun awaitNoActiveRuns(): Boolean {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (activeRuns().isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(10)
-        return activeRuns().isEmpty()
+        fun busy() = synchronized(managerField("lock").get(SyncManager)) {
+            activeRuns().isNotEmpty() ||
+                (managerField("recoveryTasks").get(SyncManager) as Set<*>).isNotEmpty()
+        }
+        while (busy() && System.nanoTime() < deadline) Thread.sleep(10)
+        return !busy()
     }
 
     private fun awaitRunFuture(future: Future<*>) {
@@ -507,6 +665,7 @@ class SyncManagerNotificationControlsTest {
         val databaseField = SyncRepository::class.java.getDeclaredField("database").apply { isAccessible = true }
         repository?.let { (databaseField.get(it) as SQLiteDatabase).close() }
         activeRuns().clear()
+        (managerField("recoveryTasks").get(manager) as MutableSet<*>).clear()
         @Suppress("UNCHECKED_CAST")
         (managerField("mutableRecords").get(manager) as MutableStateFlow<List<SyncRecord>>).value = emptyList()
         managerField("initialized").setBoolean(manager, false)

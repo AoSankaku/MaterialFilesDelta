@@ -11,6 +11,7 @@ import java.nio.file.Files as JavaFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
 import me.zhanghai.android.files.util.toHexString
 import java8.nio.file.Paths
@@ -72,6 +73,31 @@ class SyncMediaInspectorTest {
             assertTrue(progress.isNotEmpty())
             assertEquals(bytes.size.toLong(), progress.last())
             assertTrue(progress.zipWithNext().all { (before, after) -> after >= before })
+        }
+    }
+
+    @Test
+    fun recoveryStageInspectionUsesTheMappedOriginalMimeType() = runBlocking {
+        SyncDavTestServer().use { fixture ->
+            val bytes = "audio-looking stage".toByteArray()
+            fixture.left.resolve(".materialfiles-sync-abc.stage").writeBytes(bytes)
+            var decoderCalled = false
+            val result = SyncMediaInspector.inspectWithDecoder(
+                context,
+                fixture.leftPath.toUri().toString(),
+                ".materialfiles-sync-abc.stage",
+                entry(bytes),
+                sampleDecoder = SyncMediaSampleDecoder { _, _, _, mimeType, kind ->
+                    decoderCalled = true
+                    assertEquals("audio/mpeg", mimeType.value)
+                    assertEquals(SyncMediaKind.AUDIO, kind)
+                    SyncMediaInspectionStatus.SAMPLE_OK
+                },
+                mimeTypeOverride = MimeType("audio/mpeg")
+            )
+            assertEquals(SyncMediaInspectionStatus.SAMPLE_OK, result.status)
+            assertEquals(sha256(bytes), result.actualDigest)
+            assertTrue(decoderCalled)
         }
     }
 

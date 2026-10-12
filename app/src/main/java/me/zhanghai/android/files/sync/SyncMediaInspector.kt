@@ -63,8 +63,20 @@ internal object SyncMediaInspector {
         relativePath: String,
         expected: SyncEntry,
         onBytes: (Long) -> Unit = {}
+    ): SyncMediaInspectionResult = inspect(
+        context, rootUri, relativePath, expected, null, onBytes
+    )
+
+    suspend fun inspect(
+        context: Context,
+        rootUri: String,
+        relativePath: String,
+        expected: SyncEntry,
+        mimeTypeOverride: MimeType?,
+        onBytes: (Long) -> Unit = {}
     ): SyncMediaInspectionResult = inspectWithDecoder(
-        context, rootUri, relativePath, expected, onBytes, DefaultSyncMediaSampleDecoder
+        context, rootUri, relativePath, expected, mimeTypeOverride, onBytes,
+        DefaultSyncMediaSampleDecoder
     )
 
     internal suspend fun inspectWithDecoder(
@@ -72,6 +84,18 @@ internal object SyncMediaInspector {
         rootUri: String,
         relativePath: String,
         expected: SyncEntry,
+        onBytes: (Long) -> Unit = {},
+        sampleDecoder: SyncMediaSampleDecoder
+    ): SyncMediaInspectionResult = inspectWithDecoder(
+        context, rootUri, relativePath, expected, null, onBytes, sampleDecoder
+    )
+
+    internal suspend fun inspectWithDecoder(
+        context: Context,
+        rootUri: String,
+        relativePath: String,
+        expected: SyncEntry,
+        mimeTypeOverride: MimeType?,
         onBytes: (Long) -> Unit = {},
         sampleDecoder: SyncMediaSampleDecoder
     ): SyncMediaInspectionResult = withContext(Dispatchers.IO) {
@@ -170,7 +194,7 @@ internal object SyncMediaInspector {
             return@withContext SyncMediaInspectionResult(SyncMediaInspectionStatus.CHANGED, digest)
         }
 
-        val mimeType = MimeType.guessFromPath(path.toString())
+        val mimeType = mimeTypeOverride ?: MimeType.guessFromPath(path.toString())
         val mediaType = when (mimeType.type) {
             "image" -> SyncMediaKind.IMAGE
             "audio" -> SyncMediaKind.AUDIO

@@ -122,6 +122,10 @@ interface SyncCallbacks {
     fun onScanCache(side: SyncSide, state: SyncDigestCacheState) = Unit
     /** Structured scan progress includes both roots and counts cached files as checked work. */
     fun onScanProgress(progress: SyncScanProgress) = Unit
+    /** Persist before a recovery-sensitive copy, move, or delete is attempted. */
+    fun onRecoveryJournal(journal: SyncRecoveryJournal) = Unit
+    /** Called only after verification proves the transaction has no unresolved artifacts. */
+    fun onRecoveryFinished(id: String) = Unit
     /** Called after each completed operation, so interrupted runs retain their history. */
     fun onCheckpoint(baseline: Map<String, SyncEntry>)
 }

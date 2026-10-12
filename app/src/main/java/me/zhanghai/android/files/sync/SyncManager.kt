@@ -13,6 +13,9 @@ import java8.nio.file.Path
 import java8.nio.file.Paths
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.provider.common.NetworkTransferContext
@@ -36,6 +39,7 @@ object SyncManager {
     }
     private val handler = Handler(Looper.getMainLooper())
     private val runs = mutableMapOf<String, Run>()
+    private val recoveryTasks = mutableSetOf<String>()
     private val mutableRecords = MutableStateFlow<List<SyncRecord>>(emptyList())
     val records: StateFlow<List<SyncRecord>> = mutableRecords
     private val mutableSettings = MutableStateFlow(SyncSettings())
@@ -87,6 +91,7 @@ object SyncManager {
             if (hasConfiguration) {
                 publishSettingsLocked()
                 repository.recoverInterrupted()
+                restoreRecoveryStateLocked()
                 publishLocked()
             } else {
                 mutableSettings.value = SyncSettings()
@@ -177,8 +182,11 @@ object SyncManager {
 
     fun deleteTask(id: String) {
         synchronized(lock) {
-            cancelLocked(id, "task_deleted")
-            runs[id]?.let { run -> run.logBuffer?.discard(); run.logBuffer = null }
+            check(id !in runs && id !in recoveryTasks) { "Sync task is busy" }
+            check(!repository.hasRecoveryJournals(id) &&
+                currentRecordLocked(id)?.detail != "recovery_required") {
+                "Resolve recovery before removing the task"
+            }
             repository.remove(id)
             publishLocked()
         }
@@ -188,7 +196,7 @@ object SyncManager {
     }
 
     internal fun clearComparisonCache(id: String): Boolean = synchronized(lock) {
-        if (id in runs || currentRecordLocked(id) == null) return@synchronized false
+        if (id in runs || id in recoveryTasks || currentRecordLocked(id) == null) return@synchronized false
         repository.clearDigestCache(id)
     }
 
@@ -215,6 +223,148 @@ object SyncManager {
     }
 
     fun logs(id: String): List<SyncLog> = synchronized(lock) { repository.logs(id) }
+
+    /** Recovery reads and mutations share the sync executor, including overlapping task roots. */
+    suspend fun getRecoveryItems(id: String): List<SyncRecoveryItem> = recoveryWork(id, false) { record ->
+        val items = SyncRecoveryEngine.discover(record.task,
+            repository.getRecoveryJournals(id), record.baseline)
+        if (items.isEmpty()) synchronized(lock) {
+            if (currentRecordLocked(id)?.detail == "recovery_required") {
+                invalidateRecoveryStateLocked(id, resolved = true)
+            }
+        }
+        items
+    }
+
+    suspend fun compareRecovery(id: String, item: SyncRecoveryItem,
+        targetRelativePath: String? = null): SyncRecoveryComparison = recoveryWork(id, false) { record ->
+        // Accept only an item freshly rediscovered for this task. An Intent/UI cannot supply a
+        // journal or artifact association belonging to a different task or an obsolete root.
+        val currentItem = SyncRecoveryEngine.discover(record.task,
+            repository.getRecoveryJournals(id), record.baseline).firstOrNull { it.id == item.id }
+            ?: throw IOException("Recovery item is no longer available")
+        SyncRecoveryEngine.compare(record.task, currentItem, targetRelativePath)
+    }
+
+    suspend fun applyRecovery(id: String, comparison: SyncRecoveryComparison,
+        action: SyncRecoveryAction): Unit = recoveryWork(id, true) { record ->
+        val currentItem = SyncRecoveryEngine.discover(record.task,
+            repository.getRecoveryJournals(id), record.baseline)
+            .firstOrNull { it.id == comparison.item.id }
+            ?: throw IOException("Recovery item is no longer available")
+        check(currentItem == comparison.item) { "Recovery item changed" }
+        synchronized(lock) {
+            // Approvals and cached comparisons must not outlive a manual filesystem decision.
+            invalidateRecoveryStateLocked(id, resolved = false, running = true)
+        }
+        var lastProgress = 0L
+        val callbacks = object : SyncCallbacks {
+            override fun checkCancelled() {
+                if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
+            }
+            override fun onProgress(status: SyncStatus, completed: Int, total: Int,
+                bytes: Long, totalBytes: Long) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastProgress < 250 && completed != total) return
+                lastProgress = now
+                synchronized(lock) {
+                    mutateLocked(id) { it.copy(status = SyncStatus.SYNCING, detail = "recovering",
+                        completed = completed, total = total, bytes = bytes, totalBytes = totalBytes) }
+                }
+            }
+            override fun onOperation(operation: SyncOperation) = Unit
+            override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
+            override fun onRecoveryJournal(journal: SyncRecoveryJournal) {
+                synchronized(lock) { repository.saveRecoveryJournal(id, journal) }
+            }
+            override fun onRecoveryFinished(journalId: String) {
+                synchronized(lock) { repository.removeRecoveryJournal(id, journalId) }
+            }
+        }
+        SyncRecoveryEngine.apply(record.task, comparison, action, callbacks)
+    }
+
+    private suspend fun <T> recoveryWork(id: String, mutating: Boolean,
+        work: (SyncRecord) -> T): T = suspendCancellableCoroutine { continuation ->
+        synchronized(lock) {
+            try {
+                check(initialized && !StartupRecovery.shouldRecover) { "Sync is unavailable" }
+                check(id !in runs && id !in recoveryTasks) { "Sync task is busy" }
+                val record = currentRecordLocked(id) ?: throw IOException("Sync task is unavailable")
+                recoveryTasks += id
+                try {
+                    executor.execute {
+                        var result: T? = null
+                        var failure: Throwable? = null
+                        try {
+                            if (!continuation.isActive) return@execute
+                            val limiter = SyncBandwidthLimiter({ bandwidthLimitMbps }, {
+                                if (Thread.currentThread().isInterrupted ||
+                                    (!mutating && !continuation.isActive)) throw InterruptedIOException()
+                            })
+                            result = NetworkTransferContext.withControl(limiter) { work(record) }
+                        } catch (exception: Throwable) {
+                            failure = exception
+                        } finally {
+                            var resolved = false
+                            if (mutating) try {
+                                val current = synchronized(lock) { currentRecordLocked(id) }
+                                if (current != null) {
+                                    // Remote discovery may wait on the network. Never hold the
+                                    // manager lock while doing I/O needed by the foreground UI.
+                                    resolved = SyncRecoveryEngine.discover(current.task,
+                                        repository.getRecoveryJournals(id), current.baseline).isEmpty()
+                                }
+                            } catch (exception: Exception) {
+                                if (failure == null) failure = exception
+                            }
+                            synchronized(lock) {
+                                try {
+                                    if (mutating) invalidateRecoveryStateLocked(id, resolved)
+                                } catch (exception: Exception) {
+                                    if (failure == null) failure = exception
+                                } finally {
+                                    recoveryTasks -= id
+                                }
+                            }
+                            Thread.interrupted()
+                        }
+                        if (continuation.isActive) {
+                            val error = failure
+                            if (error != null) continuation.resumeWithException(error)
+                            else {
+                                @Suppress("UNCHECKED_CAST")
+                                continuation.resume(result as T)
+                            }
+                        }
+                    }
+                } catch (exception: Exception) {
+                    recoveryTasks -= id
+                    throw exception
+                }
+            } catch (exception: Exception) {
+                continuation.resumeWithException(exception)
+            }
+        }
+    }
+
+    private fun invalidateRecoveryStateLocked(id: String, resolved: Boolean, running: Boolean = false) {
+        repository.clearDigestCache(id)
+        repository.clearComparison(id)
+        mutateLocked(id) { it.copy(status = if (running) SyncStatus.SYNCING else SyncStatus.PAUSED,
+            detail = if (running) "recovering" else if (resolved) "recovery_resolved" else "recovery_required",
+            pendingDeletes = emptyList(), pendingPlanFingerprint = null, pendingResolution = null,
+            conflicts = emptyList(), scanProgress = null, estimatedRemainingMillis = null) }
+        SyncNotifications.clearAttention(application, id)
+        SyncNotifications.clearPaused(application, id)
+    }
+
+    private fun restoreRecoveryStateLocked() {
+        repository.list().filter { repository.hasRecoveryJournals(it.task.id) }.forEach {
+            repository.update(it.copy(status = SyncStatus.PAUSED, detail = "recovery_required",
+                estimatedRemainingMillis = null))
+        }
+    }
     /** Returns the captured snapshots for a paused conflict, loading them only when requested. */
     fun comparison(id: String): SyncComparison? = synchronized(lock) { repository.comparison(id) }
 
@@ -231,7 +381,7 @@ object SyncManager {
     /** Atomically records a one-time resolution approval only while the reviewed conflict is current. */
     fun approveResolution(id: String, resolution: SyncResolution, planFingerprint: String): Boolean =
         synchronized(lock) {
-            if (id in runs) return@synchronized false
+            if (id in runs || id in recoveryTasks) return@synchronized false
             val record = repository.get(id) ?: return@synchronized false
             if (record.status != SyncStatus.CONFLICT) return@synchronized false
             val comparison = repository.comparison(id) ?: return@synchronized false
@@ -340,8 +490,13 @@ object SyncManager {
         synchronized(lock) {
             if (requireNotificationResume && (!initialized || StartupRecovery.shouldRecover ||
                     !notificationsAllowed(application))) return false
-            if (id in runs) return false
+            if (id in runs || id in recoveryTasks) return false
             val record = repository.get(id) ?: return false
+            if (repository.hasRecoveryJournals(id) || record.detail == "recovery_required") {
+                mutateLocked(id) { it.copy(status = SyncStatus.PAUSED, detail = "recovery_required",
+                    estimatedRemainingMillis = null) }
+                return false
+            }
             if (requireNotificationResume && !SyncNotifications.isNotificationResumable(record)) return false
             if (!manual && (!record.task.isBackgroundEnabled(repository.backgroundEnabled) || !record.task.enabled ||
                     record.status !in setOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR))) return false
@@ -377,6 +532,7 @@ object SyncManager {
         var baseline = record.baseline
         var lastProgress = 0L
         var recoveryRequired = false
+        val completedJournals = mutableSetOf<String>()
         var networkWatch: AutoCloseable? = null
         val cancellationCheck = SyncCancellationCheck(
             isImmediatelyCancelled = {
@@ -495,8 +651,16 @@ object SyncManager {
                     if (repository.list().any { it.task.id == run.id }) {
                         repository.checkpoint(run.id, baseline, nextBaseline)
                         baseline = nextBaseline.toMap()
+                        completedJournals.forEach { repository.removeRecoveryJournal(run.id, it) }
+                        completedJournals.clear()
                     }
                 }
+            }
+            override fun onRecoveryJournal(journal: SyncRecoveryJournal) {
+                synchronized(lock) { repository.saveRecoveryJournal(run.id, journal) }
+            }
+            override fun onRecoveryFinished(journalId: String) {
+                completedJournals += journalId
             }
         }
         try {
@@ -535,8 +699,11 @@ object SyncManager {
                 SyncRunner.run(Paths.get(URI(record.task.leftUri)), Paths.get(URI(record.task.rightUri)),
                     record.task.mode, baseline, approval, callbacks, digestCacheStates.toMap(), resolution)
             }
+            // Legacy artifacts have no journal yet. Preserve their protection even if writing
+            // the checkpoint fails before durable journals can be retired.
             recoveryRequired = result.detail == "recovery_required"
             callbacks.onCheckpoint(result.baseline)
+            recoveryRequired = recoveryRequired || repository.hasRecoveryJournals(run.id)
             synchronized(lock) {
                 if (run.cancelled.get()) throw InterruptedIOException()
                 val networkDeferred = run.mobileDataBlocked && SyncNetworkPolicy.canDeferResult(result)
@@ -558,8 +725,10 @@ object SyncManager {
                         else -> result.status.name.lowercase(Locale.ROOT)
                     }
                 }
-                mutateLocked(run.id) { it.copy(status = if (networkDeferred) SyncStatus.IDLE else result.status,
-                    detail = if (networkDeferred) "mobile_data" else result.detail,
+                mutateLocked(run.id) { it.copy(status = if (recoveryRequired) SyncStatus.PAUSED
+                    else if (networkDeferred) SyncStatus.IDLE else result.status,
+                    detail = if (recoveryRequired) "recovery_required"
+                    else if (networkDeferred) "mobile_data" else result.detail,
                     estimatedRemainingMillis = null,
                     lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis,
                     initialized = result.status == SyncStatus.COMPLETE || it.initialized,
@@ -573,6 +742,7 @@ object SyncManager {
             SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
         } catch (_: InterruptedIOException) {
             synchronized(lock) {
+                recoveryRequired = recoveryRequired || repository.hasRecoveryJournals(run.id)
                 val networkDeferred = run.mobileDataBlocked && !run.cancelled.get() && !recoveryRequired
                 run.terminalEvent = if (recoveryRequired) "RECOVERY_REQUIRED" else if (networkDeferred)
                     "MOBILE_DATA_BLOCKED" else "INTERRUPTED"
@@ -590,6 +760,7 @@ object SyncManager {
             if (recoveryRequired) SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
         } catch (exception: Exception) {
             synchronized(lock) {
+                recoveryRequired = recoveryRequired || repository.hasRecoveryJournals(run.id)
                 run.terminalEvent = if (recoveryRequired) "RECOVERY_REQUIRED" else if (run.cancelled.get())
                     "INTERRUPTED" else "ERROR"
                 run.terminalReason = run.stopReason ?: if (recoveryRequired) "recovery_required" else

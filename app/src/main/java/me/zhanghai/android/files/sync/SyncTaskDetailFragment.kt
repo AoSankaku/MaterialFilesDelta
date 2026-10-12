@@ -108,6 +108,7 @@ class SyncTaskDetailFragment : Fragment() {
         binding.backgroundOverrideButton.setOnClickListener { showBackgroundOverrideChoices() }
         binding.mobileOverrideButton.setOnClickListener { showMobileOverrideChoices() }
         binding.syncNowButton.setOnClickListener { onStartNow() }
+        binding.recoveryButton.setOnClickListener { openRecovery() }
         binding.pauseButton.setOnClickListener {
             val current = record ?: return@setOnClickListener
             if (current.status == SyncStatus.PAUSED) startManualSync()
@@ -211,11 +212,18 @@ class SyncTaskDetailFragment : Fragment() {
         binding.pauseButton.setText(
             if (current.status == SyncStatus.PAUSED) R.string.sync_resume else R.string.sync_pause
         )
-        binding.syncNowButton.setText(when (current.status) {
-            SyncStatus.DELETION_REVIEW -> R.string.sync_review_deletions
-            SyncStatus.CONFLICT -> R.string.sync_review_conflicts
+        binding.syncNowButton.setText(when {
+            current.status == SyncStatus.PAUSED && current.detail == "recovery_required" ->
+                R.string.sync_recovery_open
+            current.status == SyncStatus.DELETION_REVIEW -> R.string.sync_review_deletions
+            current.status == SyncStatus.CONFLICT -> R.string.sync_review_conflicts
             else -> R.string.sync_now
         })
+        binding.recoveryButton.isVisible = current.status == SyncStatus.PAUSED &&
+            current.detail == "recovery_required"
+        if (current.status == SyncStatus.PAUSED && current.detail == "recovery_required") {
+            binding.pauseButton.setText(R.string.sync_recovery_open)
+        }
         binding.syncNowButton.isEnabled = !isRunning && !isClearingComparisonCache
         binding.pauseButton.isEnabled = !isClearingComparisonCache
         binding.clearComparisonCacheButton.isEnabled = !isRunning && !isClearingComparisonCache
@@ -378,11 +386,21 @@ class SyncTaskDetailFragment : Fragment() {
         when (current.status) {
             SyncStatus.DELETION_REVIEW -> showDeletionReview(current)
             SyncStatus.CONFLICT -> showConflictReview(current)
+            SyncStatus.PAUSED -> if (current.detail == "recovery_required") openRecovery() else startManualSync()
             else -> startManualSync()
         }
     }
 
+    private fun openRecovery() {
+        startActivity(SyncRecoveryActivity.createIntent(requireContext(), taskId))
+    }
+
     private fun startManualSync(approvedFingerprint: String? = null) {
+        val currentRecord = SyncManager.records.value.firstOrNull { it.task.id == taskId }
+        if (currentRecord?.detail == "recovery_required") {
+            openRecovery()
+            return
+        }
         if (approvedFingerprint != null) {
             val current = SyncManager.records.value.firstOrNull { it.task.id == taskId }
             if (current?.status != SyncStatus.DELETION_REVIEW ||
@@ -472,8 +490,12 @@ class SyncTaskDetailFragment : Fragment() {
             .setTitle(R.string.sync_task_remove_title)
             .setMessage(R.string.sync_task_remove_message)
             .setPositiveButton(R.string.sync_remove_task) { _, _ ->
-                SyncManager.deleteTask(taskId)
-                requireActivity().finish()
+                try {
+                    SyncManager.deleteTask(taskId)
+                    requireActivity().finish()
+                } catch (_: IllegalStateException) {
+                    showToast(R.string.sync_recovery_task_remove_blocked)
+                }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .show()

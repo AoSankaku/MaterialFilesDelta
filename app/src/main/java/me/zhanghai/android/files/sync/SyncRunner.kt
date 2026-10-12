@@ -42,14 +42,6 @@ class SyncRecoveryException(cause: Throwable? = null) : IOException("Sync recove
 internal class StaleSyncPlanException : IOException("Sync plan changed")
 internal class SyncCallbackFailure(cause: Exception) : IOException("Sync callback failed", cause)
 
-private object RecoveryCallbacks : SyncCallbacks {
-    override val loggingEnabled: Boolean get() = false
-    override fun checkCancelled() = Unit
-    override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) = Unit
-    override fun onOperation(operation: SyncOperation) = Unit
-    override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
-}
-
 private class GuardedSyncCallbacks(
     private val delegate: SyncCallbacks,
     private val scanProgressObserver: (SyncScanProgress) -> Unit
@@ -66,6 +58,12 @@ private class GuardedSyncCallbacks(
         scanProgressObserver(progress)
         delegate.onScanProgress(progress)
     }
+
+    override fun onRecoveryJournal(journal: SyncRecoveryJournal) = invoke {
+        delegate.onRecoveryJournal(journal)
+    }
+
+    override fun onRecoveryFinished(id: String) = invoke { delegate.onRecoveryFinished(id) }
 
     override fun onOperation(operation: SyncOperation) = invoke { delegate.onOperation(operation) }
 
@@ -106,6 +104,72 @@ object SyncRunner {
     }
 
     internal fun rootsOverlap(left: Path, right: Path): Boolean = overlap(left, right)
+
+    internal fun copyForRecovery(
+        sourceRoot: Path,
+        sourceRelativePath: String,
+        targetRoot: Path,
+        targetRelativePath: String,
+        expectedSource: SyncEntry,
+        expectedTarget: SyncEntry?,
+        side: SyncSide,
+        callbacks: SyncCallbacks,
+        sourceSide: SyncSide = side
+    ) {
+        val source = SyncScanner.pathFor(sourceRoot, sourceRelativePath)
+        val target = SyncScanner.pathFor(targetRoot, targetRelativePath)
+        validateStableRoot(sourceRoot)
+        validateStableRoot(targetRoot)
+        revalidate(sourceRoot, source, expectedSource, callbacks)
+        revalidate(targetRoot, target, expectedTarget, callbacks)
+        copyWithBackup(
+            sourceRoot, source, targetRoot, target, expectedSource, expectedTarget,
+            callbacks, expectedSource.size, 0, 0, { it }, side, sourceSide,
+            targetRelativePath, sourceRelativePath, allowServerHash = false
+        )
+    }
+
+    /** Move a verified same-provider version without replacing an existing path. */
+    internal fun moveForRecovery(
+        sourceRoot: Path,
+        sourceRelativePath: String,
+        targetRoot: Path,
+        targetRelativePath: String,
+        expected: SyncEntry,
+        callbacks: SyncCallbacks
+    ) {
+        validateStableRoot(sourceRoot)
+        validateStableRoot(targetRoot)
+        val source = SyncScanner.pathFor(sourceRoot, sourceRelativePath)
+        val target = SyncScanner.pathFor(targetRoot, targetRelativePath)
+        revalidate(sourceRoot, source, expected, callbacks)
+        revalidate(targetRoot, target, null, callbacks)
+        SyncScanner.validateAncestors(targetRoot, target.parent ?: throw StaleSyncPlanException(), true)
+        moveNoReplace(source, target)
+        verifyEntry(target, expected, callbacks)
+    }
+
+    /**
+     * Delete only the private UUID capture produced by recovery's durable move-and-verify protocol.
+     * Never pass the original stage or backup path here: its name may be replaced after comparison.
+     */
+    internal fun deleteForRecovery(
+        root: Path,
+        relativePath: String,
+        expected: SyncEntry,
+        callbacks: SyncCallbacks
+    ) {
+        validateStableRoot(root)
+        if (!RECOVERY_CAPTURE_NAME.matches(relativePath.substringAfterLast('/'))) {
+            throw SyncRecoveryException(IOException("Recovery deletion requires a private capture path"))
+        }
+        val path = SyncScanner.pathFor(root, relativePath)
+        revalidate(root, path, expected, callbacks)
+        if (expected.directory && !isDirectoryEmpty(path)) throw SyncRecoveryException()
+        SyncScanner.validateAncestors(root, path.parent ?: throw StaleSyncPlanException(), true)
+        path.delete()
+        if (readEntryIfMissing(path, callbacks) != null) throw SyncRecoveryException()
+    }
 
     fun run(
         left: Path,
@@ -443,7 +507,8 @@ object SyncRunner {
                 targetRoot, target, expectedTarget!!,
                 sourceRoot ?: throw StaleSyncPlanException(), operation.relativePath, callbacks,
                 operation.replacementSourcePath, operation.expectedSource, sourceSnapshot,
-                operation.sourceSide, operation.resolutionPreparation
+                operation.sourceSide, operation.resolutionPreparation,
+                operation.side
             )
             SyncOperationKind.CREATE_DIRECTORY -> {
                 val source = sourceRoot ?: throw StaleSyncPlanException()
@@ -465,7 +530,9 @@ object SyncRunner {
                 revalidate(source, sourcePath, expectedSource, callbacks)
                 copyWithBackup(
                     source, sourcePath, targetRoot, target, expectedSource, expectedTarget,
-                    callbacks, totalBytes, completedOperations, totalOperations, bytesCopied
+                    callbacks, totalBytes, completedOperations, totalOperations, bytesCopied,
+                    side = operation.side, sourceSide = operation.sourceSide,
+                    relativePath = operation.relativePath
                 )
             }
         }
@@ -482,7 +549,12 @@ object SyncRunner {
         totalBytes: Long,
         completedOperations: Int,
         totalOperations: Int,
-        bytesCopied: (Long) -> Long
+        bytesCopied: (Long) -> Long,
+        side: SyncSide,
+        sourceSide: SyncSide?,
+        relativePath: String,
+        sourceRelativePath: String = relativePath,
+        allowServerHash: Boolean = true
     ) {
         if (expectedSource.directory) throw StaleSyncPlanException()
         val parent = target.parent ?: throw StaleSyncPlanException()
@@ -494,13 +566,39 @@ object SyncRunner {
             throw SyncRecoveryException()
         }
 
+        var journal = SyncRecoveryJournal(
+            id = token,
+            kind = SyncRecoveryKind.COPY,
+            side = side,
+            relativePath = relativePath,
+            sourceSide = sourceSide,
+            sourceRelativePath = sourceRelativePath,
+            sourceRootUri = sourceRoot.toUri().toString(),
+            targetRootUri = targetRoot.toUri().toString(),
+            stageRelativePath = relativePathOf(targetRoot, stage),
+            backupRelativePath = relativePathOf(targetRoot, backup),
+            expectedSource = expectedSource,
+            expectedTarget = expectedTarget,
+            expectedSourceSha256 = expectedSource.digest,
+            expectedTargetSha256 = expectedTarget?.let {
+                if (it.directory) SyncRecoveryEngine.emptyDirectorySha256() else it.digest
+            },
+            phase = SyncRecoveryPhase.PREPARED
+        )
+        callbacks.onRecoveryJournal(journal)
+        fun setPhase(phase: SyncRecoveryPhase) {
+            journal = journal.copy(phase = phase)
+            callbacks.onRecoveryJournal(journal)
+        }
+
         var stageCreated = false
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(COPY_BUFFER_SIZE)
             var fileBytes = 0L
-            val requestServerHash = isNextcloudUploadHashEligible(stage)
+            val requestServerHash = allowServerHash && isNextcloudUploadHashEligible(stage)
             val uploadReceipt = AtomicReference<DavUploadReceipt?>()
+            setPhase(SyncRecoveryPhase.STAGING)
             source.newInputStream(LinkOption.NOFOLLOW_LINKS as OpenOption).use { input ->
                 val output = if (requestServerHash) {
                     WebDavFileSystemProvider.newOutputStreamWithReceipt(
@@ -540,6 +638,7 @@ object SyncRunner {
             if (receipt?.sha256 != null && receipt.sha256 != copiedDigest) {
                 throw IOException("Server upload checksum does not match the copied content")
             }
+            setPhase(SyncRecoveryPhase.STAGED)
 
             callbacks.checkCancelled()
             validateStableRoot(sourceRoot)
@@ -553,10 +652,12 @@ object SyncRunner {
             var backupCreated = false
             if (expectedTarget != null) {
                 revalidate(targetRoot, target, expectedTarget, callbacks)
+                setPhase(SyncRecoveryPhase.CAPTURING_TARGET)
                 moveNoReplace(target, backup)
                 backupCreated = true
                 try {
                     verifyEntry(backup, expectedTarget, callbacks)
+                    setPhase(SyncRecoveryPhase.BACKUP_CAPTURED)
                 } catch (exception: Exception) {
                     throw SyncRecoveryException(exception)
                 }
@@ -564,14 +665,18 @@ object SyncRunner {
 
             try {
                 revalidate(targetRoot, target, null, callbacks)
+                setPhase(SyncRecoveryPhase.PUBLISHING)
                 moveNoReplace(stage, target)
             } catch (e: Exception) {
-                if (backupCreated) restoreBackupIfSafe(targetRoot, target, backup, expectedTarget!!, callbacks)
+                if (backupCreated) restoreBackupIfSafe(
+                    targetRoot, target, backup, expectedTarget!!, callbacks, ::setPhase
+                )
                 throw e
             }
 
             try {
                 verifyEntry(target, expectedSource, callbacks)
+                setPhase(SyncRecoveryPhase.PUBLISHED)
             } catch (exception: Exception) {
                 throw SyncRecoveryException(exception)
             }
@@ -579,11 +684,16 @@ object SyncRunner {
             if (backupCreated) {
                 try {
                     verifyEntry(backup, expectedTarget!!, callbacks)
+                    setPhase(SyncRecoveryPhase.CLEANING_BACKUP)
                     backup.delete()
+                    if (readEntryIfMissing(backup, callbacks) != null) throw SyncRecoveryException()
                 } catch (exception: Exception) {
                     throw SyncRecoveryException(exception)
                 }
             }
+            if (readEntryIfMissing(stage, callbacks) == null &&
+                (expectedTarget == null || readEntryIfMissing(backup, callbacks) == null)
+            ) callbacks.onRecoveryFinished(journal.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SyncRecoveryException) {
@@ -626,13 +736,15 @@ object SyncRunner {
         target: Path,
         backup: Path,
         expectedBackup: SyncEntry,
-        callbacks: SyncCallbacks
+        callbacks: SyncCallbacks,
+        setPhase: (SyncRecoveryPhase) -> Unit
     ) {
         try {
             if (readEntryIfMissing(target, callbacks) == null) {
                 verifyEntry(backup, expectedBackup, callbacks)
                 validateStableRoot(root)
                 SyncScanner.validateAncestors(root, target.parent ?: throw StaleSyncPlanException(), true)
+                setPhase(SyncRecoveryPhase.ROLLING_BACK)
                 moveNoReplace(backup, target)
                 verifyEntry(target, expectedBackup, callbacks)
             }
@@ -652,7 +764,8 @@ object SyncRunner {
         expectedReplacementSource: SyncEntry? = null,
         sourceSnapshot: Map<String, SyncEntry> = emptyMap(),
         sourceSide: SyncSide? = null,
-        resolutionPreparation: Boolean = false
+        resolutionPreparation: Boolean = false,
+        targetSide: SyncSide
     ) {
         revalidate(root, target, expected, callbacks)
         validateStableRoot(root)
@@ -672,10 +785,38 @@ object SyncRunner {
         val token = UUID.randomUUID().toString()
         val backup = target.parent!!.resolve("$RESERVED_PREFIX$token.backup")
         if (readEntryIfMissing(backup, callbacks) != null) throw SyncRecoveryException()
+        var journal = SyncRecoveryJournal(
+            id = token,
+            kind = SyncRecoveryKind.DELETE,
+            side = targetSide,
+            relativePath = relativePath,
+            sourceSide = sourceSide,
+            sourceRelativePath = replacementSourcePath ?: relativePath,
+            sourceRootUri = sourceRoot.toUri().toString(),
+            targetRootUri = root.toUri().toString(),
+            backupRelativePath = relativePathOf(root, backup),
+            expectedSource = expectedReplacementSource,
+            expectedTarget = expected,
+            expectedSourceSha256 = expectedReplacementSource?.let {
+                if (it.directory) SyncRecoveryEngine.snapshotSubtreeSha256(
+                    replacementSourcePath ?: relativePath, sourceSnapshot
+                ) else it.digest
+            },
+            expectedTargetSha256 = if (expected.directory) {
+                SyncRecoveryEngine.emptyDirectorySha256()
+            } else expected.digest,
+            phase = SyncRecoveryPhase.PREPARED
+        )
+        callbacks.onRecoveryJournal(journal)
+        fun setPhase(phase: SyncRecoveryPhase) {
+            journal = journal.copy(phase = phase)
+            callbacks.onRecoveryJournal(journal)
+        }
         var backupCreated = false
         var captured: SyncEntry? = null
         try {
             try {
+                setPhase(SyncRecoveryPhase.CAPTURING_TARGET)
                 moveNoReplace(target, backup)
             } catch (_: NoSuchFileException) {
                 throw StaleSyncPlanException()
@@ -683,15 +824,16 @@ object SyncRunner {
             backupCreated = true
             captured = SyncScanner.readEntry(backup, callbacks) ?: throw SyncRecoveryException()
             if (captured != expected) {
-                restoreCapturedOrPause(root, target, backup, captured)
+                restoreCapturedOrPause(root, target, backup, captured, journal, callbacks, ::setPhase)
                 backupCreated = false
                 throw StaleSyncPlanException()
             }
             if (expected.directory && !isDirectoryEmpty(backup)) {
-                restoreCapturedOrPause(root, target, backup, captured)
+                restoreCapturedOrPause(root, target, backup, captured, journal, callbacks, ::setPhase)
                 backupCreated = false
                 throw StaleSyncPlanException()
             }
+            setPhase(SyncRecoveryPhase.BACKUP_CAPTURED)
 
             // Check the source again after capture to narrow the race with a newly-created file.
             if (replacementSourcePath == null) {
@@ -713,18 +855,21 @@ object SyncRunner {
             verifyEntry(backup, expected, callbacks)
             if (expected.directory && !isDirectoryEmpty(backup)) throw SyncRecoveryException()
             if (readEntryIfMissing(target, callbacks) != null) throw SyncRecoveryException()
+            setPhase(SyncRecoveryPhase.CLEANING_BACKUP)
             backup.delete()
+            if (readEntryIfMissing(backup, callbacks) != null) throw SyncRecoveryException()
             backupCreated = false
+            callbacks.onRecoveryFinished(journal.id)
         } catch (e: CancellationException) {
-            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured)
+            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured, journal, callbacks, ::setPhase)
             throw e
         } catch (e: StaleSyncPlanException) {
-            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured)
+            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured, journal, callbacks, ::setPhase)
             throw e
         } catch (e: SyncRecoveryException) {
             throw e
         } catch (e: Exception) {
-            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured)
+            if (backupCreated) restoreCapturedOrPause(root, target, backup, captured, journal, callbacks, ::setPhase)
             throw e
         }
     }
@@ -821,26 +966,32 @@ object SyncRunner {
         root: Path,
         target: Path,
         backup: Path,
-        captured: SyncEntry?
+        captured: SyncEntry?,
+        journal: SyncRecoveryJournal,
+        callbacks: SyncCallbacks,
+        setPhase: (SyncRecoveryPhase) -> Unit
     ) {
         val entry = captured ?: throw SyncRecoveryException()
-        if (!restoreCaptured(root, target, backup, entry)) throw SyncRecoveryException()
+        setPhase(SyncRecoveryPhase.ROLLING_BACK)
+        if (!restoreCaptured(root, target, backup, entry, callbacks)) throw SyncRecoveryException()
+        callbacks.onRecoveryFinished(journal.id)
     }
 
     private fun restoreCaptured(
         root: Path,
         target: Path,
         backup: Path,
-        captured: SyncEntry
+        captured: SyncEntry,
+        callbacks: SyncCallbacks
     ): Boolean {
         return try {
-            if (readEntryIfMissing(target, RecoveryCallbacks) != null) return false
-            if (SyncScanner.readEntry(backup, RecoveryCallbacks) != captured) return false
+            if (readEntryIfMissing(target, callbacks) != null) return false
+            if (SyncScanner.readEntry(backup, callbacks) != captured) return false
             if (captured.directory && !isDirectoryEmpty(backup)) return false
             validateStableRoot(root)
             SyncScanner.validateAncestors(root, target.parent ?: return false, includeLeaf = true)
             moveNoReplace(backup, target)
-            SyncScanner.readEntry(target, RecoveryCallbacks) == captured
+            SyncScanner.readEntry(target, callbacks) == captured && readEntryIfMissing(backup, callbacks) == null
         } catch (_: Exception) {
             false
         }
@@ -892,6 +1043,18 @@ object SyncRunner {
             }
         } else {
             source.moveTo(target)
+        }
+    }
+
+    private fun relativePathOf(root: Path, path: Path): String {
+        val normalizedRoot = root.normalize()
+        val normalizedPath = path.normalize()
+        if (normalizedPath == normalizedRoot || !normalizedPath.startsWith(normalizedRoot)) {
+            throw IOException("Invalid sync recovery path")
+        }
+        val relative = normalizedRoot.relativize(normalizedPath)
+        return (0 until relative.nameCount).joinToString("/") { index ->
+            SyncScanner.nameOf(normalizedRoot.resolve(relative.subpath(0, index + 1)))
         }
     }
 
@@ -979,6 +1142,9 @@ object SyncRunner {
     )
 
     private val EMPTY_PLAN = SyncPlan(emptyList(), emptyList(), false, "")
+    private val RECOVERY_CAPTURE_NAME = Regex(
+        "^\\.materialfiles-sync-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.backup$"
+    )
     private const val RESERVED_PREFIX = ".materialfiles-sync-"
     private const val COPY_BUFFER_SIZE = 64 * 1024
 }

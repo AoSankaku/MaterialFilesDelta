@@ -19,6 +19,8 @@ internal class SyncRepository(context: Context) {
         execSQL("CREATE TABLE IF NOT EXISTS comparison_entries (task_id TEXT NOT NULL, snapshot TEXT NOT NULL, path TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task_id,snapshot,path))")
         execSQL("CREATE TABLE IF NOT EXISTS comparison_conflicts (task_id TEXT NOT NULL, path TEXT NOT NULL, PRIMARY KEY(task_id,path))")
         execSQL("CREATE TABLE IF NOT EXISTS options (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+        // Recovery state is mandatory: never disable it when optional logs or digest caches fail.
+        execSQL("CREATE TABLE IF NOT EXISTS recovery_journal (task_id TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(task_id,id))")
     }
 
     private var logsAvailable = true
@@ -325,6 +327,7 @@ internal class SyncRepository(context: Context) {
     }
 
     @Synchronized fun remove(id: String) {
+        check(!hasRecoveryJournals(id)) { "Cannot remove a task with unresolved recovery journals" }
         if (digestCacheAvailable) {
             try {
                 database.delete("digest_cache", "task_id=?", arrayOf(id))
@@ -347,6 +350,51 @@ internal class SyncRepository(context: Context) {
                 }
             }
             database.delete("tasks", "id=?", arrayOf(id))
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    @Synchronized fun getRecoveryJournals(taskId: String): List<SyncRecoveryJournal> =
+        database.rawQuery(
+            "SELECT data FROM recovery_journal WHERE task_id=? ORDER BY id", arrayOf(taskId)
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    add(decodeRecoveryJournal(JSONObject(cursor.getString(0))))
+                }
+            }
+        }
+
+    @Synchronized fun hasRecoveryJournals(taskId: String): Boolean =
+        database.rawQuery(
+            "SELECT 1 FROM recovery_journal WHERE task_id=? LIMIT 1", arrayOf(taskId)
+        ).use { it.moveToFirst() }
+
+    /** Mandatory synchronous persistence used before any recovery-sensitive filesystem change. */
+    @Synchronized fun saveRecoveryJournal(taskId: String, journal: SyncRecoveryJournal) {
+        require(taskId.isNotBlank() && journal.id.isNotBlank())
+        database.beginTransaction()
+        try {
+            val inserted = database.insertWithOnConflict(
+                "recovery_journal", null, ContentValues().apply {
+                    put("task_id", taskId)
+                    put("id", journal.id)
+                    put("data", encodeRecoveryJournal(journal).toString())
+                }, SQLiteDatabase.CONFLICT_REPLACE
+            )
+            if (inserted == -1L) throw SQLiteException("Cannot save synchronization recovery journal")
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    @Synchronized fun removeRecoveryJournal(taskId: String, id: String) {
+        database.beginTransaction()
+        try {
+            database.delete("recovery_journal", "task_id=? AND id=?", arrayOf(taskId, id))
             database.setTransactionSuccessful()
         } finally {
             database.endTransaction()
@@ -594,6 +642,78 @@ internal class SyncRepository(context: Context) {
 
     private fun encodeEntry(entry: SyncEntry) = JSONObject().apply {
         put("directory", entry.directory); put("size", entry.size); put("digest", entry.digest)
+    }
+
+    private fun encodeRecoveryJournal(journal: SyncRecoveryJournal) = JSONObject().apply {
+        put("id", journal.id)
+        put("kind", journal.kind.name)
+        put("side", journal.side.name)
+        put("relativePath", journal.relativePath)
+        put("sourceSide", journal.sourceSide?.name)
+        put("sourceRelativePath", journal.sourceRelativePath)
+        put("sourceRootUri", journal.sourceRootUri)
+        put("targetRootUri", journal.targetRootUri)
+        put("stageRelativePath", journal.stageRelativePath)
+        put("backupRelativePath", journal.backupRelativePath)
+        put("expectedSource", journal.expectedSource?.let(::encodeEntry) ?: JSONObject.NULL)
+        put("expectedTarget", journal.expectedTarget?.let(::encodeEntry) ?: JSONObject.NULL)
+        put("expectedSourceSha256", journal.expectedSourceSha256)
+        put("expectedTargetSha256", journal.expectedTargetSha256)
+        put("cleanupRelativePath", journal.cleanupRelativePath)
+        put("cleanupCaptureRelativePath", journal.cleanupCaptureRelativePath)
+        put("cleanupExpectedEntry", journal.cleanupExpectedEntry?.let(::encodeEntry) ?: JSONObject.NULL)
+        put("cleanupExpectedSha256", journal.cleanupExpectedSha256)
+        put("cleanupKeeperSide", journal.cleanupKeeperSide?.name)
+        put("cleanupKeeperRelativePath", journal.cleanupKeeperRelativePath)
+        put("cleanupKeeperEntry", journal.cleanupKeeperEntry?.let(::encodeEntry) ?: JSONObject.NULL)
+        put("cleanupKeeperSha256", journal.cleanupKeeperSha256)
+        put("cleanupRequiresMissingTarget", journal.cleanupRequiresMissingTarget)
+        put("phase", journal.phase.name)
+    }
+
+    private fun decodeRecoveryJournal(json: JSONObject): SyncRecoveryJournal = SyncRecoveryJournal(
+        id = json.getString("id"),
+        kind = SyncRecoveryKind.valueOf(json.getString("kind")),
+        side = SyncSide.valueOf(json.getString("side")),
+        relativePath = json.getString("relativePath"),
+        sourceSide = json.optString("sourceSide").takeIf { it.isNotEmpty() && it != "null" }
+            ?.let(SyncSide::valueOf),
+        sourceRelativePath = json.optString("sourceRelativePath").takeIf { it.isNotEmpty() && it != "null" },
+        sourceRootUri = json.getString("sourceRootUri"),
+        targetRootUri = json.getString("targetRootUri"),
+        stageRelativePath = json.optString("stageRelativePath").takeIf { it.isNotEmpty() && it != "null" },
+        backupRelativePath = json.optString("backupRelativePath").takeIf { it.isNotEmpty() && it != "null" },
+        expectedSource = json.optJSONObject("expectedSource")?.let(::decodeEntry),
+        expectedTarget = json.optJSONObject("expectedTarget")?.let(::decodeEntry),
+        expectedSourceSha256 = json.optString("expectedSourceSha256")
+            .takeIf { it.isNotEmpty() && it != "null" },
+        expectedTargetSha256 = json.optString("expectedTargetSha256")
+            .takeIf { it.isNotEmpty() && it != "null" },
+        cleanupRelativePath = json.optString("cleanupRelativePath")
+            .takeIf { it.isNotEmpty() && it != "null" },
+        cleanupCaptureRelativePath = json.optString("cleanupCaptureRelativePath")
+            .takeIf { it.isNotEmpty() && it != "null" },
+        cleanupExpectedEntry = json.optJSONObject("cleanupExpectedEntry")?.let(::decodeEntry),
+        cleanupExpectedSha256 = json.optString("cleanupExpectedSha256")
+            .takeIf { it.isNotEmpty() && it != "null" },
+        cleanupKeeperSide = json.optString("cleanupKeeperSide")
+            .takeIf { it.isNotEmpty() && it != "null" }?.let(SyncSide::valueOf),
+        cleanupKeeperRelativePath = json.optString("cleanupKeeperRelativePath")
+            .takeIf { it.isNotEmpty() && it != "null" },
+        cleanupKeeperEntry = json.optJSONObject("cleanupKeeperEntry")?.let(::decodeEntry),
+        cleanupKeeperSha256 = json.optString("cleanupKeeperSha256")
+            .takeIf { it.isNotEmpty() && it != "null" },
+        cleanupRequiresMissingTarget = json.optBoolean("cleanupRequiresMissingTarget", false),
+        phase = SyncRecoveryPhase.valueOf(json.getString("phase"))
+    ).also { journal ->
+        require(journal.id.isNotBlank() && journal.sourceRootUri.isNotBlank() && journal.targetRootUri.isNotBlank())
+        SyncPlanner.validateRelativePath(journal.relativePath)
+        journal.sourceRelativePath?.let(SyncPlanner::validateRelativePath)
+        journal.stageRelativePath?.let(SyncPlanner::validateRelativePath)
+        journal.backupRelativePath?.let(SyncPlanner::validateRelativePath)
+        journal.cleanupRelativePath?.let(SyncPlanner::validateRelativePath)
+        journal.cleanupCaptureRelativePath?.let(SyncPlanner::validateRelativePath)
+        journal.cleanupKeeperRelativePath?.let(SyncPlanner::validateRelativePath)
     }
 
     private fun decodeEntry(json: JSONObject) = SyncEntry(

@@ -2,14 +2,20 @@
 
 package me.zhanghai.android.files.sync
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 internal data class SyncRecoveryRowState(
     val item: SyncRecoveryItem,
@@ -24,6 +30,11 @@ internal data class SyncRecoveryUiState(
     val busyItemId: String? = null,
     val rows: List<SyncRecoveryRowState> = emptyList(),
     val failed: Boolean = false,
+    val cancelled: Boolean = false,
+    val comparing: Boolean = false,
+    val inventoryComplete: Boolean = false,
+    val progress: SyncRecoveryProgress? = null,
+    val failure: Throwable? = null,
     val notice: SyncRecoveryNotice? = null
 )
 
@@ -33,73 +44,190 @@ internal class SyncRecoveryViewModel : ViewModel() {
     private val mutableState = MutableStateFlow(SyncRecoveryUiState())
     val state = mutableState.asStateFlow()
     private var loaded = false
+    private var readJob: Job? = null
+    private var readJobGeneration = 0L
+    private val readGeneration = AtomicLong()
 
-    fun load(taskId: String, force: Boolean = false) {
+    fun load(taskId: String, force: Boolean = false, noticeOnComplete: SyncRecoveryNotice? = null) {
         val old = mutableState.value
         if (old.loading || old.busyItemId != null || (loaded && !force)) return
-        mutableState.value = old.copy(loading = true, failed = false, notice = null)
-        viewModelScope.launch {
-            try {
-                val items = withContext(Dispatchers.IO) { SyncManager.getRecoveryItems(taskId) }
-                val previous = mutableState.value.rows.associateBy { it.item.id }
-                val rows = withContext(Dispatchers.IO) {
-                    items.map { item ->
-                        // A legacy name is retained only after the user explicitly chose it.
-                        val target = item.targetRelativePath
-                            ?: previous[item.id]?.targetRelativePath
-                        val request = item.targetRelativePath
-                            ?: previous[item.id]?.legacyTargetRequest
-                        // Compare artifacts even when a legacy item has no mapped target yet.
-                        // This exposes safe read-only hashes/previews without authorizing mutation.
-                        val comparison = runCatching {
-                            SyncManager.compareRecovery(taskId, item, request)
-                        }.getOrNull()
-                        SyncRecoveryRowState(
-                            item = item,
-                            targetRelativePath = target,
-                            legacyTargetRequest = request,
-                            comparison = comparison,
-                            compareFailed = comparison == null
-                        )
-                    }
+        val generation = readGeneration.incrementAndGet()
+        val previousRows = old.rows
+        loaded = false
+        mutableState.value = old.copy(
+            loading = true,
+            rows = emptyList(),
+            failed = false,
+            cancelled = false,
+            comparing = false,
+            inventoryComplete = false,
+            progress = SyncRecoveryProgress(SyncRecoveryStage.DISCOVERING),
+            failure = null,
+            notice = null
+        )
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val pendingItems = AtomicReference<List<SyncRecoveryItem>?>(null)
+            val lastInventoryUpdate = AtomicLong(0L)
+            fun publishDiscovered(items: List<SyncRecoveryItem>) {
+                pendingItems.set(items)
+                val now = SystemClock.elapsedRealtime()
+                if (mutableState.value.rows.isEmpty() || now - lastInventoryUpdate.get() >= 125L) {
+                    pendingItems.getAndSet(null)?.let { mergeDiscovered(generation, it, previousRows) }
+                    lastInventoryUpdate.set(now)
                 }
-                mutableState.value = SyncRecoveryUiState(rows = rows)
-                loaded = true
+            }
+            try {
+                val items = withContext(Dispatchers.IO) {
+                    SyncManager.getRecoveryItems(
+                        taskId,
+                        onItems = ::publishDiscovered,
+                        onProgress = { updateProgress(generation, it) }
+                    )
+                }
+                pendingItems.set(null)
+                val rows = buildRows(items, previousRows)
+                mutableState.update { current ->
+                    if (readGeneration.get() != generation) current else SyncRecoveryUiState(
+                        rows = rows,
+                        inventoryComplete = true,
+                        notice = noticeOnComplete
+                    )
+                }
+                if (readGeneration.get() == generation) loaded = true
+            } catch (exception: CancellationException) {
+                pendingItems.getAndSet(null)?.let { mergeDiscovered(generation, it, previousRows) }
+                mutableState.update {
+                    if (readGeneration.get() != generation) it else it.copy(
+                            loading = false,
+                            cancelled = true,
+                            inventoryComplete = false,
+                            notice = noticeOnComplete
+                        )
+                }
+                throw exception
             } catch (exception: Exception) {
-                if (exception is CancellationException) throw exception
-                mutableState.value = old.copy(loading = false, failed = true, notice = null)
-                loaded = false
+                pendingItems.getAndSet(null)?.let { mergeDiscovered(generation, it, previousRows) }
+                mutableState.update {
+                    if (readGeneration.get() != generation) it else it.copy(
+                            loading = false,
+                            failed = true,
+                            inventoryComplete = false,
+                            failure = exception,
+                            notice = noticeOnComplete
+                        )
+                }
+            } finally {
+                if (readGeneration.get() == generation && readJobGeneration == generation) {
+                    readJob = null
+                    readJobGeneration = 0L
+                }
             }
         }
+        readJob = job
+        readJobGeneration = generation
+        job.start()
+    }
+
+    fun cancelRead() {
+        if (mutableState.value.busyItemId == null) readJob?.cancel()
+    }
+
+    /** Hashing and comparison are deliberately explicit. Inventory loading never calls this. */
+    fun compare(taskId: String, itemId: String) {
+        val current = mutableState.value
+        if (current.loading || current.busyItemId != null) return
+        val row = current.rows.firstOrNull { it.item.id == itemId } ?: return
+        compareRow(taskId, row, row.legacyTargetRequest, row.targetRelativePath)
     }
 
     fun mapTarget(taskId: String, itemId: String, targetPath: String, displayPath: String = targetPath) {
         val current = mutableState.value
         if (current.loading || current.busyItemId != null) return
         val row = current.rows.firstOrNull { it.item.id == itemId } ?: return
-        mutableState.value = current.copy(loading = true, notice = null)
-        viewModelScope.launch {
-            val comparison = try {
-                withContext(Dispatchers.IO) {
-                    SyncManager.compareRecovery(taskId, row.item, targetPath)
-                }
-            } catch (exception: Exception) {
-                if (exception is CancellationException) throw exception
-                null
+        compareRow(taskId, row, targetPath, displayPath)
+    }
+
+    private fun compareRow(
+        taskId: String,
+        row: SyncRecoveryRowState,
+        targetPath: String?,
+        displayPath: String?
+    ) {
+        val current = mutableState.value
+        val generation = readGeneration.incrementAndGet()
+        mutableState.value = current.copy(
+            loading = true,
+            failed = false,
+            cancelled = false,
+            comparing = true,
+            progress = SyncRecoveryProgress(
+                SyncRecoveryStage.COMPARING,
+                side = row.item.side,
+                relativePath = targetPath ?: row.item.stageRelativePath ?: row.item.backupRelativePath
+            ),
+            failure = null,
+            notice = null,
+            rows = current.rows.map {
+                if (it.item.id == row.item.id) it.copy(comparison = null, compareFailed = false) else it
             }
-            val latest = mutableState.value
-            mutableState.value = latest.copy(
-                loading = false,
-                rows = latest.rows.map {
-                    if (it.item.id != itemId) it else it.copy(
-                        targetRelativePath = comparison?.targetRelativePath ?: displayPath,
-                        legacyTargetRequest = targetPath,
-                        comparison = comparison,
-                        compareFailed = comparison == null
+        )
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val comparison = withContext(Dispatchers.IO) {
+                    SyncManager.compareRecovery(taskId, row.item, targetPath) {
+                        updateProgress(generation, it)
+                    }
+                }
+                mutableState.update { latest ->
+                    if (readGeneration.get() != generation) latest else latest.copy(
+                        loading = false,
+                        comparing = false,
+                        progress = null,
+                        failure = null,
+                        rows = latest.rows.map {
+                            if (it.item.id != row.item.id) it else it.copy(
+                                targetRelativePath = comparison.targetRelativePath ?: displayPath,
+                                legacyTargetRequest = targetPath,
+                                comparison = comparison,
+                                compareFailed = false
+                            )
+                        }
                     )
                 }
-            )
+            } catch (exception: CancellationException) {
+                mutableState.update {
+                    if (readGeneration.get() != generation) it else it.copy(
+                        loading = false, cancelled = true, comparing = true
+                    )
+                }
+                throw exception
+            } catch (exception: Exception) {
+                mutableState.update { latest ->
+                    if (readGeneration.get() != generation) latest else latest.copy(
+                        loading = false,
+                        failed = true,
+                        comparing = true,
+                        failure = exception,
+                        rows = latest.rows.map {
+                            if (it.item.id != row.item.id) it else it.copy(
+                                targetRelativePath = displayPath,
+                                legacyTargetRequest = targetPath,
+                                comparison = null,
+                                compareFailed = true
+                            )
+                        }
+                    )
+                }
+            } finally {
+                if (readGeneration.get() == generation && readJobGeneration == generation) {
+                    readJob = null
+                    readJobGeneration = 0L
+                }
+            }
         }
+        readJob = job
+        readJobGeneration = generation
+        job.start()
     }
 
     fun apply(taskId: String, itemId: String, action: SyncRecoveryAction) {
@@ -108,52 +236,65 @@ internal class SyncRecoveryViewModel : ViewModel() {
         val row = current.rows.firstOrNull { it.item.id == itemId } ?: return
         val comparison = row.comparison ?: return
         if (action !in comparison.availableActions) return
-        val explicitTargets = current.rows.mapNotNull { previous ->
-            previous.targetRelativePath?.takeIf {
-                previous.item.targetRelativePath == null
-            }?.let { previous.item.id to (it to previous.legacyTargetRequest) }
-        }.toMap()
-        mutableState.value = current.copy(busyItemId = itemId, notice = null)
+        mutableState.value = current.copy(busyItemId = itemId, notice = null, failure = null)
         viewModelScope.launch {
-            var applied = false
-            try {
+            val notice = try {
                 withContext(Dispatchers.IO) {
                     SyncManager.applyRecovery(taskId, comparison, action)
                 }
-                applied = true
-            } catch (exception: Exception) {
-                if (exception is CancellationException) throw exception
+                SyncRecoveryNotice.APPLIED
+            } catch (exception: CancellationException) {
+                // The manager deliberately lets a started recovery mutation finish safely.
+                throw exception
+            } catch (_: Exception) {
+                SyncRecoveryNotice.FAILED
             }
-            // Refresh even after failure: Manager rejects stale comparisons before mutation.
-            try {
-                val items = withContext(Dispatchers.IO) { SyncManager.getRecoveryItems(taskId) }
-                val rows = withContext(Dispatchers.IO) {
-                    items.map { item ->
-                        val target = item.targetRelativePath ?: explicitTargets[item.id]?.first
-                        val request = item.targetRelativePath ?: explicitTargets[item.id]?.second
-                        val comparison = runCatching {
-                            SyncManager.compareRecovery(taskId, item, request)
-                        }.getOrNull()
-                        SyncRecoveryRowState(
-                            item, target, request, comparison, comparison == null
-                        )
-                    }
-                }
-                loaded = true
-                mutableState.value = SyncRecoveryUiState(
-                    rows = rows,
-                    notice = if (applied) SyncRecoveryNotice.APPLIED else SyncRecoveryNotice.FAILED
-                )
-            } catch (exception: Exception) {
-                if (exception is CancellationException) throw exception
-                loaded = false
-                mutableState.value = SyncRecoveryUiState(
-                    rows = current.rows,
-                    failed = true,
-                    notice = SyncRecoveryNotice.FAILED
-                )
-            }
+            mutableState.update { it.copy(busyItemId = null) }
+            loaded = false
+            load(taskId, force = true, noticeOnComplete = notice)
         }
+    }
+
+    private fun updateProgress(generation: Long, progress: SyncRecoveryProgress) {
+        mutableState.update { state ->
+            if (readGeneration.get() != generation || !state.loading) state
+            else state.copy(progress = progress)
+        }
+    }
+
+    private fun mergeDiscovered(
+        generation: Long,
+        items: List<SyncRecoveryItem>,
+        previousRows: List<SyncRecoveryRowState>
+    ) {
+        val previous = previousRows.associateBy { it.item.id }
+        mutableState.update { current ->
+            if (readGeneration.get() != generation || !current.loading) return@update current
+            val known = current.rows.associateBy { it.item.id }
+            val rows = items.map { item -> rowFromItem(item, known[item.id] ?: previous[item.id]) }
+            val found = rows.mapTo(HashSet()) { it.item.id }
+            val newlyFound = current.rows.filter { it.item.id !in found }
+            current.copy(rows = rows + newlyFound)
+        }
+    }
+
+    private fun buildRows(
+        items: List<SyncRecoveryItem>,
+        previousRows: List<SyncRecoveryRowState>
+    ): List<SyncRecoveryRowState> {
+        val previous = previousRows.associateBy { it.item.id }
+        return items.map { item -> rowFromItem(item, previous[item.id]) }
+    }
+
+    private fun rowFromItem(item: SyncRecoveryItem, previous: SyncRecoveryRowState?): SyncRecoveryRowState {
+        val sameArtifact = previous != null && previous.item.id == item.id &&
+            previous.item.side == item.side && previous.item.parentRelativePath == item.parentRelativePath &&
+            previous.item.stageRelativePath == item.stageRelativePath &&
+            previous.item.backupRelativePath == item.backupRelativePath
+        // A chosen legacy name survives a reload only while the same physical artifact is present.
+        val target = item.targetRelativePath ?: previous?.takeIf { sameArtifact }?.targetRelativePath
+        val request = item.targetRelativePath ?: previous?.takeIf { sameArtifact }?.legacyTargetRequest
+        return SyncRecoveryRowState(item, target, request)
     }
 
     fun consumeNotice() {

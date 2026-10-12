@@ -11,6 +11,11 @@ import android.os.Looper
 import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.security.MessageDigest
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.app.RecoveryStore
@@ -229,6 +234,75 @@ class SyncManagerNotificationControlsTest {
             assertEquals(SyncStatus.COMPLETE, record().status)
             assertEquals(recoveryEntry("NEW"), repository().get(task.id)!!.baseline["file.txt"])
             assertFalse(repository().hasRecoveryJournals(task.id))
+        }
+    }
+
+    @Test fun cancelledQueuedReadCannotReleaseTheNextRecoveryReservation() {
+        SyncDavTestServer().use { dav ->
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString()), status = SyncStatus.PAUSED,
+                detail = "recovery_required"))
+            val executorGate = blockSyncExecutor()
+            val requestGate = RequestGate()
+            val firstRequest = AtomicBoolean(true)
+            dav.onRequest = {
+                if (firstRequest.compareAndSet(true, false)) requestGate.blockOnce()
+            }
+            fun reserved() = synchronized(managerField("lock").get(SyncManager)) {
+                task.id in (managerField("recoveryTasks").get(SyncManager) as Set<*>)
+            }
+            try {
+                runBlocking {
+                    val first = launch(Dispatchers.Default) { SyncManager.getRecoveryItems(task.id) }
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (!reserved() && System.nanoTime() < deadline) delay(10)
+                    assertTrue(reserved())
+                    first.cancelAndJoin()
+                    assertFalse("Cancelled queued read should release its own reservation", reserved())
+
+                    val second = async(Dispatchers.Default) { SyncManager.getRecoveryItems(task.id) }
+                    val secondDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (!reserved() && System.nanoTime() < secondDeadline) delay(10)
+                    assertTrue(reserved())
+                    executorGate.release.countDown()
+                    assertTrue(requestGate.started.await(5, TimeUnit.SECONDS))
+                    assertTrue("Retired first read must leave the second read reserved", reserved())
+                    assertFalse(SyncManager.runManual(task.id, null) {})
+                    requestGate.release.countDown()
+                    assertTrue(second.await().isEmpty())
+                    assertFalse(reserved())
+                }
+            } finally {
+                executorGate.release.countDown()
+                requestGate.release.countDown()
+            }
+        }
+    }
+
+    @Test fun cancellingStartedReadInterruptsItsWorkerAndKeepsRecoveryRequired() {
+        SyncDavTestServer().use { dav ->
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString()), status = SyncStatus.PAUSED,
+                detail = "recovery_required"))
+            val callbackStarted = CountDownLatch(1)
+            val callbackRelease = CountDownLatch(1)
+            try {
+                runBlocking {
+                    val read = launch(Dispatchers.Default) {
+                        SyncManager.getRecoveryItems(task.id, onItems = {
+                            callbackStarted.countDown()
+                            callbackRelease.await(5, TimeUnit.SECONDS)
+                        })
+                    }
+                    assertTrue(callbackStarted.await(5, TimeUnit.SECONDS))
+                    read.cancelAndJoin()
+                    assertTrue("Cancelled read worker must release its reservation", awaitNoActiveRuns())
+                    assertEquals("recovery_required", record().detail)
+                }
+                assertTrue(dav.requests.isEmpty())
+            } finally {
+                callbackRelease.countDown()
+            }
         }
     }
 
@@ -666,6 +740,7 @@ class SyncManagerNotificationControlsTest {
         repository?.let { (databaseField.get(it) as SQLiteDatabase).close() }
         activeRuns().clear()
         (managerField("recoveryTasks").get(manager) as MutableSet<*>).clear()
+        (managerField("recoveryTaskOwners").get(manager) as MutableMap<*, *>).clear()
         @Suppress("UNCHECKED_CAST")
         (managerField("mutableRecords").get(manager) as MutableStateFlow<List<SyncRecord>>).value = emptyList()
         managerField("initialized").setBoolean(manager, false)

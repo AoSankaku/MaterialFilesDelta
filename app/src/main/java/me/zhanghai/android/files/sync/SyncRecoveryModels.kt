@@ -1,5 +1,7 @@
 package me.zhanghai.android.files.sync
 
+import java.io.IOException
+
 enum class SyncRecoveryKind { COPY, DELETE }
 
 /** Phase is diagnostic only; recovery always verifies the files that currently exist. */
@@ -83,3 +85,22 @@ data class SyncRecoveryComparison(
     val availableActions: Set<SyncRecoveryAction>,
     val removedArtifactRoles: Map<SyncRecoveryAction, Set<SyncRecoveryRole>> = emptyMap()
 )
+
+enum class SyncRecoveryStage { WAITING, DISCOVERING, COMPARING }
+
+/** Progress through metadata discovery or the explicit, content-hashing comparison step. */
+data class SyncRecoveryProgress(
+    val stage: SyncRecoveryStage,
+    val side: SyncSide? = null,
+    val relativePath: String? = null,
+    val discoveredEntries: Long = 0,
+    val checkedBytes: Long = 0,
+    val totalBytes: Long? = null
+)
+
+/** Keeps the exact side and directory visible when discovery could not finish. */
+class SyncRecoveryReadException(
+    val side: SyncSide,
+    val relativePath: String,
+    cause: Throwable
+) : IOException("Could not read sync recovery directory on $side: $relativePath", cause)

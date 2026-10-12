@@ -58,6 +58,20 @@ class SyncConflictUiTest {
 
     @After fun tearDown() { resetSyncManager(reopen = false) }
 
+    @Test fun recoveryFailureDetailsHideCompleteAuthenticationHeaders() {
+        val describe = SyncRecoveryFragment::class.java
+            .getDeclaredMethod("safeFailureDescription", Throwable::class.java)
+            .apply { isAccessible = true }
+        val detail = describe.invoke(SyncRecoveryFragment(), java.io.IOException(
+            "HTTP 401\nAuthorization: Bearer secret-access-value\n" +
+                "Cookie: session=private-cookie; remember=another-private-cookie\n" +
+                "password=private-password token=private-token"
+        )) as String
+        assertTrue(detail.contains("HTTP 401"))
+        for (secret in listOf("secret-access-value", "private-cookie", "another-private-cookie",
+            "private-password", "private-token")) assertFalse(detail.contains(secret))
+    }
+
     @Test fun currentConflictShowsBothVersionsAndRequiresAChoiceBeforePreview() {
         exerciseScreen { controller ->
             val activity = controller.get()
@@ -157,18 +171,33 @@ class SyncConflictUiTest {
         try {
             val activity = controller.get()
             activity.supportFragmentManager.executePendingTransactions()
-            val recoveryRows = activity.findViewById<ViewGroup>(R.id.recoveryRows)
+            val recoveryRows = activity.findViewById<ViewGroup>(R.id.recoveryScroll)
             await(condition = {
+                layout(activity.window.decorView)
                 recoveryRows.childCount == 1 &&
                     descendants(recoveryRows).filterIsInstance<TextView>().any {
-                        it.text.contains(digest("legacy staged text"))
+                        it.text.contains(activity.getString(R.string.sync_recovery_not_compared))
                     }
             }, failureDescription = {
                 val status = activity.findViewById<TextView>(R.id.statusText)?.text
                 val renderedRows = descendants(recoveryRows).filterIsInstance<TextView>()
                     .map { it.text.toString() }.toList().take(8)
-                "Recovery artifact hash did not render; status=$status, rows=${recoveryRows.childCount}, " +
+                "Recovery inventory row did not render; status=$status, rows=${recoveryRows.childCount}, " +
                     "rendered=$renderedRows, records=${SyncManager.records.value}"
+            })
+            assertFalse("inventory loading must not hash the 40 GB sync tree",
+                fixture.requests.any { it.method == "GET" })
+            val compare = descendants(recoveryRows).filterIsInstance<MaterialButton>().first {
+                it.id == R.id.compareButton
+            }
+            compare.performClick()
+            await(condition = {
+                descendants(recoveryRows).filterIsInstance<TextView>().any {
+                    it.text.contains(digest("legacy staged text"))
+                }
+            }, failureDescription = {
+                "Explicit comparison did not render the artifact hash; status=" +
+                    activity.findViewById<TextView>(R.id.progressText)?.text
             })
             val versionLabel = descendants(recoveryRows).filterIsInstance<TextView>()
                 .first { it.text.contains(digest("legacy staged text")) }
@@ -313,6 +342,170 @@ class SyncConflictUiTest {
         }
     }
 
+    @Test fun partialRecoveryRowsAndRemoteFolderFailureRemainVisible() {
+        val application = RuntimeEnvironment.getApplication()
+        val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+        val id = UUID.randomUUID().toString()
+        val fixture = SyncDavTestServer()
+        java.io.File(fixture.right, "blocked").mkdirs()
+        fixture.forbiddenPaths += "/right/blocked"
+        val task = SyncTask(id, "Partial recovery", fixture.leftPath.toUri().toString(),
+            fixture.rightPath.toUri().toString(), SyncMode.TWO_WAY)
+        val journal = SyncRecoveryJournal(
+            id = id, kind = SyncRecoveryKind.COPY, side = SyncSide.RIGHT,
+            relativePath = "blocked/original.txt", sourceSide = SyncSide.LEFT,
+            sourceRelativePath = "blocked/original.txt", sourceRootUri = task.leftUri,
+            targetRootUri = task.rightUri,
+            stageRelativePath = "blocked/.materialfiles-sync-$id.stage"
+        )
+        repository.insert(SyncRecord(task, status = SyncStatus.PAUSED, detail = "recovery_required"))
+        repository.saveRecoveryJournal(id, journal)
+        SyncManager.refresh()
+        val controller = Robolectric.buildActivity(
+            SyncRecoveryActivity::class.java, SyncRecoveryActivity.createIntent(application, id)
+        ).setup().visible()
+        try {
+            val activity = controller.get()
+            activity.supportFragmentManager.executePendingTransactions()
+            val rows = activity.findViewById<ViewGroup>(R.id.recoveryScroll)
+            await(condition = {
+                layout(activity.window.decorView)
+                rows.childCount == 1 &&
+                    activity.findViewById<TextView>(R.id.statusText)?.text ==
+                    activity.getString(R.string.sync_recovery_load_failed) &&
+                    activity.findViewById<TextView>(R.id.progressText)?.text?.contains("blocked") == true
+            }, failureDescription = {
+                "Partial recovery result was lost; rows=${rows.childCount}, status=" +
+                    activity.findViewById<TextView>(R.id.statusText)?.text + ", error=" +
+                    activity.findViewById<TextView>(R.id.progressText)?.text
+            })
+            assertTrue(descendants(rows).filterIsInstance<TextView>().any {
+                it.text.contains("original.txt")
+            })
+            assertEquals(View.VISIBLE, activity.findViewById<MaterialButton>(R.id.reloadButton).visibility)
+            assertEquals(View.GONE, activity.findViewById<MaterialButton>(R.id.syncNowButton).visibility)
+            assertEquals(0, fixture.requests.count { it.method == "GET" })
+        } finally {
+            controller.pause().stop().destroy()
+            repository.removeRecoveryJournal(id, journal.id)
+            repository.remove(id)
+            SyncManager.refresh()
+            fixture.close()
+        }
+    }
+
+    @Test fun mappedRecoveryComparisonFailureKeepsItsCompareDiagnostic() {
+        val application = RuntimeEnvironment.getApplication()
+        val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+        val id = UUID.randomUUID().toString()
+        val fixture = SyncDavTestServer()
+        java.io.File(fixture.right, ".materialfiles-sync-$id.stage").writeText("staged")
+        val task = SyncTask(id, "Compare failure", fixture.leftPath.toUri().toString(),
+            fixture.rightPath.toUri().toString(), SyncMode.TWO_WAY)
+        val journal = SyncRecoveryJournal(
+            id = id, kind = SyncRecoveryKind.COPY, side = SyncSide.RIGHT,
+            relativePath = "document.txt", sourceSide = SyncSide.LEFT,
+            sourceRelativePath = "document.txt", sourceRootUri = task.leftUri,
+            targetRootUri = task.rightUri,
+            stageRelativePath = ".materialfiles-sync-$id.stage"
+        )
+        repository.insert(SyncRecord(task, status = SyncStatus.PAUSED, detail = "recovery_required"))
+        repository.saveRecoveryJournal(id, journal)
+        SyncManager.refresh()
+        val controller = Robolectric.buildActivity(
+            SyncRecoveryActivity::class.java, SyncRecoveryActivity.createIntent(application, id)
+        ).setup().visible()
+        try {
+            val activity = controller.get()
+            activity.supportFragmentManager.executePendingTransactions()
+            val rows = activity.findViewById<ViewGroup>(R.id.recoveryScroll)
+            await(condition = {
+                layout(activity.window.decorView)
+                rows.childCount == 1 &&
+                    activity.findViewById<TextView>(R.id.statusText)?.text ==
+                    activity.getString(R.string.sync_recovery_intro) &&
+                    activity.findViewById<MaterialButton>(R.id.reloadButton)?.visibility == View.GONE
+            }, failureDescription = {
+                "Recovery inventory did not complete; rows=${rows.childCount}, status=" +
+                    activity.findViewById<TextView>(R.id.statusText)?.text
+            })
+            val compare = descendants(rows).filterIsInstance<MaterialButton>().first {
+                it.id == R.id.compareButton
+            }
+            fixture.forbiddenPaths += "/right"
+            compare.performClick()
+            await(condition = {
+                activity.findViewById<TextView>(R.id.statusText)?.text ==
+                    activity.getString(R.string.sync_recovery_compare_failed) &&
+                    activity.findViewById<MaterialButton>(R.id.reloadButton)?.visibility == View.VISIBLE
+            }, failureDescription = {
+                "Comparison failure was misreported; status=" +
+                    activity.findViewById<TextView>(R.id.statusText)?.text + ", detail=" +
+                    activity.findViewById<TextView>(R.id.progressText)?.text
+            })
+            assertFalse(activity.findViewById<TextView>(R.id.statusText)!!.text ==
+                activity.getString(R.string.sync_recovery_load_failed))
+        } finally {
+            controller.pause().stop().destroy()
+            repository.removeRecoveryJournal(id, journal.id)
+            repository.remove(id)
+            SyncManager.refresh()
+            fixture.close()
+        }
+    }
+
+    @Test fun successfulLegacyCompareKeepsReloadAvailableForIncompleteInventory() {
+        val application = RuntimeEnvironment.getApplication()
+        val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+        val id = UUID.randomUUID().toString()
+        val fixture = SyncDavTestServer()
+        val stage = java.io.File(fixture.left, ".materialfiles-sync-$id.stage")
+            .apply { writeText("legacy stage") }
+        java.io.File(fixture.right, "blocked").mkdirs()
+        fixture.forbiddenPaths += "/right/blocked"
+        val task = SyncTask(id, "Partial legacy recovery", fixture.leftPath.toUri().toString(),
+            fixture.rightPath.toUri().toString(), SyncMode.TWO_WAY)
+        repository.insert(SyncRecord(task, status = SyncStatus.PAUSED, detail = "recovery_required"))
+        SyncManager.refresh()
+        val controller = Robolectric.buildActivity(
+            SyncRecoveryActivity::class.java, SyncRecoveryActivity.createIntent(application, id)
+        ).setup().visible()
+        try {
+            val activity = controller.get()
+            activity.supportFragmentManager.executePendingTransactions()
+            val rows = activity.findViewById<ViewGroup>(R.id.recoveryScroll)
+            await(condition = {
+                layout(activity.window.decorView)
+                rows.childCount == 1 &&
+                    activity.findViewById<TextView>(R.id.statusText)?.text ==
+                    activity.getString(R.string.sync_recovery_load_failed)
+            }, failureDescription = {
+                "Expected partial legacy inventory; rows=${rows.childCount}, status=" +
+                    activity.findViewById<TextView>(R.id.statusText)?.text
+            })
+            descendants(rows).filterIsInstance<MaterialButton>().first {
+                it.id == R.id.compareButton
+            }.performClick()
+            await(condition = {
+                descendants(rows).filterIsInstance<TextView>().any { it.text.contains(digest("legacy stage")) } &&
+                    activity.findViewById<TextView>(R.id.statusText)?.text ==
+                    activity.getString(R.string.sync_recovery_inventory_incomplete)
+            }, failureDescription = {
+                "Legacy comparison did not retain incomplete-inventory state; status=" +
+                    activity.findViewById<TextView>(R.id.statusText)?.text + ", detail=" +
+                    activity.findViewById<TextView>(R.id.progressText)?.text
+            })
+            assertEquals(View.VISIBLE, activity.findViewById<MaterialButton>(R.id.reloadButton).visibility)
+            assertEquals(View.GONE, activity.findViewById<MaterialButton>(R.id.syncNowButton).visibility)
+            assertTrue(stage.exists())
+        } finally {
+            controller.pause().stop().destroy()
+            repository.remove(id)
+            SyncManager.refresh()
+            fixture.close()
+        }
+    }
+
     @Test @Config(qualifiers = "ja") fun japaneseScreenSupportsMirrorAndRetainsChoicesAcrossRotation() {
         exerciseScreen { controller ->
             var activity = controller.get()
@@ -422,4 +615,5 @@ class SyncConflictUiTest {
 
     private fun digest(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray()).joinToString("") { "%02x".format(it.toInt() and 255) }
+
 }

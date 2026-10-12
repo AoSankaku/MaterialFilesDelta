@@ -92,6 +92,148 @@ class SyncRecoveryEngineTest {
     }
 
     @Test
+    fun discoveryEmitsPartialRowsBeforeDirectoryFailureAndDoesNotDownloadFileContents() {
+        val fixture = SyncDavTestServer()
+        try {
+            val stageName = ".materialfiles-sync-${UUID.randomUUID()}.stage"
+            fixture.left.resolve(stageName).writeText("staged")
+            fixture.left.resolve("large.bin").writeBytes(ByteArray(1024 * 1024))
+            fixture.left.resolve("slow").mkdir()
+            fixture.forbiddenPaths += "/left/slow"
+            val snapshots = mutableListOf<List<SyncRecoveryItem>>()
+            val failure = assertThrows(SyncRecoveryReadException::class.java) {
+                SyncRecoveryEngine.discover(task(fixture), emptyList(), onItems = { snapshots += it })
+            }
+
+            assertEquals(SyncSide.LEFT, failure.side)
+            assertEquals("slow", failure.relativePath)
+            assertTrue(snapshots.any { items -> items.any { it.stageRelativePath == stageName } })
+            assertTrue(fixture.requests.none { it.method == "GET" })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun discoveryKeepsLeftRecoveryRowsWhenRightRootCannotBeReached() {
+        val fixture = SyncDavTestServer()
+        try {
+            val stageName = ".materialfiles-sync-${UUID.randomUUID()}.stage"
+            fixture.left.resolve(stageName).writeText("local staged copy")
+            fixture.forbiddenPaths += "/right"
+            val snapshots = mutableListOf<List<SyncRecoveryItem>>()
+
+            val failure = assertThrows(SyncRecoveryReadException::class.java) {
+                SyncRecoveryEngine.discover(task(fixture), emptyList(), onItems = { snapshots += it })
+            }
+
+            assertEquals(SyncSide.RIGHT, failure.side)
+            assertTrue(snapshots.any { items -> items.any { it.stageRelativePath == stageName } })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun discoveryReadsRightRecoveryRowsBeforeReturningLeftRootFailure() {
+        val fixture = SyncDavTestServer()
+        try {
+            val stageName = ".materialfiles-sync-${UUID.randomUUID()}.stage"
+            fixture.right.resolve(stageName).writeText("right staged copy")
+            fixture.forbiddenPaths += "/left"
+            val snapshots = mutableListOf<List<SyncRecoveryItem>>()
+
+            val failure = assertThrows(SyncRecoveryReadException::class.java) {
+                SyncRecoveryEngine.discover(task(fixture), emptyList(), onItems = { snapshots += it })
+            }
+
+            assertEquals(SyncSide.LEFT, failure.side)
+            assertEquals("", failure.relativePath)
+            assertTrue(snapshots.any { items ->
+                items.any { it.side == SyncSide.RIGHT && it.stageRelativePath == stageName }
+            })
+            assertTrue(fixture.requests.none { it.method == "GET" })
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun refreshItemReadsOnlyTheArtifactParentAndRebuildsCandidateNames() {
+        val fixture = SyncDavTestServer()
+        try {
+            val token = UUID.randomUUID().toString()
+            val parent = "parent"
+            val stage = "$parent/.materialfiles-sync-$token.stage"
+            fixture.left.resolve(parent).mkdir()
+            fixture.left.resolve(stage).writeText("staged")
+            fixture.left.resolve(parent).resolve("item.txt").writeText("target")
+            fixture.forbiddenPaths += "/right"
+            val task = task(fixture)
+            val item = SyncRecoveryItem("legacy:LEFT:$parent:$token", SyncSide.LEFT, parent, null, stage, null,
+                null, listOf("$parent/item.txt"))
+
+            val refreshed = SyncRecoveryEngine.refreshItem(task, item, emptyList(), emptyMap())
+            val comparison = SyncRecoveryEngine.compare(task, refreshed, null, callbacks())
+
+            assertEquals(listOf("$parent/item.txt"), refreshed.candidateTargetPaths)
+            assertEquals(SyncRecoveryVersionState.PRESENT,
+                comparison.versions.single { it.role == SyncRecoveryRole.STAGE }.state)
+            assertTrue(comparison.availableActions.isEmpty())
+            assertTrue(fixture.requests.none { it.path.startsWith("/right") })
+            assertTrue(fixture.requests.any { it.path == "/left/parent" && it.method == "PROPFIND" })
+
+            val beforeMutations = fixture.requests.count {
+                it.method == "PUT" || it.method == "MOVE" || it.method == "DELETE"
+            }
+            assertEquals("staged", fixture.left.resolve(stage).readText())
+            assertEquals("target", fixture.left.resolve(parent).resolve("item.txt").readText())
+            val refreshFailure = assertThrows(SyncRecoveryReadException::class.java) {
+                SyncRecoveryEngine.refreshItem(task, item, emptyList(), emptyMap(),
+                    targetRelativePath = "$parent/item.txt")
+            }
+            val compareFailure = assertThrows(SyncRecoveryReadException::class.java) {
+                SyncRecoveryEngine.compare(task, refreshed, "$parent/item.txt", callbacks())
+            }
+
+            assertEquals(SyncSide.RIGHT, refreshFailure.side)
+            assertEquals(SyncSide.RIGHT, compareFailure.side)
+            assertEquals(beforeMutations, fixture.requests.count {
+                it.method == "PUT" || it.method == "MOVE" || it.method == "DELETE"
+            })
+            assertEquals("staged", fixture.left.resolve(stage).readText())
+            assertEquals("target", fixture.left.resolve(parent).resolve("item.txt").readText())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun compareReportsCurrentFileAndBytesWhileHashing() {
+        val fixture = SyncDavTestServer()
+        try {
+            val content = ByteArray(1024 * 1024) { (it % 251).toByte() }
+            val stageName = ".materialfiles-sync-${UUID.randomUUID()}.stage"
+            fixture.left.resolve(stageName).writeBytes(content)
+            val task = task(fixture)
+            val item = SyncRecoveryEngine.discover(task, emptyList()).single()
+            val progress = mutableListOf<SyncRecoveryProgress>()
+
+            SyncRecoveryEngine.compare(task, item, "restored.bin", callbacks(), onProgress = { progress += it })
+
+            val stageChecks = progress.filter {
+                it.stage == SyncRecoveryStage.COMPARING && it.side == SyncSide.LEFT &&
+                    it.relativePath == stageName
+            }
+            assertTrue(stageChecks.isNotEmpty())
+            assertEquals(content.size.toLong(), stageChecks.maxOf { it.checkedBytes })
+            assertEquals(content.size.toLong(), stageChecks.last().totalBytes)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun changedLegacyStageInvalidatesPinnedComparisonBeforeAnyMutation() {
         val fixture = SyncDavTestServer()
         try {

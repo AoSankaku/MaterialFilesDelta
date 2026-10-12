@@ -4,10 +4,18 @@ When a task shows **Recovery needed**, open its details and select **Recover
 files**. Sync now and Resume also open recovery while the task needs attention.
 Keep both roots accessible, including the SD card and remote connection.
 
-Each item compares the current original, source, stage and backup. The screen
+The screen lists recovery items as they are found. Listing reads folder metadata
+without downloading file contents or computing hashes. It shows the current side,
+folder and number of entries searched. A failed or cancelled search retains items
+already found and displays the failing side, path and reason; it does not mark the
+inventory complete or resume sync.
+
+Select **Compare and calculate SHA-256** on an item to compare the current original,
+source, stage and backup. The screen
 shows which side each version belongs to, its path, type, size and freshly
 computed SHA-256. Missing versions and unreadable versions have separate states.
-Hashes come from complete reads without the normal scan cache. Directory hashes
+Comparison shows the current file and bytes checked, and can be cancelled while
+it is reading. Hashes come from complete reads without the normal scan cache. Directory hashes
 cover their contents and names. A comparison can therefore take time for large
 files or remote folders.
 
@@ -21,6 +29,9 @@ not be recorded. Stage and backup hashes and previews are still available.
 Choose a candidate or enter the original filename in the same folder before
 selecting an action. The app does not guess an association from similar names
 or file sizes. Choosing a preview type does not associate a filename.
+An unmapped legacy stage/backup can be compared and previewed on its own side
+even when the other side is unavailable. Mapping a target and applying changes
+still validates both roots and rechecks all approved versions.
 
 Available actions depend on the actual versions:
 

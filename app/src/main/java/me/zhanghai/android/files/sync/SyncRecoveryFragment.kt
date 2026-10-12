@@ -22,6 +22,10 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.ByteArrayOutputStream
 import java.net.URI
@@ -77,6 +81,9 @@ class SyncRecoveryFragment : Fragment() {
 
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
+        binding.recoveryScroll.layoutManager = LinearLayoutManager(requireContext())
+        binding.recoveryScroll.adapter = RecoveryRowsAdapter()
+        binding.cancelReadButton.setOnClickListener { model.cancelRead() }
         binding.syncNowButton.setOnClickListener {
             if (SyncManager.notificationsAllowed(requireContext())) startSyncNow()
             else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -112,29 +119,126 @@ class SyncRecoveryFragment : Fragment() {
         binding.loadingProgress.isVisible = state.loading || state.busyItemId != null || previewBusy
         binding.statusText.setText(when {
             previewBusy -> R.string.sync_recovery_preview_loading
+            state.loading && state.comparing ->
+                R.string.sync_recovery_comparing
             state.loading -> R.string.sync_recovery_loading
+            state.failed && state.comparing ->
+                R.string.sync_recovery_compare_failed
             state.failed -> R.string.sync_recovery_load_failed
-            state.rows.isEmpty() -> R.string.sync_recovery_empty
+            state.cancelled && state.comparing ->
+                R.string.sync_recovery_compare_cancelled
+            state.cancelled -> R.string.sync_recovery_read_cancelled
+            !state.inventoryComplete && !state.loading && !state.failed && !state.cancelled &&
+                state.busyItemId == null && state.rows.isNotEmpty() ->
+                R.string.sync_recovery_inventory_incomplete
+            state.inventoryComplete && state.rows.isEmpty() -> R.string.sync_recovery_empty
             else -> R.string.sync_recovery_intro
         })
-        binding.recoveryScroll.isVisible = state.rows.isNotEmpty() && !state.failed
-        binding.recoveryRows.removeAllViews()
-        state.rows.forEach { row ->
-            val item = SyncRecoveryItemBinding.inflate(layoutInflater, binding.recoveryRows, false)
-            bindRow(item, row, busy)
-            binding.recoveryRows.addView(item.root)
+        binding.progressText.text = progressDescription(state)
+        binding.progressText.isVisible = state.loading || state.failed || state.cancelled
+        binding.recoveryScroll.isVisible = state.rows.isNotEmpty()
+        (binding.recoveryScroll.adapter as? RecoveryRowsAdapter)?.let { adapter ->
+            adapter.setGlobalBusy(busy)
+            adapter.submitList(state.rows)
         }
-        binding.syncNowButton.isVisible = state.rows.isEmpty() && !state.loading && !state.failed
+        binding.syncNowButton.isVisible = state.inventoryComplete && state.rows.isEmpty()
         binding.syncNowButton.isEnabled = !busy
-        binding.reloadButton.isVisible = state.failed
+        binding.reloadButton.isVisible = state.failed || state.cancelled ||
+            (!state.inventoryComplete && !state.loading && state.busyItemId == null)
         binding.reloadButton.isEnabled = !busy
         binding.reloadButton.setOnClickListener { model.load(taskId, force = true) }
+        binding.cancelReadButton.isVisible = state.loading && state.busyItemId == null && !previewBusy
+        binding.cancelReadButton.isEnabled = state.loading && state.busyItemId == null
         if (state.notice != null && state.notice != lastNotice) {
             showToast(if (state.notice == SyncRecoveryNotice.APPLIED) R.string.sync_recovery_applied
                 else R.string.sync_recovery_apply_failed)
             model.consumeNotice()
         }
         lastNotice = state.notice
+    }
+
+    private fun progressDescription(state: SyncRecoveryUiState): String {
+        val progress = state.progress
+        val readError = generateSequence(state.failure) { it.cause }
+            .filterIsInstance<SyncRecoveryReadException>().firstOrNull()
+        if (state.failure != null) {
+            val side = readError?.side ?: progress?.side
+            val path = readError?.relativePath ?: progress?.relativePath
+            val detail = safeFailureDescription(state.failure)
+            return if (side != null || !path.isNullOrBlank()) {
+                getString(
+                    R.string.sync_recovery_error_location,
+                    side?.let(::sideName) ?: getString(R.string.sync_recovery_unknown_side),
+                    when {
+                        readError != null && readError.relativePath.isBlank() ->
+                            getString(R.string.sync_root_folder)
+                        path.isNullOrBlank() -> getString(R.string.sync_recovery_unknown_path)
+                        else -> path
+                    },
+                    detail
+                )
+            } else {
+                getString(R.string.sync_recovery_error_detail, detail)
+            }
+        }
+        if (state.cancelled) {
+            if (state.comparing) {
+                return getString(R.string.sync_recovery_compare_cancelled_detail)
+            }
+            val discovered = progress?.takeIf { it.stage == SyncRecoveryStage.DISCOVERING }
+                ?.discoveredEntries ?: state.rows.size.toLong()
+            return getString(R.string.sync_recovery_cancelled_partial, discovered)
+        }
+        if (!state.loading || progress == null) return ""
+        val location = buildString {
+            progress.side?.let {
+                append('\n')
+                append(getString(R.string.sync_recovery_progress_side, sideName(it)))
+            }
+            progress.relativePath?.takeIf { it.isNotBlank() }?.let {
+                append('\n')
+                append(getString(R.string.sync_recovery_progress_path, it))
+            }
+        }
+        return when (progress.stage) {
+            SyncRecoveryStage.WAITING -> getString(R.string.sync_recovery_waiting) + location
+            SyncRecoveryStage.DISCOVERING -> getString(
+                R.string.sync_recovery_discovering, progress.discoveredEntries
+            ) + location
+            SyncRecoveryStage.COMPARING -> {
+                val byteProgress = progress.totalBytes?.takeIf { it > 0 }?.let {
+                    getString(
+                        R.string.sync_recovery_checked_bytes,
+                        android.text.format.Formatter.formatFileSize(requireContext(), progress.checkedBytes),
+                        android.text.format.Formatter.formatFileSize(requireContext(), it)
+                    )
+                }
+                (byteProgress ?: getString(R.string.sync_recovery_comparing)) + location
+            }
+        }
+    }
+
+    private fun safeFailureDescription(failure: Throwable): String {
+        var cause = failure
+        while (cause.cause != null && cause is SyncRecoveryReadException) cause = cause.cause!!
+        val message = cause.message.orEmpty()
+            .replace(Regex("(?i)\\b(?:https?|webdavs?|davs?|sftp)://[^\\s<>\\\"]+")) {
+                getString(R.string.sync_recovery_hidden_server_address)
+            }
+            .replace(Regex("(?i)\\b(authorization|cookie)\\s*(?:=|:)\\s*[^\\r\\n]*")) {
+                "${it.groupValues[1]}=[hidden]"
+            }
+            .replace(Regex("(?i)\\b(password|token)(?:=|:)\\s*[^\\s,;]+")) {
+                "${it.groupValues[1]}=[hidden]"
+            }
+            .take(MAX_ERROR_DETAIL_CHARS)
+        val type = cause.javaClass.simpleName.takeIf { it.isNotBlank() }
+        return when {
+            message.isBlank() && type != null -> type
+            message.isBlank() -> getString(R.string.sync_recovery_unknown_error)
+            type == null || message.startsWith("$type:") -> message
+            else -> "$type: $message"
+        }
     }
 
     private fun bindRow(views: SyncRecoveryItemBinding, row: SyncRecoveryRowState, busy: Boolean) {
@@ -170,17 +274,15 @@ class SyncRecoveryFragment : Fragment() {
         views.phaseText.text = item.journal?.let {
             getString(R.string.sync_recovery_phase, phaseName(it.phase))
         }.orEmpty()
-        views.mapButton.isVisible = targetPath == null || row.compareFailed
+        views.compareButton.isEnabled = !busy
+        views.compareButton.setText(
+            if (comparison == null) R.string.sync_recovery_compare else R.string.sync_recovery_compare_again
+        )
+        views.compareButton.setOnClickListener { model.compare(taskId, item.id) }
+        views.mapButton.isVisible = targetPath == null && comparison != null
         views.mapButton.isEnabled = !busy
-        if (item.targetRelativePath != null) {
-            views.mapButton.setText(R.string.sync_recovery_retry_compare)
-            views.mapButton.setOnClickListener {
-                model.mapTarget(taskId, item.id, item.targetRelativePath)
-            }
-        } else {
-            views.mapButton.setText(R.string.sync_recovery_choose_name)
-            views.mapButton.setOnClickListener { chooseTarget(item) }
-        }
+        views.mapButton.setText(R.string.sync_recovery_choose_name)
+        views.mapButton.setOnClickListener { chooseTarget(item) }
         views.versionsText.text = renderVersions(item, comparison)
         views.previews.removeAllViews()
         comparison?.versions.orEmpty().filter {
@@ -226,6 +328,7 @@ class SyncRecoveryFragment : Fragment() {
     }
 
     private fun renderVersions(item: SyncRecoveryItem, comparison: SyncRecoveryComparison?): String {
+        if (comparison == null) return getString(R.string.sync_recovery_not_compared)
         val byRole = comparison?.versions.orEmpty().associateBy { it.role }
         val roles = listOf(
             SyncRecoveryRole.SOURCE, SyncRecoveryRole.TARGET,
@@ -645,6 +748,38 @@ class SyncRecoveryFragment : Fragment() {
         else R.string.sync_recovery_kind_copy
     )
 
+    private inner class RecoveryRowsAdapter : ListAdapter<SyncRecoveryRowState, RecoveryRowViewHolder>(
+        RecoveryRowDiff
+    ) {
+        private var globalBusy = false
+
+        fun setGlobalBusy(busy: Boolean) {
+            if (globalBusy == busy) return
+            globalBusy = busy
+            if (itemCount > 0) notifyItemRangeChanged(0, itemCount)
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecoveryRowViewHolder =
+            RecoveryRowViewHolder(SyncRecoveryItemBinding.inflate(
+                LayoutInflater.from(parent.context), parent, false
+            ))
+
+        override fun onBindViewHolder(holder: RecoveryRowViewHolder, position: Int) {
+            bindRow(holder.binding, getItem(position), globalBusy)
+        }
+    }
+
+    private class RecoveryRowViewHolder(val binding: SyncRecoveryItemBinding) :
+        RecyclerView.ViewHolder(binding.root)
+
+    private object RecoveryRowDiff : DiffUtil.ItemCallback<SyncRecoveryRowState>() {
+        override fun areItemsTheSame(oldItem: SyncRecoveryRowState, newItem: SyncRecoveryRowState) =
+            oldItem.item.id == newItem.item.id
+
+        override fun areContentsTheSame(oldItem: SyncRecoveryRowState, newItem: SyncRecoveryRowState) =
+            oldItem == newItem
+    }
+
     private sealed interface PreviewResult {
         data class Text(val value: String, val truncated: Boolean) : PreviewResult
         data class Media(val status: SyncMediaInspectionStatus) : PreviewResult
@@ -713,6 +848,7 @@ class SyncRecoveryFragment : Fragment() {
 
     companion object {
         private const val MAX_TEXT_PREVIEW_BYTES = 64 * 1024
+        private const val MAX_ERROR_DETAIL_CHARS = 180
 
         fun newInstance(taskId: String) = SyncRecoveryFragment().apply {
             arguments = Bundle().apply { putString(SyncTaskActivity.EXTRA_TASK_ID, taskId) }

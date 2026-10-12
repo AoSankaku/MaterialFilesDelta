@@ -36,8 +36,8 @@ internal object SyncRecoveryEngine {
         val children: Map<String, Child>
     )
     private data class RootInventory(
-        val attributes: Map<String, BasicFileAttributes>,
-        val children: Map<String, Set<String>>
+        val attributes: MutableMap<String, BasicFileAttributes>,
+        val children: MutableMap<String, Set<String>>
     )
     private data class ArtifactGroup(
         val token: String?,
@@ -56,73 +56,176 @@ internal object SyncRecoveryEngine {
         task: SyncTask,
         journals: List<SyncRecoveryJournal>,
         baseline: Map<String, SyncEntry> = emptyMap(),
-        callbacks: SyncCallbacks = RecoveryCallbacks
+        callbacks: SyncCallbacks = RecoveryCallbacks,
+        onItems: (List<SyncRecoveryItem>) -> Unit = {},
+        onProgress: (SyncRecoveryProgress) -> Unit = {}
     ): List<SyncRecoveryItem> {
-        val roots = roots(task)
+        callbacks.checkCancelled()
+        onProgress(SyncRecoveryProgress(SyncRecoveryStage.WAITING))
+        val rawRoots = rawRoots(task)
+        journals.forEach { validateJournalTaskBinding(it, rawRoots) }
+        if (SyncRunner.rootsOverlap(rawRoots.left, rawRoots.right)) throw IOException("Sync roots overlap")
+
         val inventories = mapOf(
-            SyncSide.LEFT to walkMetadata(roots.left, callbacks),
-            SyncSide.RIGHT to walkMetadata(roots.right, callbacks)
+            SyncSide.LEFT to RootInventory(LinkedHashMap(), linkedMapOf("" to emptySet())),
+            SyncSide.RIGHT to RootInventory(LinkedHashMap(), linkedMapOf("" to emptySet()))
         )
+        val artifacts = LinkedHashMap<String, ArtifactGroup>()
+
+        fun publishItems(): List<SyncRecoveryItem> {
+            val remainingArtifacts = artifacts.values.toMutableList()
+            val result = LinkedHashMap<String, SyncRecoveryItem>()
+
+            for (journal in journals) {
+                callbacks.checkCancelled()
+                val parent = parentPath(journal.relativePath)
+                val recordedArtifactPaths = listOfNotNull(
+                    journal.stageRelativePath,
+                    journal.backupRelativePath,
+                    journal.cleanupRelativePath,
+                    journal.cleanupCaptureRelativePath
+                ).toSet()
+                val matching = remainingArtifacts.firstOrNull {
+                    val stageCompatible = journal.stageRelativePath == null || it.stage == null ||
+                        it.stage == journal.stageRelativePath
+                    val backupCompatible = journal.backupRelativePath == null || it.backup == null ||
+                        it.backup == journal.backupRelativePath
+                    val sameRecordedArtifact = (journal.stageRelativePath != null &&
+                        it.stage == journal.stageRelativePath) || (journal.backupRelativePath != null &&
+                        it.backup == journal.backupRelativePath)
+                    it.side == journal.side && it.parent == parent && stageCompatible && backupCompatible &&
+                        (sameRecordedArtifact || it.token == journal.id && it.stage == null && it.backup == null)
+                }
+                // A cleanup capture has its own UUID. Claim every exact path recorded by this journal,
+                // rather than leaving the capture as a second, unmapped legacy recovery row.
+                remainingArtifacts.removeAll { artifact ->
+                    artifact.side == journal.side && artifact.parent == parent &&
+                        (artifact.stage in recordedArtifactPaths || artifact.backup in recordedArtifactPaths ||
+                            artifact.unknown in recordedArtifactPaths) || artifact == matching
+                }
+                result[journal.id] = SyncRecoveryItem(
+                    id = journal.id,
+                    side = journal.side,
+                    parentRelativePath = parent,
+                    targetRelativePath = journal.relativePath,
+                    stageRelativePath = journal.stageRelativePath ?: matching?.stage,
+                    backupRelativePath = journal.backupRelativePath ?: matching?.backup,
+                    journal = journal,
+                    candidateTargetPaths = candidates(parent, inventories, baseline)
+                )
+            }
+
+            for (artifact in remainingArtifacts) {
+                callbacks.checkCancelled()
+                val path = artifact.unknown
+                val id = artifact.token?.let { "legacy:${artifact.side}:${artifact.parent}:$it" }
+                    ?: "legacy-unknown:${artifact.side}:${path.orEmpty()}"
+                result[id] = SyncRecoveryItem(
+                    id = id,
+                    side = artifact.side,
+                    parentRelativePath = artifact.parent,
+                    targetRelativePath = null,
+                    stageRelativePath = artifact.stage ?: path,
+                    backupRelativePath = artifact.backup,
+                    journal = null,
+                    candidateTargetPaths = candidates(artifact.parent, inventories, baseline)
+                )
+            }
+            val snapshot = result.values.sortedWith(
+                compareBy<SyncRecoveryItem>({ it.side.name }, { it.parentRelativePath }, { it.id })
+            )
+            onItems(snapshot)
+            return snapshot
+        }
+
+        // Durable rows can be rendered before any provider-backed root validation or listing.
+        publishItems()
+        val validatedRoots = mutableMapOf<SyncSide, Path>()
+        var firstFailure: Exception? = null
+        for (side in listOf(SyncSide.LEFT, SyncSide.RIGHT)) {
+            // Continue metadata-only inspection on the other side after one provider fails. A
+            // partial snapshot remains visible, but the recorded failure still prevents success.
+            try {
+                val root = discoveryRoot(side, rawRoots.get(side), callbacks, onProgress)
+                validatedRoots[side] = root
+                walkMetadata(root, side, inventories.getValue(side), callbacks,
+                    onProgress = { relativePath, visited ->
+                        onProgress(SyncRecoveryProgress(SyncRecoveryStage.DISCOVERING, side, relativePath,
+                            discoveredEntries = visited))
+                    },
+                    onDirectory = { relativePath, listing ->
+                        for (artifact in discoverArtifactsInDirectory(side, relativePath, listing)) {
+                            val key = artifactKey(artifact)
+                            artifacts[key] = artifacts[key]?.let { mergeArtifacts(it, artifact) } ?: artifact
+                        }
+                        if (journals.any { parentPath(it.relativePath) == relativePath } ||
+                            artifacts.values.any { it.parent == relativePath }
+                        ) publishItems()
+                    })
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: InterruptedIOException) {
+                throw exception
+            } catch (exception: Exception) {
+                if (firstFailure == null) firstFailure = exception
+            }
+        }
+        firstFailure?.let { throw it }
+        val roots = Roots(validatedRoots.getValue(SyncSide.LEFT), validatedRoots.getValue(SyncSide.RIGHT))
+        if (SyncRunner.rootsOverlap(roots.left, roots.right)) throw IOException("Sync roots overlap")
         journals.forEach { validateJournalBinding(it, roots) }
-        val artifacts = discoverArtifacts(inventories)
-        val result = LinkedHashMap<String, SyncRecoveryItem>()
+        return publishItems()
+    }
 
-        for (journal in journals) {
-            val parent = parentPath(journal.relativePath)
-            val recordedArtifactPaths = listOfNotNull(
-                journal.stageRelativePath,
-                journal.backupRelativePath,
-                journal.cleanupRelativePath,
-                journal.cleanupCaptureRelativePath
-            ).toSet()
-            val matching = artifacts.firstOrNull {
-                val stageCompatible = journal.stageRelativePath == null || it.stage == null ||
-                    it.stage == journal.stageRelativePath
-                val backupCompatible = journal.backupRelativePath == null || it.backup == null ||
-                    it.backup == journal.backupRelativePath
-                val sameRecordedArtifact = (journal.stageRelativePath != null &&
-                    it.stage == journal.stageRelativePath) || (journal.backupRelativePath != null &&
-                    it.backup == journal.backupRelativePath)
-                it.side == journal.side && it.parent == parent && stageCompatible && backupCompatible &&
-                    (sameRecordedArtifact || it.token == journal.id && it.stage == null && it.backup == null)
-            }
-            // A cleanup capture has its own UUID. Claim every exact path recorded by this journal,
-            // rather than leaving the capture as a second, unmapped legacy recovery row.
-            artifacts.removeAll { artifact ->
-                artifact.side == journal.side && artifact.parent == parent &&
-                    (artifact.stage in recordedArtifactPaths || artifact.backup in recordedArtifactPaths ||
-                        artifact.unknown in recordedArtifactPaths) || artifact == matching
-            }
-            val candidatePaths = candidates(parent, inventories, baseline)
-            result[journal.id] = SyncRecoveryItem(
-                id = journal.id,
-                side = journal.side,
-                parentRelativePath = parent,
-                targetRelativePath = journal.relativePath,
-                stageRelativePath = journal.stageRelativePath ?: matching?.stage,
-                backupRelativePath = journal.backupRelativePath ?: matching?.backup,
-                journal = journal,
-                candidateTargetPaths = candidatePaths
-            )
+    /** Rebuild one row from the current journal and just its artifact parent directories. */
+    internal fun refreshItem(
+        task: SyncTask,
+        item: SyncRecoveryItem,
+        journals: List<SyncRecoveryJournal>,
+        baseline: Map<String, SyncEntry>,
+        callbacks: SyncCallbacks = RecoveryCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit = {},
+        targetRelativePath: String? = null
+    ): SyncRecoveryItem {
+        callbacks.checkCancelled()
+        onProgress(SyncRecoveryProgress(SyncRecoveryStage.WAITING, item.side, item.parentRelativePath))
+        val mapped = item.journal != null || targetRelativePath != null
+        val roots = if (mapped) roots(task, callbacks, onProgress) else
+            rootsForReadOnlyArtifact(task, item.side, callbacks, onProgress)
+        val inventories = mapOf(
+            SyncSide.LEFT to RootInventory(LinkedHashMap(), linkedMapOf("" to emptySet())),
+            SyncSide.RIGHT to RootInventory(LinkedHashMap(), linkedMapOf("" to emptySet()))
+        )
+        // Candidate discovery reads only the two selected parent directories. A missing sibling
+        // directory is valid; other I/O failures are kept visible with their side and path.
+        for (side in if (mapped) listOf(SyncSide.LEFT, SyncSide.RIGHT) else listOf(item.side)) {
+            readParentInventory(roots.get(side), side, item.parentRelativePath, inventories.getValue(side),
+                callbacks, onProgress, allowMissing = true)
         }
-
-        for (artifact in artifacts) {
-            val candidates = candidates(artifact.parent, inventories, baseline)
-            val path = artifact.unknown
-            val id = artifact.token?.let { "legacy:${artifact.side}:${artifact.parent}:$it" }
-                ?: "legacy-unknown:${artifact.side}:${path.orEmpty()}"
-            result[id] = SyncRecoveryItem(
-                id = id,
-                side = artifact.side,
-                parentRelativePath = artifact.parent,
-                targetRelativePath = null,
-                stageRelativePath = artifact.stage ?: path,
-                backupRelativePath = artifact.backup,
-                journal = null,
-                candidateTargetPaths = candidates
-            )
+        val current = if (item.journal != null) {
+            val journal = journals.singleOrNull { it.id == item.id }
+                ?: throw IOException("Recovery journal is no longer available")
+            if (journal != item.journal) throw IOException("Recovery journal changed")
+            validateJournalBinding(journal, roots)
+            val artifacts = discoverArtifactsInInventory(journal.side, item.parentRelativePath,
+                inventories.getValue(journal.side))
+            val matching = matchingJournalArtifact(journal, artifacts)
+            journalItem(journal, matching, inventories, baseline)
+        } else {
+            if (journals.any { it.id == item.id }) throw IOException("Recovery item is not a legacy artifact")
+            val artifacts = discoverArtifactsInInventory(item.side, item.parentRelativePath,
+                inventories.getValue(item.side))
+            val matching = artifacts.singleOrNull { artifactId(it) == item.id }
+                ?: throw IOException("Recovery artifact is no longer available")
+            legacyItem(matching, inventories, baseline)
         }
-        return result.values.sortedWith(compareBy<SyncRecoveryItem>({ it.side.name }, { it.parentRelativePath }, { it.id }))
+        if (item.id != current.id || item.side != current.side ||
+            item.parentRelativePath != current.parentRelativePath || item.targetRelativePath != current.targetRelativePath ||
+            item.journal != current.journal ||
+            (item.stageRelativePath != null && item.stageRelativePath != current.stageRelativePath) ||
+            (item.backupRelativePath != null && item.backupRelativePath != current.backupRelativePath)
+        ) throw IOException("Recovery item changed")
+        return current
     }
 
     fun compare(
@@ -136,11 +239,24 @@ internal object SyncRecoveryEngine {
         item: SyncRecoveryItem,
         targetRelativePath: String?,
         callbacks: SyncCallbacks
+    ): SyncRecoveryComparison = compare(task, item, targetRelativePath, callbacks) { }
+
+    internal fun compare(
+        task: SyncTask,
+        item: SyncRecoveryItem,
+        targetRelativePath: String?,
+        callbacks: SyncCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit
     ): SyncRecoveryComparison {
         callbacks.checkCancelled()
-        val roots = roots(task)
-        item.journal?.let { validateJournalBinding(it, roots) }
+        onProgress(SyncRecoveryProgress(SyncRecoveryStage.WAITING, item.side, item.parentRelativePath))
         val target = resolveTarget(item, targetRelativePath)
+        val roots = if (target == null && item.journal == null) {
+            rootsForReadOnlyArtifact(task, item.side, callbacks, onProgress)
+        } else {
+            roots(task, callbacks, onProgress)
+        }
+        item.journal?.let { validateJournalBinding(it, roots) }
         val sourceSide = item.journal?.sourceSide ?: roots.other(item.side)
         val sourceRelativePath = item.journal?.sourceRelativePath ?: target
         val versions = mutableListOf<SyncRecoveryVersion>()
@@ -149,7 +265,20 @@ internal object SyncRecoveryEngine {
         fun add(role: SyncRecoveryRole, side: SyncSide, relative: String?) {
             if (relative == null) return
             val key = side to relative
-            val version = readCache.getOrPut(key) { readVersion(roots.get(side), side, relative, role, callbacks) }
+            var checkedBytes = 0L
+            var checkedPath: String? = null
+            val version = readCache.getOrPut(key) {
+                onProgress(SyncRecoveryProgress(SyncRecoveryStage.COMPARING, side, relative))
+                readVersion(roots.get(side), side, relative, role, callbacks) { currentPath, bytes, totalBytes ->
+                    if (checkedPath != currentPath) {
+                        checkedPath = currentPath
+                        checkedBytes = 0
+                    }
+                    checkedBytes += bytes
+                    onProgress(SyncRecoveryProgress(SyncRecoveryStage.COMPARING, side, currentPath,
+                        checkedBytes = checkedBytes, totalBytes = totalBytes))
+                }
+            }
             versions += version.copy(role = role)
         }
 
@@ -1280,14 +1409,15 @@ internal object SyncRecoveryEngine {
         side: SyncSide,
         relativePath: String,
         role: SyncRecoveryRole,
-        callbacks: SyncCallbacks
+        callbacks: SyncCallbacks,
+        onBytes: (relativePath: String, bytes: Long, totalBytes: Long?) -> Unit = { _, _, _ -> }
     ): SyncRecoveryVersion {
         return try {
             SyncPlanner.validateRelativePath(relativePath)
             rejectReservedPath(relativePath)
             val path = SyncScanner.pathFor(root, relativePath)
             SyncScanner.validateAncestors(root, path, includeLeaf = true)
-            val result = hashPath(root, path, callbacks)
+            val result = hashPath(root, path, callbacks, relativePath, onBytes)
             SyncRecoveryVersion(role, side, relativePath, result.entry, result.sha256,
                 SyncRecoveryVersionState.PRESENT)
         } catch (_: NoSuchFileException) {
@@ -1315,11 +1445,20 @@ internal object SyncRecoveryEngine {
         }
     }
 
-    private fun hashPath(root: Path, path: Path, callbacks: SyncCallbacks): TreeResult {
+    private fun hashPath(
+        root: Path,
+        path: Path,
+        callbacks: SyncCallbacks,
+        rootRelativePath: String,
+        onBytes: (relativePath: String, bytes: Long, totalBytes: Long?) -> Unit = { _, _, _ -> }
+    ): TreeResult {
         val attributes = freshAttributes(path)
         SyncScanner.requireSafeAttributes(path, attributes)
         if (!attributes.isDirectory) {
-            val entry = SyncEntry(false, attributes.size(), SyncScanner.hashFile(path, attributes, callbacks) { })
+            onBytes(rootRelativePath, 0, attributes.size())
+            val entry = SyncEntry(false, attributes.size(), SyncScanner.hashFile(path, attributes, callbacks) { bytes ->
+                onBytes(rootRelativePath, bytes, attributes.size())
+            })
             SyncScanner.validateAncestors(root, path, includeLeaf = true)
             val after = freshAttributes(path)
             SyncScanner.requireSafeAttributes(path, after)
@@ -1355,7 +1494,12 @@ internal object SyncRecoveryEngine {
                     walk(child.path, childRelative, depth + 1, child.attributes)
                 } else {
                     if (child.attributes.size() < 0) throw IOException("Invalid recovery file size")
-                    val digest = SyncScanner.hashFile(child.path, child.attributes, callbacks) { }
+                    val displayPath = if (rootRelativePath.isEmpty()) childRelative
+                        else "$rootRelativePath/$childRelative"
+                    onBytes(displayPath, 0, child.attributes.size())
+                    val digest = SyncScanner.hashFile(child.path, child.attributes, callbacks) { bytes ->
+                        onBytes(displayPath, bytes, child.attributes.size())
+                    }
                     entries[childRelative] = SyncEntry(false, child.attributes.size(), digest)
                 }
             }
@@ -1370,49 +1514,70 @@ internal object SyncRecoveryEngine {
         return TreeResult(SyncEntry(true), treeFingerprint(entries))
     }
 
-    private fun walkMetadata(root: Path, callbacks: SyncCallbacks): RootInventory {
-        val validated = SyncScanner.validateRoot(root)
-        val attributes = LinkedHashMap<String, BasicFileAttributes>()
-        val children = LinkedHashMap<String, Set<String>>()
-        var visited = 0
+    private fun walkMetadata(
+        root: Path,
+        side: SyncSide,
+        inventory: RootInventory,
+        callbacks: SyncCallbacks,
+        onProgress: (relativePath: String, visited: Long) -> Unit,
+        onDirectory: (relativePath: String, listing: DirectoryListing) -> Unit
+    ) {
+        val validated = root
+        var visited = 0L
         fun walk(directory: Path, relative: String, depth: Int, expected: BasicFileAttributes?) {
-            callbacks.checkCancelled()
-            if (depth > MAX_DEPTH) throw IOException("Sync recovery tree is too deep")
-            SyncScanner.validateAncestors(validated, directory, includeLeaf = true)
-            val before = readDirectory(directory, callbacks)
-            if (expected != null && !sameAttributes(expected, before.attributes)) {
-                throw IOException("Sync recovery tree changed during discovery")
-            }
-            SyncScanner.requireSafeAttributes(directory, before.attributes)
-            if (!before.attributes.isDirectory || CryptomatorVault.isVaultRoot(directory)) {
-                throw IOException("Unsupported sync recovery path")
-            }
-            children[relative] = before.children.keys
-            for ((name, child) in before.children.toSortedMap()) {
+            try {
                 callbacks.checkCancelled()
-                if (name == VAULT_MARKER || name == MASTER_KEY_MARKER) {
+                onProgress(relative, visited)
+                if (depth > MAX_DEPTH) throw IOException("Sync recovery tree is too deep")
+                SyncScanner.validateAncestors(validated, directory, includeLeaf = true)
+                val before = readDirectory(directory, callbacks)
+                if (expected != null && !sameAttributes(expected, before.attributes)) {
+                    throw IOException("Sync recovery tree changed during discovery")
+                }
+                SyncScanner.requireSafeAttributes(directory, before.attributes)
+                if (!before.attributes.isDirectory || CryptomatorVault.isVaultRoot(directory)) {
                     throw IOException("Unsupported sync recovery path")
                 }
-                val childRelative = if (relative.isEmpty()) name else "$relative/$name"
-                SyncPlanner.validateRelativePath(childRelative)
-                SyncScanner.requireSafeAttributes(child.path, child.attributes)
-                attributes[childRelative] = child.attributes
-                visited++
-                if (visited > MAX_ENTRIES) throw IOException("Sync recovery tree is too large")
-                if (child.attributes.isDirectory) {
-                    walk(child.path, childRelative, depth + 1, child.attributes)
-                } else if (child.attributes.size() < 0) {
-                    throw IOException("Invalid sync recovery file size")
+                inventory.children[relative] = before.children.keys
+                for ((name, child) in before.children.toSortedMap()) {
+                    callbacks.checkCancelled()
+                    if (name == VAULT_MARKER || name == MASTER_KEY_MARKER) {
+                        throw IOException("Unsupported sync recovery path")
+                    }
+                    val childRelative = if (relative.isEmpty()) name else "$relative/$name"
+                    SyncPlanner.validateRelativePath(childRelative)
+                    SyncScanner.requireSafeAttributes(child.path, child.attributes)
+                    inventory.attributes[childRelative] = child.attributes
+                    visited++
+                    if (visited > MAX_ENTRIES) throw IOException("Sync recovery tree is too large")
+                    if (child.attributes.size() < 0) throw IOException("Invalid sync recovery file size")
                 }
+                // Publish reserved names from this listing before requesting any child directories.
+                onDirectory(relative, before)
+                onProgress(relative, visited)
+                for ((name, child) in before.children.toSortedMap()) {
+                    callbacks.checkCancelled()
+                    if (child.attributes.isDirectory) {
+                        val childRelative = if (relative.isEmpty()) name else "$relative/$name"
+                        walk(child.path, childRelative, depth + 1, child.attributes)
+                    }
+                }
+                // Discovery only exposes candidate rows; it grants no mutation permission. A
+                // second Depth:1 PROPFIND for every directory nearly doubles remote latency, so
+                // mutations instead re-read and hash the selected paths in compare/apply.
+                SyncScanner.validateAncestors(validated, directory, includeLeaf = true)
+                callbacks.checkCancelled()
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: InterruptedIOException) {
+                throw exception
+            } catch (exception: SyncRecoveryReadException) {
+                throw exception
+            } catch (exception: Exception) {
+                throw SyncRecoveryReadException(side, relative, exception)
             }
-            val after = readDirectory(directory, callbacks)
-            if (!sameListing(before, after)) throw IOException("Sync recovery tree changed during discovery")
-            SyncScanner.validateAncestors(validated, directory, includeLeaf = true)
-            callbacks.checkCancelled()
         }
         walk(validated, "", 0, null)
-        if (SyncScanner.validateRoot(validated) != validated) throw IOException("Sync recovery root changed")
-        return RootInventory(attributes.toMap(), children.toMap())
     }
 
     private fun readDirectory(directory: Path, callbacks: SyncCallbacks): DirectoryListing {
@@ -1482,27 +1647,136 @@ internal object SyncRecoveryEngine {
             (first.fileKey() == null || second.fileKey() == null || first.fileKey() == second.fileKey()) &&
             first.strongEntityTag == second.strongEntityTag
 
-    private fun discoverArtifacts(inventories: Map<SyncSide, RootInventory>): MutableList<ArtifactGroup> {
+    private fun discoverArtifactsInDirectory(
+        side: SyncSide,
+        parent: String,
+        listing: DirectoryListing
+    ): List<ArtifactGroup> = artifactGroups(side, parent, listing.children.keys)
+
+    private fun discoverArtifactsInInventory(
+        side: SyncSide,
+        parent: String,
+        inventory: RootInventory
+    ): List<ArtifactGroup> = artifactGroups(side, parent,
+        inventory.children[parent].orEmpty())
+
+    private fun artifactGroups(side: SyncSide, parent: String, names: Collection<String>): List<ArtifactGroup> {
         val groups = LinkedHashMap<String, ArtifactGroup>()
-        for ((side, inventory) in inventories) {
-            for (path in inventory.attributes.keys.sorted()) {
-                val name = fileName(path)
-                if (!name.startsWith(RESERVED_PREFIX)) continue
-                val parent = parentPath(path)
-                val match = ARTIFACT_NAME.matchEntire(name)
-                val token = match?.groupValues?.get(1)?.takeIf(::isUuid)
-                val key = if (token != null) "$side\u0000$parent\u0000$token" else "$side\u0000$path"
-                val group = groups.getOrPut(key) {
-                ArtifactGroup(token, side, parent)
-                }
-                when {
-                    match?.groupValues?.get(2) == "stage" && group.stage == null -> group.stage = path
-                    match?.groupValues?.get(2) == "backup" && group.backup == null -> group.backup = path
-                    else -> group.unknown = path
-                }
+        for (name in names.sorted()) {
+            if (!name.startsWith(RESERVED_PREFIX)) continue
+            val path = if (parent.isEmpty()) name else "$parent/$name"
+            val match = ARTIFACT_NAME.matchEntire(name)
+            val token = match?.groupValues?.get(1)?.takeIf(::isUuid)
+            val key = if (token != null) "$side\u0000$parent\u0000$token" else "$side\u0000$path"
+            val group = groups.getOrPut(key) { ArtifactGroup(token, side, parent) }
+            when {
+                match?.groupValues?.get(2) == "stage" && group.stage == null -> group.stage = path
+                match?.groupValues?.get(2) == "backup" && group.backup == null -> group.backup = path
+                else -> group.unknown = path
             }
         }
-        return groups.values.toMutableList()
+        return groups.values.toList()
+    }
+
+    private fun artifactKey(artifact: ArtifactGroup): String = artifact.token?.let {
+        "${artifact.side}\u0000${artifact.parent}\u0000$it"
+    } ?: "${artifact.side}\u0000${artifact.unknown.orEmpty()}"
+
+    private fun mergeArtifacts(first: ArtifactGroup, next: ArtifactGroup): ArtifactGroup = first.copy(
+        stage = first.stage ?: next.stage,
+        backup = first.backup ?: next.backup,
+        unknown = first.unknown ?: next.unknown
+    )
+
+    private fun artifactId(artifact: ArtifactGroup): String = artifact.token?.let {
+        "legacy:${artifact.side}:${artifact.parent}:$it"
+    } ?: "legacy-unknown:${artifact.side}:${artifact.unknown.orEmpty()}"
+
+    private fun matchingJournalArtifact(
+        journal: SyncRecoveryJournal,
+        artifacts: List<ArtifactGroup>
+    ): ArtifactGroup? = artifacts.firstOrNull {
+        val stageCompatible = journal.stageRelativePath == null || it.stage == null ||
+            it.stage == journal.stageRelativePath
+        val backupCompatible = journal.backupRelativePath == null || it.backup == null ||
+            it.backup == journal.backupRelativePath
+        val sameRecordedArtifact = (journal.stageRelativePath != null &&
+            it.stage == journal.stageRelativePath) || (journal.backupRelativePath != null &&
+            it.backup == journal.backupRelativePath)
+        it.side == journal.side && it.parent == parentPath(journal.relativePath) &&
+            stageCompatible && backupCompatible &&
+            (sameRecordedArtifact || it.token == journal.id && it.stage == null && it.backup == null)
+    }
+
+    private fun journalItem(
+        journal: SyncRecoveryJournal,
+        matching: ArtifactGroup?,
+        inventories: Map<SyncSide, RootInventory>,
+        baseline: Map<String, SyncEntry>
+    ) = SyncRecoveryItem(
+        id = journal.id,
+        side = journal.side,
+        parentRelativePath = parentPath(journal.relativePath),
+        targetRelativePath = journal.relativePath,
+        stageRelativePath = journal.stageRelativePath ?: matching?.stage,
+        backupRelativePath = journal.backupRelativePath ?: matching?.backup,
+        journal = journal,
+        candidateTargetPaths = candidates(parentPath(journal.relativePath), inventories, baseline)
+    )
+
+    private fun legacyItem(
+        artifact: ArtifactGroup,
+        inventories: Map<SyncSide, RootInventory>,
+        baseline: Map<String, SyncEntry>
+    ): SyncRecoveryItem = SyncRecoveryItem(
+        id = artifactId(artifact),
+        side = artifact.side,
+        parentRelativePath = artifact.parent,
+        targetRelativePath = null,
+        stageRelativePath = artifact.stage ?: artifact.unknown,
+        backupRelativePath = artifact.backup,
+        journal = null,
+        candidateTargetPaths = candidates(artifact.parent, inventories, baseline)
+    )
+
+    private fun readParentInventory(
+        root: Path,
+        side: SyncSide,
+        relativePath: String,
+        inventory: RootInventory,
+        callbacks: SyncCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit,
+        allowMissing: Boolean
+    ) {
+        callbacks.checkCancelled()
+        onProgress(SyncRecoveryProgress(SyncRecoveryStage.DISCOVERING, side, relativePath))
+        try {
+            val directory = if (relativePath.isEmpty()) root else SyncScanner.pathFor(root, relativePath)
+            SyncScanner.validateAncestors(root, directory, includeLeaf = true)
+            val listing = readDirectory(directory, callbacks)
+            SyncScanner.requireSafeAttributes(directory, listing.attributes)
+            if (!listing.attributes.isDirectory || CryptomatorVault.isVaultRoot(directory)) {
+                throw IOException("Recovery candidate parent is not a supported directory")
+            }
+            inventory.children[relativePath] = listing.children.keys
+            for ((name, child) in listing.children) {
+                val childPath = if (relativePath.isEmpty()) name else "$relativePath/$name"
+                SyncPlanner.validateRelativePath(childPath)
+                SyncScanner.requireSafeAttributes(child.path, child.attributes)
+                inventory.attributes[childPath] = child.attributes
+            }
+            callbacks.checkCancelled()
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (exception: NoSuchFileException) {
+            if (!allowMissing) throw SyncRecoveryReadException(side, relativePath, exception)
+        } catch (exception: SyncRecoveryReadException) {
+            throw exception
+        } catch (exception: Exception) {
+            throw SyncRecoveryReadException(side, relativePath, exception)
+        }
     }
 
     private fun candidates(
@@ -1528,10 +1802,69 @@ internal object SyncRecoveryEngine {
         callbacks: SyncCallbacks
     ): SyncRecoveryVersion = readVersion(roots.get(side), side, relativePath, role, callbacks)
 
+    private fun rawRoots(task: SyncTask): Roots = Roots(
+        Paths.get(URI(task.leftUri)).toAbsolutePath().normalize(),
+        Paths.get(URI(task.rightUri)).toAbsolutePath().normalize()
+    )
+
     private fun roots(task: SyncTask): Roots {
-        val roots = Roots(Paths.get(URI(task.leftUri)), Paths.get(URI(task.rightUri)))
-        SyncRunner.validateRoots(roots.left, roots.right)
-        return Roots(SyncScanner.validateRoot(roots.left), SyncScanner.validateRoot(roots.right))
+        val raw = rawRoots(task)
+        val left = SyncScanner.validateRoot(raw.left)
+        val right = SyncScanner.validateRoot(raw.right)
+        if (SyncRunner.rootsOverlap(left, right)) throw IOException("Sync roots overlap")
+        return Roots(left, right)
+    }
+
+    private fun roots(
+        task: SyncTask,
+        callbacks: SyncCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit
+    ): Roots = discoveryRoots(task, callbacks, onProgress)
+
+    private fun rootsForReadOnlyArtifact(
+        task: SyncTask,
+        side: SyncSide,
+        callbacks: SyncCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit
+    ): Roots {
+        val raw = rawRoots(task)
+        val validated = discoveryRoot(side, raw.get(side), callbacks, onProgress)
+        return if (side == SyncSide.LEFT) Roots(validated, raw.right) else Roots(raw.left, validated)
+    }
+
+    private fun discoveryRoots(
+        task: SyncTask,
+        callbacks: SyncCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit
+    ): Roots {
+        val raw = rawRoots(task)
+        val left = discoveryRoot(SyncSide.LEFT, raw.left, callbacks, onProgress)
+        val right = discoveryRoot(SyncSide.RIGHT, raw.right, callbacks, onProgress)
+        if (SyncRunner.rootsOverlap(left, right)) throw IOException("Sync roots overlap")
+        return Roots(left, right)
+    }
+
+    private fun discoveryRoot(
+        side: SyncSide,
+        path: Path,
+        callbacks: SyncCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit
+    ): Path {
+        callbacks.checkCancelled()
+        onProgress(SyncRecoveryProgress(SyncRecoveryStage.WAITING, side, ""))
+        return try {
+            SyncScanner.validateRoot(path)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (exception: Exception) {
+            throw SyncRecoveryReadException(side, "", exception)
+        }
+    }
+
+    private fun validateJournalTaskBinding(journal: SyncRecoveryJournal, roots: Roots) {
+        validateJournalBinding(journal, roots)
     }
 
     private fun validateJournalBinding(journal: SyncRecoveryJournal, roots: Roots) {

@@ -8,4 +8,5 @@
     <string name="sync_scan_checking_unknown">%1$s・%2$sを確認中…</string>
     <string name="sync_scan_checking_percent">%1$s：両フォルダー全体 %2$d%%・%3$sを確認中</string>
     <string name="sync_scan_checked_totals">確認済み %1$s / %2$s・%3$d / %4$d項目</string>
+    <string name="sync_progress_operations_percent">同期中… %1$d%%・操作 %2$d / %3$d件</string>
 </resources>

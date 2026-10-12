@@ -47,8 +47,9 @@ and [foreground service time limits](https://developer.android.com/develop/backg
 
 ## Progress, logs and safety
 
-Both manual and scheduled runs show progress in a notification. During transfers,
-the notification shows transferred/total bytes, a transfer percentage and a
+Both manual and scheduled runs show the same progress in the task-list cards,
+task details, and notifications. During transfers, all three show
+transferred/total bytes, a transfer percentage and a
 byte-based progress bar, including progress within a single large file. Expand
 the notification to see completed/total operations. Runs with only empty files,
 directory creation or deletion use operation counts and an operation-based bar.

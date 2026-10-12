@@ -8,4 +8,5 @@
     <string name="sync_scan_checking_unknown">%1$s · checking %2$s…</string>
     <string name="sync_scan_checking_percent">%1$s: both folders %2$d%% · checking %3$s</string>
     <string name="sync_scan_checked_totals">Checked %1$s of %2$s · %3$d of %4$d items</string>
+    <string name="sync_progress_operations_percent">Synchronizing… %1$d%% · %2$d of %3$d operations complete</string>
 </resources>

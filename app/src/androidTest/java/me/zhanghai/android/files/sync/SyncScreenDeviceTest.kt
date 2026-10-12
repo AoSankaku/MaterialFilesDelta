@@ -49,7 +49,8 @@ class SyncScreenDeviceTest : InstrumentationTestCase() {
     fun testKnownScanProgressMatchesOverviewDetailsAndReopenedScreen() {
         val fixture = insert("Scan progress", SyncStatus.SCANNING)
         val id = fixture.task.id
-        val scan = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 1, 2, 512, 1024)
+        val scan = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 1, 2,
+            512L * 1024 * 1024, 1024L * 1024 * 1024)
         val record = fixture.copy(scanProgress = scan)
         repository.update(record)
         onMain { SyncManager.refresh() }
@@ -59,10 +60,16 @@ class SyncScreenDeviceTest : InstrumentationTestCase() {
             var value = ""
             onMain {
                 value = overview.findViewById<LinearLayout>(R.id.tasksContainer)
-                    .getChildAt(0).findViewById<TextView>(R.id.statusText).text.toString()
+                    .getChildAt(0).findViewById<TextView>(R.id.progressText).text.toString()
             }
             value == expected
         }
+        onMain {
+            val row = overview.findViewById<LinearLayout>(R.id.tasksContainer).getChildAt(0)
+            assertTrue(row.findViewById<ProgressBar>(R.id.progress).isShown)
+            assertEquals(500, row.findViewById<ProgressBar>(R.id.progress).progress)
+        }
+        capture("in-app-scan-overview")
         val firstDetail = launch(SyncTaskActivity.createIntent(instrumentation.targetContext, id))
         await("Detail should show the same scan progress") { text(firstDetail, R.id.progressText) == expected }
         onMain {
@@ -70,8 +77,9 @@ class SyncScreenDeviceTest : InstrumentationTestCase() {
             assertFalse(progress.isIndeterminate)
             assertEquals(1000, progress.max)
             assertEquals(500, progress.progress)
-            firstDetail.finish()
         }
+        capture("in-app-scan-detail")
+        onMain { firstDetail.finish() }
         instrumentation.waitForIdleSync()
         val reopened = launch(SyncTaskActivity.createIntent(instrumentation.targetContext, id))
         await("Reopening detail should retain the percentage") { text(reopened, R.id.progressText) == expected }
@@ -83,6 +91,60 @@ class SyncScreenDeviceTest : InstrumentationTestCase() {
                 text(reopened, R.id.progressText).contains("123")
         }
         onMain { assertTrue(reopened.findViewById<ProgressBar>(R.id.progress).isIndeterminate) }
+
+        // Transfer bytes must advance both app screens before the first operation completes.
+        var currentDetail = reopened
+        for (percent in listOf(25, 50, 75)) {
+            val transferring = record.copy(status = SyncStatus.SYNCING, scanProgress = null,
+                completed = 0, total = 4, bytes = 1024L * 1024 * 1024 * percent / 100,
+                totalBytes = 1024L * 1024 * 1024)
+            repository.update(transferring)
+            onMain { SyncManager.refresh() }
+            val display = SyncProgressPresentation.from(instrumentation.targetContext, transferring)
+            await("Transfer percentage and capacity should update detail") {
+                text(currentDetail, R.id.progressText) == display.text
+            }
+            onMain { currentDetail.finish() }
+            instrumentation.waitForIdleSync()
+            await("Returning to overview should show the latest percentage and capacity") {
+                var overviewText = ""
+                onMain {
+                    overviewText = overview.findViewById<LinearLayout>(R.id.tasksContainer)
+                        .getChildAt(0).findViewById<TextView>(R.id.progressText).text.toString()
+                }
+                overviewText == display.text
+            }
+            if (percent == 50) capture("in-app-transfer-overview")
+            currentDetail = launch(SyncTaskActivity.createIntent(instrumentation.targetContext, id))
+            await("Reopened detail should retain transfer figures") { text(currentDetail, R.id.progressText) == display.text }
+            if (percent == 50) capture("in-app-transfer-detail")
+            onMain {
+                val row = overview.findViewById<LinearLayout>(R.id.tasksContainer).getChildAt(0)
+                assertEquals(percent * 10, row.findViewById<ProgressBar>(R.id.progress).progress)
+                assertEquals(percent * 10, currentDetail.findViewById<ProgressBar>(R.id.progress).progress)
+                val notification = SyncNotifications.progress(instrumentation.targetContext, transferring)
+                assertEquals(display.text, notification.extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT))
+            }
+        }
+        repository.update(record.copy(status = SyncStatus.COMPLETE, scanProgress = null))
+        onMain { SyncManager.refresh() }
+        await("Finished task should hide detail progress") {
+            var hidden = false
+            onMain {
+                hidden = currentDetail.findViewById<TextView>(R.id.progressText).visibility == View.GONE
+            }
+            hidden
+        }
+        onMain { currentDetail.finish() }
+        instrumentation.waitForIdleSync()
+        await("Finished task should hide overview progress") {
+            var hidden = false
+            onMain {
+                hidden = overview.findViewById<LinearLayout>(R.id.tasksContainer).getChildAt(0)
+                    .findViewById<TextView>(R.id.progressText).visibility == View.GONE
+            }
+            hidden
+        }
     }
 
     fun testOverviewSummarizesRecoveryAndOpensSeparateDetailAndCreateScreens() {

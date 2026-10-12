@@ -214,6 +214,20 @@ class SyncFragment : Fragment() {
             intervalLabel(record.task.intervalMinutes)
         )
         item.statusText.text = statusText(record)
+        val running = record.status == SyncStatus.SCANNING || record.status == SyncStatus.SYNCING
+        item.progress.isVisible = running
+        item.progressText.isVisible = running
+        if (running) {
+            val progress = SyncProgressPresentation.from(requireContext(), record)
+            item.progress.isIndeterminate = progress.progress == null
+            if (progress.progress != null) {
+                item.progress.max = SyncProgressPresentation.PROGRESS_MAX
+                item.progress.progress = progress.progress
+            }
+            item.progressText.text = progress.text
+            item.taskItemCard.contentDescription = getString(R.string.sync_task_open_content_description,
+                item.taskNameText.text, progress.text)
+        } else item.progressText.text = ""
         item.statusIcon.setImageResource(statusIcon(record))
         item.statusIcon.imageTintList = android.content.res.ColorStateList.valueOf(
             MaterialColors.getColor(item.statusIcon, statusColorAttribute(record))
@@ -254,7 +268,6 @@ class SyncFragment : Fragment() {
     }
 
     private fun statusText(record: SyncRecord): String {
-        if (record.status == SyncStatus.SCANNING) return SyncScanPresentation.from(requireContext(), record).text
         return getString(
             when {
                 record.status == SyncStatus.PAUSED && record.detail == "recovery_required" ->

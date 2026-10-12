@@ -91,6 +91,23 @@
                 android:layout_marginTop="4dp"
                 android:textAppearance="?textAppearanceBodyMedium" />
 
+            <ProgressBar
+                android:id="@+id/progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:indeterminate="true"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/progressText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textAppearance="?textAppearanceBodyMedium"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/lastRunText"
                 android:layout_width="match_parent"

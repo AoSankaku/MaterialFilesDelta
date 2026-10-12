@@ -247,30 +247,13 @@ class SyncTaskDetailFragment : Fragment() {
         binding.progress.isVisible = hasProgress
         binding.progressText.isVisible = hasProgress
         if (!hasProgress) return
-        if (current.status == SyncStatus.SCANNING) {
-            val scan = SyncScanPresentation.from(requireContext(), current)
-            binding.progress.isIndeterminate = scan.progress == null
-            if (scan.progress != null) {
-                binding.progress.max = SyncScanPresentation.PROGRESS_MAX
-                binding.progress.progress = scan.progress
-            }
-            binding.progressText.text = scan.text
-            return
+        val progress = SyncProgressPresentation.from(requireContext(), current)
+        binding.progress.isIndeterminate = progress.progress == null
+        if (progress.progress != null) {
+            binding.progress.max = SyncProgressPresentation.PROGRESS_MAX
+            binding.progress.progress = progress.progress
         }
-        binding.progress.isIndeterminate = current.total <= 0
-        if (current.total > 0) {
-            binding.progress.max = PROGRESS_MAX
-            binding.progress.progress = (current.completed.toLong() * PROGRESS_MAX / current.total)
-                .toInt().coerceIn(0, PROGRESS_MAX)
-            binding.progressText.text = getString(
-                R.string.sync_progress_with_bytes,
-                getString(R.string.sync_progress_counts, current.completed, current.total),
-                android.text.format.Formatter.formatFileSize(requireContext(), current.bytes),
-                android.text.format.Formatter.formatFileSize(requireContext(), current.totalBytes)
-            )
-        } else {
-            binding.progressText.setText(R.string.sync_progress_scanning)
-        }
+        binding.progressText.text = progress.text
     }
 
     private fun renderOverrides(task: SyncTask) {
@@ -729,7 +712,6 @@ class SyncTaskDetailFragment : Fragment() {
         private const val STATE_PENDING_MANUAL_START = "sync.pendingManualStart"
         private const val STATE_APPROVED_FINGERPRINT = "sync.approvedFingerprint"
         private const val STATE_AWAITING_NOTIFICATION_SETTINGS = "sync.awaitingNotificationSettings"
-        private const val PROGRESS_MAX = 1000
         private const val PENDING_BACKGROUND_INHERIT = -1
         private const val PENDING_BACKGROUND_OFF = 0
         private const val PENDING_BACKGROUND_ON = 1

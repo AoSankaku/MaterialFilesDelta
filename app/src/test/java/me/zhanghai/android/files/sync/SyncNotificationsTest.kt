@@ -123,10 +123,10 @@ class SyncNotificationsTest {
         SyncNotifications.backgroundProgress(context, SyncRecord(task, status = SyncStatus.SCANNING))
         SyncNotifications.backgroundProgress(context, SyncRecord(task, status = SyncStatus.SYNCING, completed = 3, total = 7))
         val notification = manager.activeNotifications.single().notification
-        assertEquals(context.getString(R.string.sync_notification_copying_progress, 3, 7),
+        assertEquals(context.getString(R.string.sync_progress_operations_percent, 42, 3, 7),
             notification.extras.getCharSequence(Notification.EXTRA_TEXT))
-        assertEquals(3, notification.extras.getInt(Notification.EXTRA_PROGRESS))
-        assertEquals(7, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertEquals(428, notification.extras.getInt(Notification.EXTRA_PROGRESS))
+        assertEquals(1000, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
         assertFalse(notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
     }
 

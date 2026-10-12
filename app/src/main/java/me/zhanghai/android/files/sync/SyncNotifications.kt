@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.text.format.Formatter
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import me.zhanghai.android.files.R
@@ -20,7 +19,6 @@ internal object SyncNotifications {
     private const val JOB_PROGRESS_ID = 0x73790002
     private const val ATTENTION_ID = 0x73790003
     private const val PAUSED_ID = 0x73790004
-    private const val BYTE_PROGRESS_MAX = 1000
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -39,41 +37,20 @@ internal object SyncNotifications {
     }
 
     fun progress(context: Context, record: SyncRecord? = null): Notification {
-        val scan = record?.takeIf { it.status == SyncStatus.SCANNING }
-            ?.let { SyncScanPresentation.from(context, it) }
-        val totalBytes = record?.takeIf { it.status == SyncStatus.SYNCING }?.totalBytes ?: 0
-        val bytes = (record?.bytes ?: 0).coerceIn(0, totalBytes.coerceAtLeast(0))
-        // Scale Long byte counts to the notification's Int range without overflowing.
-        val byteProgress = if (totalBytes > 0) {
-            (bytes.toDouble() / totalBytes * BYTE_PROGRESS_MAX).toInt()
-                .coerceIn(0, if (bytes < totalBytes) BYTE_PROGRESS_MAX - 1 else BYTE_PROGRESS_MAX)
-        } else null
+        val progress = record?.takeIf { it.status == SyncStatus.SCANNING || it.status == SyncStatus.SYNCING }
+            ?.let { SyncProgressPresentation.from(context, it) }
         val text = when {
             record?.status == SyncStatus.PAUSED && record.detail == "pausing" ->
                 context.getString(R.string.sync_notification_pausing)
-            scan != null -> scan.summary
-            record?.status != SyncStatus.SYNCING -> if (record?.status == SyncStatus.SCANNING && record.bytes > 0) {
-                context.getString(R.string.sync_notification_scanning_bytes,
-                    Formatter.formatFileSize(context, record.bytes))
-            } else context.getString(R.string.sync_notification_scanning)
-            byteProgress != null -> context.getString(R.string.sync_notification_transferring_progress,
-                byteProgress / 10, Formatter.formatFileSize(context, bytes),
-                Formatter.formatFileSize(context, totalBytes))
-            record.total > 0 -> context.getString(R.string.sync_notification_copying_progress,
-                record.completed, record.total)
-            else -> context.getString(R.string.sync_notification_copying)
+            else -> progress?.summary ?: context.getString(R.string.sync_notification_scanning)
         }
         return NotificationCompat.Builder(context, PROGRESS_CHANNEL)
             .setSmallIcon(R.drawable.notification_icon)
             .setContentTitle(record?.task?.name ?: context.getString(R.string.sync_title))
             .setContentText(text)
             .apply {
-                if (scan?.details != null) {
-                    setStyle(NotificationCompat.BigTextStyle().bigText(scan.text))
-                } else if (byteProgress != null && record != null && record.total > 0) {
-                    val operations = context.getString(R.string.sync_notification_copying_progress,
-                        record.completed, record.total)
-                    setStyle(NotificationCompat.BigTextStyle().bigText("$text\n$operations"))
+                if (progress?.details != null) {
+                    setStyle(NotificationCompat.BigTextStyle().bigText(progress.text))
                 }
             }
             .setContentIntent(open(context))
@@ -88,13 +65,8 @@ internal object SyncNotifications {
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .apply {
-                when {
-                    scan?.progress != null -> setProgress(SyncScanPresentation.PROGRESS_MAX, scan.progress, false)
-                    byteProgress != null -> setProgress(BYTE_PROGRESS_MAX, byteProgress, false)
-                    record?.status == SyncStatus.SYNCING && record.total > 0 ->
-                        setProgress(record.total, record.completed, false)
-                    else -> setProgress(0, 0, true)
-                }
+                if (progress?.progress != null) setProgress(SyncProgressPresentation.PROGRESS_MAX, progress.progress, false)
+                else setProgress(0, 0, true)
             }
             .build()
     }

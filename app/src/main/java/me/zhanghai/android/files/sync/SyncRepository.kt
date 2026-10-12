@@ -40,7 +40,8 @@ internal class SyncRepository(context: Context) {
     init {
         try {
             database.execSQL("CREATE TABLE IF NOT EXISTS digest_cache_roots (task_id TEXT NOT NULL, side TEXT NOT NULL, root TEXT NOT NULL, PRIMARY KEY(task_id,side))")
-            database.execSQL("CREATE TABLE IF NOT EXISTS digest_cache (task_id TEXT NOT NULL, side TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, modified TEXT NOT NULL, file_key TEXT, digest TEXT NOT NULL, PRIMARY KEY(task_id,side,path))")
+            database.execSQL("CREATE TABLE IF NOT EXISTS digest_cache (task_id TEXT NOT NULL, side TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, modified TEXT NOT NULL, file_key TEXT, digest TEXT NOT NULL, etag TEXT, PRIMARY KEY(task_id,side,path))")
+            migrateDigestCacheEntityTag()
         } catch (_: SQLiteException) {
             // The comparison cache is optional and must not prevent synchronization history from opening.
             digestCacheAvailable = false
@@ -195,7 +196,7 @@ internal class SyncRepository(context: Context) {
             val files = mutableMapOf<SyncSide, MutableMap<String, SyncCachedDigest>>()
             var rowsVisited = 0
             database.rawQuery(
-                "SELECT side,path,size,modified,file_key,digest FROM digest_cache WHERE task_id=?",
+                "SELECT side,path,size,modified,file_key,digest,etag FROM digest_cache WHERE task_id=?",
                 arrayOf(taskId)
             ).use { cursor ->
                 while (cursor.moveToNext()) {
@@ -210,7 +211,8 @@ internal class SyncRepository(context: Context) {
                     val digestValue = cursor.getString(5) ?: continue
                     val digest = SyncCachedDigest(
                         cursor.getLong(2), modified,
-                        if (cursor.isNull(4)) null else cursor.getString(4), digestValue
+                        if (cursor.isNull(4)) null else cursor.getString(4), digestValue,
+                        if (cursor.isNull(6)) null else cursor.getString(6)
                     )
                     if (!digest.isValid()) continue
                     files.getOrPut(side) { mutableMapOf() }[path] = digest
@@ -285,6 +287,7 @@ internal class SyncRepository(context: Context) {
                         put("modified", digest.modifiedTime)
                         put("file_key", digest.fileKey)
                         put("digest", digest.digest)
+                        put("etag", digest.strongEntityTag)
                     }, SQLiteDatabase.CONFLICT_REPLACE)
                     if (inserted == -1L) throw SQLiteException("Cannot save synchronization digest cache")
                 }
@@ -450,6 +453,16 @@ internal class SyncRepository(context: Context) {
             found
         }
         if (!hasDetails) database.execSQL("ALTER TABLE logs ADD COLUMN details TEXT NOT NULL DEFAULT ''")
+    }
+
+    private fun migrateDigestCacheEntityTag() {
+        val hasEntityTag = database.rawQuery("PRAGMA table_info(digest_cache)", null).use { cursor ->
+            val nameColumn = cursor.getColumnIndexOrThrow("name")
+            var found = false
+            while (cursor.moveToNext()) if (cursor.getString(nameColumn) == "etag") found = true
+            found
+        }
+        if (!hasEntityTag) database.execSQL("ALTER TABLE digest_cache ADD COLUMN etag TEXT")
     }
 
     private fun pruneLogs(taskId: String? = null) {

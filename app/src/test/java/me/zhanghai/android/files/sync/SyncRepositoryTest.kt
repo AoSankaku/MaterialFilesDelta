@@ -230,6 +230,41 @@ class SyncRepositoryTest {
             .getValue(SyncSide.LEFT).files.keys.single())
     }
 
+    @Test fun digestCacheEntityTagColumnMigratesWithoutLosingExistingData() {
+        repository.insert(SyncRecord(task))
+        val baseline = mapOf("kept.txt" to SyncEntry(false, 4, "baseline-digest"))
+        repository.checkpoint(task.id, emptyMap(), baseline)
+        repository.backgroundEnabled = true
+        repository.appendLog(task.id, "BEFORE_MIGRATION")
+        val original = SyncDigestCacheState("file:///left", mapOf(
+            "cached.txt" to SyncCachedDigest(
+                4, "2026-10-11T00:00:00Z", "file-key", "a".repeat(64)
+            )
+        ))
+        assertTrue(repository.saveDigestCache(task.id, SyncSide.LEFT, null, original))
+        repository.close()
+
+        val databaseFile = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db")
+        val legacyDatabase = SQLiteDatabase.openDatabase(
+            databaseFile.path, null, SQLiteDatabase.OPEN_READWRITE
+        )
+        try {
+            legacyDatabase.execSQL("ALTER TABLE digest_cache RENAME TO digest_cache_with_etag")
+            legacyDatabase.execSQL("CREATE TABLE digest_cache (task_id TEXT NOT NULL, side TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, modified TEXT NOT NULL, file_key TEXT, digest TEXT NOT NULL, PRIMARY KEY(task_id,side,path))")
+            legacyDatabase.execSQL("INSERT INTO digest_cache SELECT task_id,side,path,size,modified,file_key,digest FROM digest_cache_with_etag")
+            legacyDatabase.execSQL("DROP TABLE digest_cache_with_etag")
+        } finally {
+            legacyDatabase.close()
+        }
+
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+
+        assertEquals(original, repository.loadDigestCaches(task.id).getValue(SyncSide.LEFT))
+        assertEquals(baseline, repository.get(task.id)!!.baseline)
+        assertTrue(repository.backgroundEnabled)
+        assertEquals("BEFORE_MIGRATION", repository.logs(task.id).single().event)
+    }
+
     @Test fun abortedDigestCacheSaveRollsBackWithoutChangingTaskHistory() {
         repository.insert(SyncRecord(task))
         val baseline = mapOf("kept.txt" to SyncEntry(false, 4, "baseline-digest"))

@@ -42,8 +42,10 @@ invalid names, and differences in directory identity, child names, or metadata.
 Entry and exit validation remain mandatory. Generic listing caches are not made
 persistent, and the copy/delete safety checks and full verification of changed
 content remain required.
-Missing snapshot modification times force a fresh per-file metadata query and
-uncached content hashing, so this fallback does not receive the same speed-up.
+Missing snapshot modification times without a reusable strong ETag force a
+fresh per-file metadata query and uncached content hashing. Strong version
+tags and upload hashes are covered by [the separate content-readback
+measurement](NEXTCLOUD_VERIFICATION.md).
 
 To verify correctness separately, run the scanner, runner, and snapshot tests.
 Changes during discovery/checking, unexpected new entries, malformed listings,

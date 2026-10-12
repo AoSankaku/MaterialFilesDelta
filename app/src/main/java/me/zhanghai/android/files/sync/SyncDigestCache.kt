@@ -6,35 +6,55 @@ import java.time.Instant
 import java.util.TreeMap
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
+import me.zhanghai.android.files.provider.webdav.StrongEntityTag
+import me.zhanghai.android.files.provider.webdav.strongEntityTag
 
 /** A reusable file digest is tied to all available stable file metadata. */
 data class SyncCachedDigest(
     val size: Long,
     val modifiedTime: String,
     val fileKey: String?,
-    val digest: String
+    val digest: String,
+    val strongEntityTag: String? = null
 ) {
     fun isValid(): Boolean = try {
-        size >= 0 && isReusableModifiedTime(modifiedTime) && DIGEST_PATTERN.matches(digest)
+        size >= 0 && isValidModifiedTime(modifiedTime, strongEntityTag != null) &&
+            DIGEST_PATTERN.matches(digest) &&
+            (strongEntityTag == null || StrongEntityTag.parse(strongEntityTag)?.rawValue == strongEntityTag)
     } catch (_: Exception) {
         false
     }
 
-    fun matches(size: Long, modifiedTime: String, fileKey: String?): Boolean =
-        this.size == size && this.modifiedTime == modifiedTime && this.fileKey == fileKey
+    fun matches(
+        size: Long,
+        modifiedTime: String,
+        fileKey: String?,
+        strongEntityTag: String? = null
+    ): Boolean {
+        if (this.strongEntityTag != null || strongEntityTag != null) {
+            return this.size == size && this.fileKey == fileKey &&
+                this.strongEntityTag != null && this.strongEntityTag == strongEntityTag
+        }
+        return this.size == size && this.modifiedTime == modifiedTime && this.fileKey == fileKey
+    }
 
     companion object {
         private val DIGEST_PATTERN = Regex("[0-9a-f]{64}")
 
         fun create(attributes: BasicFileAttributes, digest: String): SyncCachedDigest? {
             val modified = attributes.lastModifiedTime()
-            if (modified.toMillis() <= 0) return null
+            val strongEntityTag = attributes.strongEntityTag?.rawValue
+            if (modified.toMillis() <= 0 && strongEntityTag == null) return null
             if (!DIGEST_PATTERN.matches(digest)) return null
-            return SyncCachedDigest(attributes.size(), modified.toString(), attributes.fileKey()?.toString(), digest)
+            return SyncCachedDigest(
+                attributes.size(), modified.toString(), attributes.fileKey()?.toString(), digest,
+                strongEntityTag
+            )
         }
 
-        private fun isReusableModifiedTime(value: String): Boolean = try {
-            Instant.parse(value).toEpochMilli() > 0
+        private fun isValidModifiedTime(value: String, hasStrongEntityTag: Boolean): Boolean = try {
+            val instant = Instant.parse(value)
+            hasStrongEntityTag || instant.toEpochMilli() > 0
         } catch (_: Exception) {
             false
         }
@@ -57,12 +77,16 @@ internal class SyncDigestCache(root: Path, initialState: SyncDigestCacheState?) 
 
     fun find(relativePath: String, attributes: BasicFileAttributes): String? {
         val modifiedTime = attributes.lastModifiedTime()
-        if (modifiedTime.toMillis() <= 0) {
+        val strongEntityTag = attributes.strongEntityTag?.rawValue
+        if (modifiedTime.toMillis() <= 0 && strongEntityTag == null) {
             files.remove(relativePath)
             return null
         }
         val cached = files[relativePath]
-        if (cached?.matches(attributes.size(), modifiedTime.toString(), attributes.fileKey()?.toString()) == true) {
+        if (cached?.matches(
+                attributes.size(), modifiedTime.toString(), attributes.fileKey()?.toString(), strongEntityTag
+            ) == true
+        ) {
             return cached.digest
         }
         files.remove(relativePath)

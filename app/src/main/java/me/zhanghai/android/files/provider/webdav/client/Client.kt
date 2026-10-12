@@ -22,6 +22,7 @@ import at.bitfire.dav4jvm.exception.ServiceUnavailableException
 import at.bitfire.dav4jvm.exception.UnauthorizedException
 import at.bitfire.dav4jvm.property.webdav.CreationDate
 import at.bitfire.dav4jvm.property.webdav.GetContentLength
+import at.bitfire.dav4jvm.property.webdav.GetETag
 import at.bitfire.dav4jvm.property.webdav.GetLastModified
 import at.bitfire.dav4jvm.property.webdav.ResourceType
 import java.io.IOException
@@ -48,7 +49,8 @@ object Client {
         ResourceType.NAME,
         CreationDate.NAME,
         GetContentLength.NAME,
-        GetLastModified.NAME
+        GetLastModified.NAME,
+        GetETag.NAME
     )
 
     @Volatile
@@ -275,6 +277,22 @@ object Client {
         try {
             NotifyEntryModifiedOutputStream(
                 DavResource(getClient(path.authority), path.url).putCompat(), path as Java8Path
+            )
+        } catch (e: IOException) {
+            throw e.toDavException()
+        }
+
+    @Throws(DavException::class)
+    internal fun putWithReceipt(
+        path: Path,
+        requestSha256: Boolean,
+        onCompleted: (DavUploadReceipt) -> Unit
+    ): OutputStream =
+        try {
+            NotifyEntryModifiedOutputStream(
+                DavResource(getClient(path.authority), path.url)
+                    .putCompatWithReceipt(requestSha256, onCompleted),
+                path as Java8Path
             )
         } catch (e: IOException) {
             throw e.toDavException()

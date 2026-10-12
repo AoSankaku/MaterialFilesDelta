@@ -31,6 +31,7 @@ import me.zhanghai.android.files.provider.linux.syscall.SyscallException
 import me.zhanghai.android.files.provider.sftp.isSftpPath
 import me.zhanghai.android.files.provider.webdav.WebDavDirectorySnapshot
 import me.zhanghai.android.files.provider.webdav.WebDavPath
+import me.zhanghai.android.files.provider.webdav.strongEntityTag
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.NextcloudServer
@@ -236,7 +237,8 @@ object SyncScanner {
         requireSafeAttributes(path, current)
         if (expected.isDirectory != current.isDirectory || expected.isRegularFile != current.isRegularFile ||
             expected.size() != current.size() || expected.lastModifiedTime() != current.lastModifiedTime() ||
-            (expected.fileKey() != null && expected.fileKey() != current.fileKey())
+            (expected.fileKey() != null && expected.fileKey() != current.fileKey()) ||
+            expected.strongEntityTag != current.strongEntityTag
         ) {
             throw IOException("Sync entry changed during inventory")
         }
@@ -273,7 +275,8 @@ object SyncScanner {
             if (!current.isDirectory ||
                 (inventory.rootAttributes.fileKey() != null &&
                     current.fileKey() != inventory.rootAttributes.fileKey()) ||
-                current.lastModifiedTime() != inventory.rootAttributes.lastModifiedTime()
+                current.lastModifiedTime() != inventory.rootAttributes.lastModifiedTime() ||
+                current.strongEntityTag != inventory.rootAttributes.strongEntityTag
             ) {
                 throw SyncPathFailure(inventory.side, relativePath, IOException("Sync root changed during scan"))
             }
@@ -284,7 +287,8 @@ object SyncScanner {
             val expected = node.attributes
             if (current.isDirectory != expected.isDirectory || current.isRegularFile != expected.isRegularFile ||
                 current.size() != expected.size() || current.lastModifiedTime() != expected.lastModifiedTime() ||
-                (expected.fileKey() != null && current.fileKey() != expected.fileKey())
+                (expected.fileKey() != null && current.fileKey() != expected.fileKey()) ||
+                expected.strongEntityTag != current.strongEntityTag
             ) {
                 throw IOException("Sync entry changed during scan")
             }
@@ -298,7 +302,8 @@ object SyncScanner {
             requireSafeAttributes(node.path, current)
             if (current.isDirectory != expected.isDirectory || current.isRegularFile != expected.isRegularFile ||
                 current.size() != expected.size() ||
-                (expected.fileKey() != null && current.fileKey() != expected.fileKey())
+                (expected.fileKey() != null && current.fileKey() != expected.fileKey()) ||
+                expected.strongEntityTag != current.strongEntityTag
             ) {
                 throw IOException("Sync entry changed during scan")
             }
@@ -359,32 +364,28 @@ object SyncScanner {
                 val snapshotAttributes = parentAttributes
                     ?: throw IOException("Missing WebDAV parent snapshot")
                 val hasKnownModificationTime = snapshotAttributes.lastModifiedTime().toMillis() > 0
-                val attributesForHash = if (hasKnownModificationTime) {
+                val cachedDigest = digestCache?.find(node.relativePath, snapshotAttributes)
+                val attributesForHash = if (cachedDigest != null || hasKnownModificationTime) {
                     snapshotAttributes
                 } else {
                     WebDavDirectorySnapshot.readFreshFileAttributes(path).also {
                         verifyMetadataIgnoringModificationTime(node, snapshotAttributes, it)
                     }
                 }
-                val cachedDigest = if (hasKnownModificationTime) {
-                    digestCache?.find(node.relativePath, snapshotAttributes)
-                } else null
                 val digest = cachedDigest ?: hashFile(
                     node.path,
                     attributesForHash,
                     callbacks,
                     hashBuffer,
-                    finalAttributesReader = if (hasKnownModificationTime) null else ({
+                    finalAttributesReader = {
                         WebDavDirectorySnapshot.readFreshFileAttributes(path)
-                    })
+                    }
                 ) { bytes ->
                     physicalBytesHashed = saturatedAdd(physicalBytesHashed, bytes)
                     progress.bytesChecked(inventory.side, bytes)
                     callbacks.onProgress(SyncStatus.SCANNING, 0, 0, physicalBytesHashed, 0)
                 }.also { value ->
-                    if (hasKnownModificationTime &&
-                        digestCache?.remember(node.relativePath, snapshotAttributes, value) == true
-                    ) {
+                    if (digestCache?.remember(node.relativePath, snapshotAttributes, value) == true) {
                         cachedFilesSeen += node.relativePath
                     }
                 }
@@ -545,11 +546,15 @@ object SyncScanner {
                 onBytes(count.toLong())
             }
         }
-        val finalAttributes = finalAttributesReader?.invoke() ?: readAttributes(path)
+        val finalAttributes = finalAttributesReader?.invoke() ?: when (path) {
+            is WebDavPath -> WebDavDirectorySnapshot.readFreshFileAttributes(path)
+            else -> readAttributes(path)
+        }
         if (!finalAttributes.isRegularFile || finalAttributes.isSymbolicLink ||
             finalAttributes.size() != initialAttributes.size() || total != initialAttributes.size() ||
             finalAttributes.lastModifiedTime() != initialAttributes.lastModifiedTime() ||
-            (initialAttributes.fileKey() != null && finalAttributes.fileKey() != initialAttributes.fileKey())
+            (initialAttributes.fileKey() != null && finalAttributes.fileKey() != initialAttributes.fileKey()) ||
+            initialAttributes.strongEntityTag != finalAttributes.strongEntityTag
         ) {
             throw IOException("Sync file changed during access")
         }

@@ -45,6 +45,7 @@ import me.zhanghai.android.files.provider.common.toLinkOptions
 import me.zhanghai.android.files.provider.common.toOpenOptions
 import me.zhanghai.android.files.provider.webdav.client.Authority
 import me.zhanghai.android.files.provider.webdav.client.Client
+import me.zhanghai.android.files.provider.webdav.client.DavUploadReceipt
 import me.zhanghai.android.files.provider.webdav.client.Protocol
 import me.zhanghai.android.files.provider.webdav.client.isSymbolicLink
 import java.io.IOException
@@ -160,6 +161,28 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
     @Throws(IOException::class)
     override fun newOutputStream(file: Path, vararg options: OpenOption): OutputStream {
         file as? WebDavPath ?: throw ProviderMismatchException(file.toString())
+        return newOutputStreamInternal(file, options)
+    }
+
+    @Throws(IOException::class)
+    internal fun newOutputStreamWithReceipt(
+        file: WebDavPath,
+        requestSha256: Boolean,
+        onCompleted: (DavUploadReceipt) -> Unit,
+        vararg options: OpenOption
+    ): OutputStream = newOutputStreamInternal(
+        file,
+        options,
+        requestSha256,
+        onCompleted
+    )
+
+    private fun newOutputStreamInternal(
+        file: WebDavPath,
+        options: Array<out OpenOption>,
+        requestSha256: Boolean = false,
+        onCompleted: ((DavUploadReceipt) -> Unit)? = null
+    ): OutputStream {
         val optionsSet = mutableSetOf(*options)
         if (optionsSet.isEmpty()) {
             optionsSet += StandardOpenOption.CREATE
@@ -183,7 +206,11 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
             throw NoSuchFileException(file.toString())
         }
         try {
-            return Client.put(file)
+            return if (onCompleted == null) {
+                Client.put(file)
+            } else {
+                Client.putWithReceipt(file, requestSha256, onCompleted)
+            }
         } catch (e: DavException) {
             throw e.toFileSystemException(file.toString())
         }

@@ -82,6 +82,23 @@ contents are processed; unexpected changes or incomplete listings stop the scan.
 Unchanged files can reuse validated digests, while changed files still undergo
 content verification. The initial scan and final verification use the same path.
 
+Strong WebDAV ETags bind cached SHA-256 digests to a server file version, size,
+and file identity. An unchanged version can reuse its digest even when the
+server omits modification times. Changed, disappearing, weak, malformed, or
+duplicate ETags cannot reuse a digest saved with a strong ETag. Servers without
+strong ETags retain the existing modification-time cache behavior; unknown
+modification times require content hashing.
+
+For saved Nextcloud connections, synchronization asks the server to compute
+SHA-256 while uploading a staging file. A matching computed hash and a fresh,
+matching strong ETag can replace the staging file's content readback. Missing
+or unusable response headers fall back to content verification. A valid but
+incorrect hash stops the operation before publishing and preserves recovery
+data. Source, backup, published destination, and changed-file final checks still
+hash contents. Ordinary browser uploads keep their existing behavior. Canonical
+Nextcloud DAV paths saved as WebDAV connections also support this optimization.
+See [the verification and readback measurements](NEXTCLOUD_VERIFICATION.md).
+
 The global network bandwidth limit defaults to 80 Mbps (about 10 MB/s); set it
 to 0 in the overview's bandwidth setting for unlimited throughput. The limit
 includes remote content verification as well as copying. First runs and runs

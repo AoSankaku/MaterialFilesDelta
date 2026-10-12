@@ -8,6 +8,7 @@ package me.zhanghai.android.files.provider.webdav
 import android.os.Parcelable
 import at.bitfire.dav4jvm.Response
 import java.time.Instant
+import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
@@ -20,6 +21,7 @@ import me.zhanghai.android.files.provider.webdav.client.isDirectory
 import me.zhanghai.android.files.provider.webdav.client.isSymbolicLink
 import me.zhanghai.android.files.provider.webdav.client.lastModifiedTime
 import me.zhanghai.android.files.provider.webdav.client.size
+import me.zhanghai.android.files.provider.webdav.client.strongEntityTag
 
 @Parcelize
 internal data class WebDavFileAttributes(
@@ -28,7 +30,8 @@ internal data class WebDavFileAttributes(
     override val creationTime: @WriteWith<FileTimeParceler> FileTime,
     override val type: BasicFileType,
     override val size: Long,
-    override val fileKey: Parcelable
+    override val fileKey: Parcelable,
+    val strongEntityTag: StrongEntityTag? = null
 ) : AbstractBasicFileAttributes() {
     companion object {
         fun from(response: Response, path: WebDavPath): WebDavFileAttributes =
@@ -45,8 +48,9 @@ internal data class WebDavFileAttributes(
                     }
                     val size = response.size
                     val fileKey = path
+                    val strongEntityTag = response.strongEntityTag
                     WebDavFileAttributes(
-                        lastModifiedTime, lastAccessTime, creationTime, type, size, fileKey
+                        lastModifiedTime, lastAccessTime, creationTime, type, size, fileKey, strongEntityTag
                     )
                 }
                 response.isSymbolicLink -> {
@@ -57,10 +61,13 @@ internal data class WebDavFileAttributes(
                     val size = 0L
                     val fileKey = path
                     WebDavFileAttributes(
-                        lastModifiedTime, lastAccessTime, creationTime, type, size, fileKey
+                        lastModifiedTime, lastAccessTime, creationTime, type, size, fileKey, null
                     )
                 }
                 else -> error(response)
             }
         }
 }
+
+internal val BasicFileAttributes.strongEntityTag: StrongEntityTag?
+    get() = (this as? WebDavFileAttributes)?.strongEntityTag

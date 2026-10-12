@@ -9,6 +9,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicReference
 import java8.nio.file.DirectoryStream
 import java8.nio.file.Files
 import java8.nio.file.LinkOption
@@ -27,6 +28,11 @@ import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.provider.linux.syscall.Syscall
 import me.zhanghai.android.files.provider.linux.syscall.SyscallException
 import me.zhanghai.android.files.provider.sftp.isSftpPath
+import me.zhanghai.android.files.provider.webdav.WebDavDirectorySnapshot
+import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
+import me.zhanghai.android.files.provider.webdav.WebDavPath
+import me.zhanghai.android.files.provider.webdav.client.DavUploadReceipt
+import me.zhanghai.android.files.provider.webdav.strongEntityTag
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
 import me.zhanghai.android.files.util.toHexString
 
@@ -493,30 +499,46 @@ object SyncRunner {
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(COPY_BUFFER_SIZE)
             var fileBytes = 0L
+            val requestServerHash = isNextcloudUploadHashEligible(stage)
+            val uploadReceipt = AtomicReference<DavUploadReceipt?>()
             source.newInputStream(LinkOption.NOFOLLOW_LINKS as OpenOption).use { input ->
-                Files.newOutputStream(stage, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-                    .use { output ->
-                        stageCreated = true
-                        while (true) {
-                            callbacks.checkCancelled()
-                            val count = input.read(buffer)
-                            if (count == -1) break
-                            output.write(buffer, 0, count)
-                            digest.update(buffer, 0, count)
-                            fileBytes += count
-                            callbacks.onProgress(
-                                SyncStatus.SYNCING,
-                                completedOperations,
-                                totalOperations,
-                                bytesCopied(count.toLong()),
-                                totalBytes
-                            )
-                        }
+                val output = if (requestServerHash) {
+                    WebDavFileSystemProvider.newOutputStreamWithReceipt(
+                        stage as WebDavPath,
+                        true,
+                        uploadReceipt::set,
+                        StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.WRITE
+                    )
+                } else {
+                    Files.newOutputStream(stage, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                }
+                output.use { stageOutput ->
+                    stageCreated = true
+                    while (true) {
+                        callbacks.checkCancelled()
+                        val count = input.read(buffer)
+                        if (count == -1) break
+                        stageOutput.write(buffer, 0, count)
+                        digest.update(buffer, 0, count)
+                        fileBytes += count
+                        callbacks.onProgress(
+                            SyncStatus.SYNCING,
+                            completedOperations,
+                            totalOperations,
+                            bytesCopied(count.toLong()),
+                            totalBytes
+                        )
                     }
+                }
             }
             val copiedDigest = digest.digest().toHexString().lowercase(Locale.ROOT)
             if (fileBytes != expectedSource.size || copiedDigest != expectedSource.digest) {
                 throw StaleSyncPlanException()
+            }
+            val receipt = uploadReceipt.get()
+            if (receipt?.sha256 != null && receipt.sha256 != copiedDigest) {
+                throw IOException("Server upload checksum does not match the copied content")
             }
 
             callbacks.checkCancelled()
@@ -524,7 +546,9 @@ object SyncRunner {
             validateStableRoot(targetRoot)
             revalidate(sourceRoot, source, expectedSource, callbacks)
             revalidate(targetRoot, target, expectedTarget, callbacks)
-            verifyEntry(stage, expectedSource, callbacks)
+            if (!isStageVerifiedByReceipt(stage, expectedSource, receipt, targetRoot, callbacks)) {
+                verifyEntry(stage, expectedSource, callbacks)
+            }
 
             var backupCreated = false
             if (expectedTarget != null) {
@@ -570,6 +594,31 @@ object SyncRunner {
             if (stageCreated) throw SyncRecoveryException(e)
             throw e
         }
+    }
+
+    private fun isStageVerifiedByReceipt(
+        stage: Path,
+        expectedSource: SyncEntry,
+        receipt: DavUploadReceipt?,
+        targetRoot: Path,
+        callbacks: SyncCallbacks
+    ): Boolean {
+        if (receipt?.sha256 == null || receipt.strongEntityTag == null) return false
+        val webDavStage = stage as? WebDavPath ?: return false
+        SyncScanner.validateAncestors(targetRoot, stage, includeLeaf = false)
+        callbacks.checkCancelled()
+        val attributes = try {
+            WebDavDirectorySnapshot.readFreshFileAttributes(webDavStage)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (_: Exception) {
+            return false
+        }
+        return attributes.isRegularFile && !attributes.isSymbolicLink &&
+            attributes.size() == expectedSource.size &&
+            attributes.strongEntityTag == receipt.strongEntityTag
     }
 
     private fun restoreBackupIfSafe(

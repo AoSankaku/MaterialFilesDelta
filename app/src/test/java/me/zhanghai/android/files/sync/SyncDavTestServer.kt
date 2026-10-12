@@ -14,6 +14,8 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.Executors
 import java8.nio.file.Files as ProviderFiles
 import java8.nio.file.Path
@@ -30,7 +32,11 @@ import me.zhanghai.android.files.storage.WebDavServerAuthenticator
 import me.zhanghai.android.files.util.valueCompat
 
 /** A small in-process DAV server backed by temporary local folders. */
-internal class SyncDavTestServer : AutoCloseable {
+internal class SyncDavTestServer(
+    val emitEntityTags: Boolean = false,
+    val computeUploadSha256: Boolean = false,
+    val nextcloudLayout: Boolean = false
+) : AutoCloseable {
     private val parent = Files.createTempDirectory("material-files-sync-dav-test").toFile()
     val left: File = File(parent, "left").apply { mkdir() }
     val right: File = File(parent, "right").apply { mkdir() }
@@ -42,21 +48,27 @@ internal class SyncDavTestServer : AutoCloseable {
         Protocol.DAV, "127.0.0.1", httpServer.address.port, "sync-test-${UUID.randomUUID()}"
     )
     private val fileSystem = WebDavFileSystemProvider.getOrNewFileSystem(authority)
-    val leftPath: Path = fileSystem.getPath("/left")
-    val rightPath: Path = fileSystem.getPath("/right")
+    val davRoot = if (nextcloudLayout) "/remote.php/dav/files/fixture" else ""
+    val leftPath: Path = fileSystem.getPath("$davRoot/left")
+    val rightPath: Path = fileSystem.getPath("$davRoot/right")
     val forbiddenPaths = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     val requests = java.util.Collections.synchronizedList(mutableListOf<Request>())
     @Volatile var onRequest: ((Request) -> Unit)? = null
     @Volatile var transformPropfindResponse: ((Request, ByteArray) -> ByteArray)? = null
+    @Volatile var transformPutHeaders: ((Request, Map<String, List<String>>) -> Map<String, List<String>>)? = null
+    @Volatile var entityTagOverride: ((String, File) -> String?)? = null
+    val downloadedBytes = AtomicLong()
 
-    data class Request(val method: String, val path: String, val depth: String?)
+    data class Request(val method: String, val path: String, val depth: String?, val requestedHash: String? = null)
 
     init {
         httpServer.executor = executor
         httpServer.createContext("/") { exchange -> handle(exchange) }
         httpServer.start()
         Settings.STORAGES.putValue(
-            previousStorages + listOf(
+            previousStorages + if (nextcloudLayout) listOf(
+                WebDavServer(null, null, authority, NoneAuthentication, davRoot.trimStart('/'))
+            ) else listOf(
                 WebDavServer(null, null, authority, NoneAuthentication, "left"),
                 WebDavServer(null, null, authority, NoneAuthentication, "right")
             )
@@ -92,7 +104,8 @@ internal class SyncDavTestServer : AutoCloseable {
     private fun handle(exchange: HttpExchange) {
         try {
             val requestPath = exchange.requestURI.path
-            val request = Request(exchange.requestMethod, requestPath, exchange.requestHeaders.getFirst("Depth"))
+            val request = Request(exchange.requestMethod, requestPath, exchange.requestHeaders.getFirst("Depth"),
+                exchange.requestHeaders.getFirst("X-Hash"))
             requests += request
             onRequest?.invoke(request)
             if (forbiddenPaths.any { requestPath == it || requestPath.startsWith("$it/") }) {
@@ -106,11 +119,24 @@ internal class SyncDavTestServer : AutoCloseable {
             }
             when (exchange.requestMethod.uppercase()) {
                 "PROPFIND" -> propfind(exchange, requestPath, file)
-                "GET" -> if (file.isFile) respond(exchange, 200, file.readBytes()) else respond(exchange, 404)
+                "GET" -> if (file.isFile) {
+                    val bytes = file.readBytes()
+                    downloadedBytes.addAndGet(bytes.size.toLong())
+                    respond(exchange, 200, bytes)
+                } else respond(exchange, 404)
                 "PUT" -> {
                     file.parentFile?.mkdirs()
                     exchange.requestBody.use { input ->
                         file.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    val headers = buildMap<String, List<String>> {
+                        if (emitEntityTags) entityTag(requestPath, file)?.let { put("ETag", listOf(it)) }
+                        if (computeUploadSha256 && request.requestedHash == "sha256") {
+                            put("X-Hash-SHA256", listOf(sha256(file.readBytes())))
+                        }
+                    }
+                    (transformPutHeaders?.invoke(request, headers) ?: headers).forEach { (name, values) ->
+                        exchange.responseHeaders[name] = values
                     }
                     respond(exchange, 201)
                 }
@@ -154,6 +180,9 @@ internal class SyncDavTestServer : AutoCloseable {
                         Instant.ofEpochMilli(item.lastModified()).atZone(ZoneOffset.UTC)
                     ))
                 append("</d:getlastmodified><d:creationdate>2020-01-01T00:00:00Z</d:creationdate>")
+                if (emitEntityTags) entityTag(path, item)?.let { tag ->
+                    append("<d:getetag>").append(xml(tag)).append("</d:getetag>")
+                }
                 append("</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>")
             }
             append("</d:multistatus>")
@@ -200,7 +229,12 @@ internal class SyncDavTestServer : AutoCloseable {
     }
 
     private fun backingFile(requestPath: String): File? {
-        val segments = requestPath.split('/').filter(String::isNotEmpty)
+        val localPath = if (nextcloudLayout) {
+            if (requestPath != davRoot && !requestPath.startsWith("$davRoot/")) return null
+            requestPath.removePrefix(davRoot)
+        } else requestPath
+        val segments = localPath.split('/').filter(String::isNotEmpty)
+        if (nextcloudLayout && segments.isEmpty()) return parent
         if (segments.isEmpty() || segments.any { it == "." || it == ".." || '\\' in it }) {
             return null
         }
@@ -211,6 +245,16 @@ internal class SyncDavTestServer : AutoCloseable {
         }
         return segments.drop(1).fold(root) { current, segment -> File(current, segment) }
     }
+
+    fun entityTag(path: String, file: File): String? {
+        val override = entityTagOverride
+        return if (override != null) override(path, file) else
+            "\"v-${sha256(if (file.isFile) file.readBytes() else
+                (file.lastModified().toString() + file.list()?.sorted()).toByteArray())}\""
+    }
+
+    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun encodedPath(path: String): String =
         path.split('/').joinToString("/") { Uri.encode(it, "-._~") }

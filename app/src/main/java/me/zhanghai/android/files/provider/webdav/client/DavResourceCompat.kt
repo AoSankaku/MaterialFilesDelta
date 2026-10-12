@@ -70,10 +70,29 @@ fun DavResource.putCompat(
     ifScheduleTag: String? = null,
     ifNoneMatch: Boolean = false,
     headers: Map<String, String> = emptyMap(),
+): OutputStream = putCompatInternal(ifETag, ifScheduleTag, ifNoneMatch, headers, null)
+
+@Throws(DavException::class, IOException::class)
+internal fun DavResource.putCompatWithReceipt(
+    requestSha256: Boolean,
+    onCompleted: (DavUploadReceipt) -> Unit
+): OutputStream = putCompatInternal(
+    headers = if (requestSha256) mapOf("X-Hash" to "sha256") else emptyMap(),
+    onCompleted = onCompleted
+)
+
+@Throws(DavException::class, IOException::class)
+private fun DavResource.putCompatInternal(
+    ifETag: String? = null,
+    ifScheduleTag: String? = null,
+    ifNoneMatch: Boolean = false,
+    headers: Map<String, String> = emptyMap(),
+    onCompleted: ((DavUploadReceipt) -> Unit)?
 ): OutputStream {
     val transferControl = NetworkTransferContext.current
     transferControl?.checkCancelled()
     val pipe = Pipe(DEFAULT_BUFFER_SIZE.toLong())
+    val uploadBodyCompleted = AtomicBoolean(false)
     val body = object : RequestBody() {
         override fun contentType(): MediaType? = null
         override fun isOneShot() = true
@@ -81,6 +100,7 @@ fun DavResource.putCompat(
             try {
                 if (transferControl == null) {
                     sink.writeAll(pipe.source)
+                    uploadBodyCompleted.set(true)
                 } else {
                     val buffer = Buffer()
                     while (true) {
@@ -91,6 +111,7 @@ fun DavResource.putCompat(
                         sink.write(buffer, count)
                         sink.emit()
                     }
+                    uploadBodyCompleted.set(true)
                 }
             } finally {
                 runCatching { pipe.source.close() }
@@ -222,8 +243,19 @@ fun DavResource.putCompat(
                 cancelUpload()
                 throw closeFailure ?: IOException("DAV upload completed without a response")
             }
-            response.use { checkStatus(it) }
+            var completedReceipt: DavUploadReceipt? = null
+            response.use {
+                checkStatus(it)
+                if (onCompleted != null) completedReceipt = DavUploadReceipt.parse(it.headers)
+            }
             closeFailure?.let { throw it }
+            if (onCompleted != null) {
+                if (!uploadBodyCompleted.get()) {
+                    throw IOException("DAV server responded before consuming the complete upload")
+                }
+                transferControl?.checkCancelled()
+                onCompleted(checkNotNull(completedReceipt))
+            }
         }
     }
 }

@@ -9,9 +9,11 @@ import at.bitfire.dav4jvm.HttpUtils
 import at.bitfire.dav4jvm.Response
 import at.bitfire.dav4jvm.property.webdav.CreationDate
 import at.bitfire.dav4jvm.property.webdav.GetContentLength
+import at.bitfire.dav4jvm.property.webdav.GetETag
 import at.bitfire.dav4jvm.property.webdav.GetLastModified
 import at.bitfire.dav4jvm.property.webdav.ResourceType
 import java.time.Instant
+import me.zhanghai.android.files.provider.webdav.StrongEntityTag
 
 val Response.creationTime: Instant?
     get() = this[CreationDate::class.java]?.creationDate?.let { HttpUtils.parseDate(it) }
@@ -24,6 +26,13 @@ val Response.isSymbolicLink: Boolean
 
 val Response.lastModifiedTime: Instant?
     get() = this[GetLastModified::class.java]?.lastModified
+
+internal val Response.strongEntityTag: StrongEntityTag?
+    get() = if (isSuccess()) {
+        properties.filterIsInstance<GetETag>().singleOrNull()?.rawETag?.let(StrongEntityTag::parse)
+    } else {
+        null
+    }
 
 val Response.size: Long
     get() = this[GetContentLength::class.java]?.contentLength ?: 0

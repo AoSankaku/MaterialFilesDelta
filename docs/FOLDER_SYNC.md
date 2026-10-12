@@ -52,13 +52,19 @@ the notification shows transferred/total bytes, a transfer percentage and a
 byte-based progress bar, including progress within a single large file. Expand
 the notification to see completed/total operations. Runs with only empty files,
 directory creation or deletion use operation counts and an operation-based bar.
-Folder checking shows bytes checked in the current folder with an indeterminate
-bar, since its total is not known yet. The final folder check still runs after
-transfer reaches 100%; the progress notification disappears when the run ends.
+Scanning first collects both directory inventories to determine the total size
+and item count, with an indeterminate "counting items" stage. Content checking
+then shows the percentage across both folders, checked/total bytes and items,
+and the folder currently being checked. The percentage uses file sizes and does
+not reset when checking switches from left to right. Validated digest-cache hits
+count as checked content without rereading the file. Empty files and folders use
+item counts, and 100% is shown only after every item has been checked. The final
+folder check after transfer has its own clearly labeled progress. The task list,
+details and notifications use the same scan progress; reopening the app retains
+the current run's totals. The progress notification disappears when the run ends.
 
 Tasks show state, completed/total operations, transferred bytes, last run time,
-and whether logging is enabled. Scanning is indeterminate until both snapshots
-are complete. Content hashing detects changes without relying on server clocks;
+and whether logging is enabled. Content hashing detects changes without relying on server clocks;
 reading remote file contents can consume substantial bandwidth.
 
 Optional logs keep the latest 500 events per task. Turning logging off stops new

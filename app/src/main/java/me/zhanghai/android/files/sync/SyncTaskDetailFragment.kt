@@ -247,6 +247,16 @@ class SyncTaskDetailFragment : Fragment() {
         binding.progress.isVisible = hasProgress
         binding.progressText.isVisible = hasProgress
         if (!hasProgress) return
+        if (current.status == SyncStatus.SCANNING) {
+            val scan = SyncScanPresentation.from(requireContext(), current)
+            binding.progress.isIndeterminate = scan.progress == null
+            if (scan.progress != null) {
+                binding.progress.max = SyncScanPresentation.PROGRESS_MAX
+                binding.progress.progress = scan.progress
+            }
+            binding.progressText.text = scan.text
+            return
+        }
         binding.progress.isIndeterminate = current.total <= 0
         if (current.total > 0) {
             binding.progress.max = PROGRESS_MAX

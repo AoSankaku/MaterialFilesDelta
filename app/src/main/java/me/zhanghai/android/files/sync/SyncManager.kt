@@ -360,6 +360,7 @@ object SyncManager {
             SyncNotifications.clearPaused(application, id)
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,
                 bytes = 0, totalBytes = 0, detail = "",
+                scanProgress = null,
                 conflicts = emptyList(), pendingResolution = null, pendingPlanFingerprint = null) }
             run.future = executor.submit { execute(run, record, approval, resolution, onFinished) }
             return true
@@ -398,19 +399,46 @@ object SyncManager {
             override fun checkCancelled() = cancellationCheck.check()
             override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) {
                 checkCancelled()
+                if (status == SyncStatus.SCANNING && run.hasStructuredScanProgress) return
+                val clearScanProgress = status != SyncStatus.SCANNING && run.scanProgress != null
                 if (status != SyncStatus.SCANNING) {
                     run.progressCompleted = completed
                     run.progressTotal = total
                     run.bytes = bytes
                     run.totalBytes = totalBytes
+                    run.scanProgress = null
                 }
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastProgress < 250 && (total == 0 || completed != total)) return
+                if (!clearScanProgress && now - lastProgress < 250 &&
+                    (status == SyncStatus.SCANNING || total == 0 || completed != total)) return
                 lastProgress = now
                 synchronized(lock) {
                     cancellationCheck.checkImmediate()
                     mutateLocked(run.id) { it.copy(status = status, completed = completed, total = total,
-                        bytes = bytes, totalBytes = totalBytes) }
+                        bytes = bytes, totalBytes = totalBytes,
+                        scanProgress = if (status == SyncStatus.SCANNING) it.scanProgress else null) }
+                }
+                if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
+            }
+            override fun onScanProgress(progress: SyncScanProgress) {
+                checkCancelled()
+                val previous = run.scanProgress
+                run.scanProgress = progress
+                run.hasStructuredScanProgress = true
+                val stageName = if (progress.finalCheck) "recheck" else "scan"
+                run.currentStage = "${stageName}_${progress.side?.name?.lowercase(Locale.ROOT) ?: "discovering"}"
+                run.currentSide = progress.side
+                val complete = progress.finished && progress.stage == SyncScanStage.CHECKING &&
+                    progress.totalEntries != null && progress.completedEntries >= progress.totalEntries &&
+                    progress.totalBytes != null && progress.checkedBytes >= progress.totalBytes
+                val transitioned = previous == null || previous.stage != progress.stage ||
+                    previous.side != progress.side || previous.finalCheck != progress.finalCheck
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (!transitioned && !complete && now - run.lastScanProgressAt < 250) return
+                run.lastScanProgressAt = now
+                synchronized(lock) {
+                    cancellationCheck.checkImmediate()
+                    mutateLocked(run.id) { it.copy(status = SyncStatus.SCANNING, scanProgress = progress) }
                 }
                 if (!run.manual) SyncNotifications.backgroundProgress(application, records.value.find { it.task.id == run.id })
             }
@@ -712,6 +740,9 @@ object SyncManager {
         var progressTotal = 0
         var bytes = 0L
         var totalBytes = 0L
+        @Volatile var scanProgress: SyncScanProgress? = null
+        @Volatile var hasStructuredScanProgress = false
+        @Volatile var lastScanProgressAt = 0L
         var currentStage = "validation"
         var currentSide: SyncSide? = null
         var currentPath = ""

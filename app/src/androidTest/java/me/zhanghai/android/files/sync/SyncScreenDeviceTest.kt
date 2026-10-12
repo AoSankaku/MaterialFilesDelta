@@ -10,6 +10,7 @@ import android.test.InstrumentationTestCase
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import java.io.File
@@ -43,6 +44,45 @@ class SyncScreenDeviceTest : InstrumentationTestCase() {
         } finally {
             super.tearDown()
         }
+    }
+
+    fun testKnownScanProgressMatchesOverviewDetailsAndReopenedScreen() {
+        val fixture = insert("Scan progress", SyncStatus.SCANNING)
+        val id = fixture.task.id
+        val scan = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 1, 2, 512, 1024)
+        val record = fixture.copy(scanProgress = scan)
+        repository.update(record)
+        onMain { SyncManager.refresh() }
+        val expected = SyncScanPresentation.from(instrumentation.targetContext, record).text
+        val overview = launch(Intent(instrumentation.targetContext, SyncActivity::class.java))
+        await("Overview should show the percentage and checked totals") {
+            var value = ""
+            onMain {
+                value = overview.findViewById<LinearLayout>(R.id.tasksContainer)
+                    .getChildAt(0).findViewById<TextView>(R.id.statusText).text.toString()
+            }
+            value == expected
+        }
+        val firstDetail = launch(SyncTaskActivity.createIntent(instrumentation.targetContext, id))
+        await("Detail should show the same scan progress") { text(firstDetail, R.id.progressText) == expected }
+        onMain {
+            val progress = firstDetail.findViewById<ProgressBar>(R.id.progress)
+            assertFalse(progress.isIndeterminate)
+            assertEquals(1000, progress.max)
+            assertEquals(500, progress.progress)
+            firstDetail.finish()
+        }
+        instrumentation.waitForIdleSync()
+        val reopened = launch(SyncTaskActivity.createIntent(instrumentation.targetContext, id))
+        await("Reopening detail should retain the percentage") { text(reopened, R.id.progressText) == expected }
+        repository.update(record.copy(scanProgress = SyncScanProgress(SyncScanStage.DISCOVERING,
+            SyncSide.LEFT, 123, finalCheck = true)))
+        onMain { SyncManager.refresh() }
+        await("Final inventory should use the counting stage") {
+            text(reopened, R.id.progressText).contains(reopened.getString(R.string.sync_scan_final_check)) &&
+                text(reopened, R.id.progressText).contains("123")
+        }
+        onMain { assertTrue(reopened.findViewById<ProgressBar>(R.id.progress).isIndeterminate) }
     }
 
     fun testOverviewSummarizesRecoveryAndOpensSeparateDetailAndCreateScreens() {

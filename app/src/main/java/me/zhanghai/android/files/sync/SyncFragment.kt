@@ -253,29 +253,32 @@ class SyncFragment : Fragment() {
         }
     }
 
-    private fun statusText(record: SyncRecord): String = getString(
-        when {
-            record.status == SyncStatus.PAUSED && record.detail == "recovery_required" ->
-                R.string.sync_status_recovery_required
-            record.status == SyncStatus.PAUSED && record.detail == "plan_changed" ->
-                R.string.sync_status_plan_changed
-            record.detail == "mobile_data" &&
-                (record.status == SyncStatus.IDLE || record.status == SyncStatus.PAUSED) ->
-                R.string.sync_status_mobile_data
-            !record.task.enabled && record.status == SyncStatus.PAUSED ->
-                R.string.sync_status_schedule_off
-            else -> when (record.status) {
-                SyncStatus.IDLE -> R.string.sync_status_idle
-                SyncStatus.SCANNING -> R.string.sync_status_scanning
-                SyncStatus.SYNCING -> R.string.sync_status_syncing
-                SyncStatus.COMPLETE -> R.string.sync_status_complete
-                SyncStatus.PAUSED -> R.string.sync_status_paused
-                SyncStatus.CONFLICT -> R.string.sync_status_conflict
-                SyncStatus.DELETION_REVIEW -> R.string.sync_status_deletion_review
-                SyncStatus.ERROR -> R.string.sync_status_error
+    private fun statusText(record: SyncRecord): String {
+        if (record.status == SyncStatus.SCANNING) return SyncScanPresentation.from(requireContext(), record).text
+        return getString(
+            when {
+                record.status == SyncStatus.PAUSED && record.detail == "recovery_required" ->
+                    R.string.sync_status_recovery_required
+                record.status == SyncStatus.PAUSED && record.detail == "plan_changed" ->
+                    R.string.sync_status_plan_changed
+                record.detail == "mobile_data" &&
+                    (record.status == SyncStatus.IDLE || record.status == SyncStatus.PAUSED) ->
+                    R.string.sync_status_mobile_data
+                !record.task.enabled && record.status == SyncStatus.PAUSED ->
+                    R.string.sync_status_schedule_off
+                else -> when (record.status) {
+                    SyncStatus.IDLE -> R.string.sync_status_idle
+                    SyncStatus.SCANNING -> R.string.sync_status_scanning
+                    SyncStatus.SYNCING -> R.string.sync_status_syncing
+                    SyncStatus.COMPLETE -> R.string.sync_status_complete
+                    SyncStatus.PAUSED -> R.string.sync_status_paused
+                    SyncStatus.CONFLICT -> R.string.sync_status_conflict
+                    SyncStatus.DELETION_REVIEW -> R.string.sync_status_deletion_review
+                    SyncStatus.ERROR -> R.string.sync_status_error
+                }
             }
-        }
-    )
+        )
+    }
 
     private fun statusIcon(record: SyncRecord): Int = when {
         needsAttention(record) -> R.drawable.sync_status_attention_24

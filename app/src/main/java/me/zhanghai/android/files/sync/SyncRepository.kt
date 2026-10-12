@@ -499,6 +499,18 @@ internal class SyncRepository(context: Context) {
         put("fingerprint", record.pendingPlanFingerprint); put("initialized", record.initialized)
         put("conflicts", JSONArray(record.conflicts))
         record.pendingResolution?.let { put("pendingResolution", encodeResolution(it)) }
+        record.scanProgress?.let { progress ->
+            put("scanProgress", JSONObject().apply {
+                put("stage", progress.stage.name)
+                put("side", progress.side?.name)
+                put("completedEntries", progress.completedEntries)
+                put("totalEntries", progress.totalEntries)
+                put("checkedBytes", progress.checkedBytes)
+                put("totalBytes", progress.totalBytes)
+                put("finalCheck", progress.finalCheck)
+                put("finished", progress.finished)
+            })
+        }
     }
 
     private fun decodeRecord(config: String, state: String): SyncRecord {
@@ -517,8 +529,29 @@ internal class SyncRepository(context: Context) {
                 conflicts = List(conflicts.length()) { index -> conflicts.getString(index) },
                 pendingResolution = it.optJSONObject("pendingResolution")?.let { value ->
                     runCatching { decodeResolution(value) }.getOrNull()
+                },
+                scanProgress = it.optJSONObject("scanProgress")?.let { value ->
+                    runCatching { decodeScanProgress(value) }.getOrNull()
                 })
         }
+    }
+
+    private fun decodeScanProgress(json: JSONObject): SyncScanProgress {
+        val progress = SyncScanProgress(
+            SyncScanStage.valueOf(json.getString("stage")),
+            json.optString("side").takeIf { it.isNotEmpty() && it != "null" }?.let(SyncSide::valueOf),
+            json.getInt("completedEntries"),
+            if (json.isNull("totalEntries")) null else json.getInt("totalEntries"),
+            json.getLong("checkedBytes"),
+            if (json.isNull("totalBytes")) null else json.getLong("totalBytes"),
+            json.optBoolean("finalCheck"), json.optBoolean("finished")
+        )
+        require(progress.completedEntries >= 0 && progress.checkedBytes >= 0)
+        progress.totalEntries?.let { require(it >= progress.completedEntries) }
+        progress.totalBytes?.let { require(it >= progress.checkedBytes) }
+        require(!progress.finished || (progress.stage == SyncScanStage.CHECKING &&
+            progress.totalEntries == progress.completedEntries && progress.totalBytes == progress.checkedBytes))
+        return progress
     }
 
     private fun encodeResolution(resolution: SyncResolution) = JSONObject().apply {

@@ -47,6 +47,26 @@ class SyncRunnerTest {
     }
 
     @Test
+    fun scanProgressCallbackFailuresAreReportedAsCallbackErrors() {
+        val fixture = roots()
+        try {
+            val callbacks = object : Callbacks() {
+                override fun onScanProgress(progress: SyncScanProgress) {
+                    throw IllegalStateException("progress observer failed")
+                }
+            }
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY,
+                emptyMap(), null, callbacks)
+
+            assertEquals(SyncStatus.ERROR, result.status)
+            assertEquals("callback_error", result.detail)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun initialTwoWayMergeThenTrackedEditsAndDeletesConverge() {
         val fixture = roots()
         try {
@@ -352,6 +372,113 @@ class SyncRunnerTest {
         } finally {
             if (java.nio.file.Files.isSymbolicLink(left.toPath())) {
                 java.nio.file.Files.deleteIfExists(left.toPath())
+            }
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun addingNestedFileWhileHashingLastCapturedChildInvalidatesInventory() {
+        SyncDavTestServer().use { fixture ->
+            val nested = File(fixture.left, "nested").apply { mkdir() }
+            File(nested, "captured.txt").writeText("captured content")
+            val addedFile = File(nested, "added-during-check.txt")
+            val nestedPath = fixture.leftPath.resolve("nested")
+            assertTrue(nested.setLastModified(1_700_000_000_000L))
+            var added = false
+            val progress = mutableListOf<SyncScanProgress>()
+            val callbacks = object : Callbacks() {
+                override fun onScanProgress(value: SyncScanProgress) {
+                    progress += value
+                }
+
+                override fun onProgress(
+                    status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long
+                ) {
+                    if (!added && status == SyncStatus.SCANNING && bytes > 0) {
+                        addedFile.writeText("new content")
+                        assertTrue(nested.setLastModified(1_800_000_000_000L))
+                        fixture.refresh(nestedPath)
+                        added = true
+                    }
+                }
+            }
+
+            try {
+                SyncScanner.scan(fixture.leftPath, callbacks, SyncSide.LEFT)
+                throw AssertionError("Expected the changed directory inventory to be rejected")
+            } catch (exception: SyncPathFailure) {
+                // The post-children directory check must detect entries added during hashing.
+                assertEquals("nested", exception.relativePath)
+            }
+
+            assertTrue(added)
+            assertTrue(addedFile.exists())
+            assertTrue(progress.none { it.finished })
+        }
+    }
+
+    @Test
+    fun nestedParentReplacedBySymlinkAfterFirstSiblingIsRejectedBeforeCachedRead() {
+        val root = File.createTempFile("sync-scan-parent-guard", "").apply { delete(); mkdir() }
+        val left = File(root, "left").apply { mkdir() }
+        val right = File(root, "right").apply { mkdir() }
+        val outer = File(left, "outer").apply { mkdir() }
+        val nested = File(outer, "nested").apply { mkdir() }
+        val movedNested = File(root, "nested-original")
+        val target = File(root, "symlink-target").apply { mkdir() }
+        try {
+            val probeLink = File(root, "symlink-probe")
+            try {
+                java.nio.file.Files.createSymbolicLink(probeLink.toPath(), target.toPath())
+                java.nio.file.Files.delete(probeLink.toPath())
+            } catch (exception: Exception) {
+                assumeNoException(exception)
+            }
+
+            val firstBytes = "first cached file".toByteArray()
+            val secondBytes = "second cached file".toByteArray()
+            File(nested, "a-first.bin").writeBytes(firstBytes)
+            File(nested, "z-second.bin").writeBytes(secondBytes)
+            val rightOuter = File(right, "outer").apply { mkdir() }
+            val rightNested = File(rightOuter, "nested").apply { mkdir() }
+            File(rightNested, "a-first.bin").writeBytes(firstBytes)
+            File(rightNested, "z-second.bin").writeBytes(secondBytes)
+
+            val leftPath = Paths.get(left.toURI())
+            val rightPath = Paths.get(right.toURI())
+            val warmCallbacks = Callbacks()
+            SyncScanner.scan(leftPath, warmCallbacks, SyncSide.LEFT, SyncDigestCache(leftPath, null))
+            val leftCache = warmCallbacks.cacheStates.getValue(SyncSide.LEFT)
+            var replaced = false
+            val progress = mutableListOf<SyncScanProgress>()
+            val callbacks = object : Callbacks() {
+                override fun onScanProgress(value: SyncScanProgress) {
+                    progress += value
+                    if (!replaced && !value.finalCheck && value.stage == SyncScanStage.CHECKING &&
+                        value.side == SyncSide.LEFT && value.completedEntries == 3
+                    ) {
+                        assertTrue(nested.renameTo(movedNested))
+                        java.nio.file.Files.createSymbolicLink(nested.toPath(), movedNested.toPath())
+                        replaced = true
+                    }
+                }
+            }
+
+            val result = SyncRunner.run(leftPath, rightPath, SyncMode.ONE_WAY,
+                emptyMap(), null, callbacks, mapOf(SyncSide.LEFT to leftCache))
+
+            assertTrue(replaced)
+            assertEquals(SyncStatus.ERROR, result.status)
+            assertEquals(SyncSide.LEFT, result.failure?.side)
+            assertEquals("scan_left", result.failure?.stage)
+            val lastProgress = progress.last { !it.finalCheck && it.stage == SyncScanStage.CHECKING }
+            assertEquals(firstBytes.size.toLong(), lastProgress.checkedBytes)
+            assertEquals(3, lastProgress.completedEntries)
+            assertTrue(lastProgress.completedEntries < lastProgress.totalEntries!!)
+        } finally {
+            if (java.nio.file.Files.isSymbolicLink(nested.toPath())) {
+                java.nio.file.Files.deleteIfExists(nested.toPath())
             }
             root.deleteRecursively()
         }
@@ -1043,7 +1170,7 @@ class SyncRunnerTest {
         }
     }
 
-    private class Callbacks : SyncCallbacks {
+    private open class Callbacks : SyncCallbacks {
         val checkpoints = mutableListOf<Map<String, SyncEntry>>()
         val cacheStates = mutableMapOf<SyncSide, SyncDigestCacheState>()
         var cancel = false

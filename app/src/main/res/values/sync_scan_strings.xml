@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_scan_initial_check">Scanning</string>
+    <string name="sync_scan_final_check">Final verification</string>
+    <string name="sync_scan_both_folders">Both folders</string>
+    <string name="sync_scan_discovering">%1$s · counting items in %2$s…</string>
+    <string name="sync_scan_discovered_entries">%1$d items found across both folders; calculating the total</string>
+    <string name="sync_scan_checking_unknown">%1$s · checking %2$s…</string>
+    <string name="sync_scan_checking_percent">%1$s: both folders %2$d%% · checking %3$s</string>
+    <string name="sync_scan_checked_totals">Checked %1$s of %2$s · %3$d of %4$d items</string>
+</resources>

@@ -186,6 +186,30 @@ class SyncNotificationsTest {
         assertTrue(notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
     }
 
+    @Test fun knownScanTotalsShowOverallPercentageAndExpandedCounts() {
+        val record = SyncRecord(task, status = SyncStatus.SCANNING, scanProgress =
+            SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 2, 5, 512, 1024))
+        val display = SyncScanPresentation.from(context, record)
+        val notification = SyncNotifications.progress(context, record)
+        assertEquals(display.summary, notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals(display.text, notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+        assertEquals(500, notification.extras.getInt(Notification.EXTRA_PROGRESS))
+        assertEquals(1000, notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+        assertFalse(notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+    }
+
+    @Test fun inventoryDiscoveryAndFinalVerificationHaveDistinctLabels() {
+        val discovery = SyncRecord(task, status = SyncStatus.SCANNING, scanProgress =
+            SyncScanProgress(SyncScanStage.DISCOVERING, SyncSide.LEFT, 123))
+        val notification = SyncNotifications.progress(context, discovery)
+        assertTrue(notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        assertTrue(notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString().contains("123"))
+        val verification = discovery.copy(scanProgress =
+            SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 1, 2, 512, 1024, true))
+        assertTrue(SyncNotifications.progress(context, verification).extras
+            .getCharSequence(Notification.EXTRA_TEXT).toString().startsWith("Final verification"))
+    }
+
     @Test fun syncingWithNoKnownTotalsRemainsIndeterminate() {
         val notification = SyncNotifications.progress(context, SyncRecord(task, status = SyncStatus.SYNCING))
         assertEquals(context.getString(R.string.sync_notification_copying),

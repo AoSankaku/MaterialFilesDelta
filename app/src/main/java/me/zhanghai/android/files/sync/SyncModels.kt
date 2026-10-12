@@ -4,6 +4,18 @@ enum class SyncMode { ONE_WAY, TWO_WAY }
 enum class SyncSide { LEFT, RIGHT }
 enum class SyncOperationKind { COPY, CREATE_DIRECTORY, DELETE }
 enum class SyncStatus { IDLE, SCANNING, SYNCING, COMPLETE, PAUSED, CONFLICT, DELETION_REVIEW, ERROR }
+enum class SyncScanStage { DISCOVERING, CHECKING }
+
+data class SyncScanProgress(
+    val stage: SyncScanStage,
+    val side: SyncSide? = null,
+    val completedEntries: Int = 0,
+    val totalEntries: Int? = null,
+    val checkedBytes: Long = 0,
+    val totalBytes: Long? = null,
+    val finalCheck: Boolean = false,
+    val finished: Boolean = false
+)
 
 /** Equality deliberately uses content hashes instead of provider clocks. */
 data class SyncEntry(val directory: Boolean, val size: Long = 0, val digest: String = "")
@@ -86,7 +98,8 @@ data class SyncRecord(
     val baseline: Map<String, SyncEntry> = emptyMap(),
     val initialized: Boolean = false,
     val conflicts: List<String> = emptyList(),
-    val pendingResolution: SyncResolution? = null
+    val pendingResolution: SyncResolution? = null,
+    val scanProgress: SyncScanProgress? = null
 )
 
 data class SyncLog(
@@ -105,6 +118,8 @@ interface SyncCallbacks {
     fun onLog(event: String, relativePath: String = "", details: String = "", flush: Boolean = false) = Unit
     /** Called after a complete scan or cache invalidation; persistence is optional. */
     fun onScanCache(side: SyncSide, state: SyncDigestCacheState) = Unit
+    /** Structured scan progress includes both roots and counts cached files as checked work. */
+    fun onScanProgress(progress: SyncScanProgress) = Unit
     /** Called after each completed operation, so interrupted runs retain their history. */
     fun onCheckpoint(baseline: Map<String, SyncEntry>)
 }

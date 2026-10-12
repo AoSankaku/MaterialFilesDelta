@@ -76,6 +76,35 @@ class SyncRepositoryTest {
         assertEquals("INTERRUPTED", repository.logs(task.id).single().event)
     }
 
+    @Test fun scanTotalsAndActiveSideSurviveReopenAndInterruptedRecovery() {
+        val progress = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 3, 7, 512, 1024, true)
+        repository.insert(SyncRecord(task, status = SyncStatus.SCANNING, scanProgress = progress))
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(progress, repository.get(task.id)!!.scanProgress)
+        repository.recoverInterrupted()
+        assertEquals(SyncStatus.PAUSED, repository.get(task.id)!!.status)
+        assertEquals(progress, repository.get(task.id)!!.scanProgress)
+    }
+
+    @Test fun discoveringScanDoesNotInventTotalsOnRestore() {
+        val progress = SyncScanProgress(SyncScanStage.DISCOVERING, SyncSide.LEFT, 123)
+        repository.insert(SyncRecord(task, status = SyncStatus.SCANNING, scanProgress = progress))
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(progress, repository.get(task.id)!!.scanProgress)
+        assertNull(repository.get(task.id)!!.scanProgress!!.totalBytes)
+        assertNull(repository.get(task.id)!!.scanProgress!!.totalEntries)
+    }
+
+    @Test fun finishedScanStateSurvivesReopen() {
+        val progress = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.RIGHT, 7, 7, 1024, 1024, finished = true)
+        repository.insert(SyncRecord(task, status = SyncStatus.SCANNING, scanProgress = progress))
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(progress, repository.get(task.id)!!.scanProgress)
+    }
+
     @Test fun restartDoesNotApproveDeletionsOrResolveConflicts() {
         repository.insert(SyncRecord(task, status = SyncStatus.DELETION_REVIEW,
             pendingDeletes = listOf("RIGHT: a", "RIGHT: b"), pendingPlanFingerprint = "specific-plan"))

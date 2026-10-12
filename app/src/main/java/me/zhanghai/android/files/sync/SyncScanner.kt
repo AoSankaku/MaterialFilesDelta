@@ -82,20 +82,56 @@ object SyncScanner {
         side: SyncSide?,
         digestCache: SyncDigestCache?
     ): Map<String, SyncEntry> {
-        val validatedRoot = validateRoot(root)
-        val entries = LinkedHashMap<String, SyncEntry>()
-        val hashBuffer = ByteArray(BUFFER_SIZE)
-        val cachedFilesSeen = mutableSetOf<String>()
-        var bytesHashed = 0L
-        var visited = 0
+        val progress = SyncScanProgressReporter(callbacks, finalCheck = false)
+        val inventory = inventory(root, callbacks, side, progress)
+        progress.setTotals(inventory.totalEntries, inventory.totalBytes)
+        val result = scanInventory(inventory, callbacks, digestCache, progress)
+        progress.finish(side)
+        return result
+    }
 
-        fun walk(directory: Path, parent: String, depth: Int) {
+    /** Captures one metadata-only inventory. No file contents are opened during this pass. */
+    internal fun inventory(
+        root: Path,
+        callbacks: SyncCallbacks,
+        side: SyncSide?,
+        progress: SyncScanProgressReporter
+    ): SyncScanInventory {
+        callbacks.checkCancelled()
+        val validatedRoot = try {
+            validateRoot(root)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (exception: Exception) {
+            throw SyncPathFailure(side, "", exception)
+        }
+        val rootAttributes = try {
+            readAttributes(validatedRoot).also { attributes ->
+                requireSafeAttributes(validatedRoot, attributes)
+                if (!attributes.isDirectory) throw IOException("Sync root changed during scan")
+            }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (exception: Exception) {
+            throw SyncPathFailure(side, "", exception)
+        }
+
+        var visited = 0
+        var totalBytes = 0L
+
+        fun walk(directory: Path, parent: String, depth: Int): List<SyncScanNode> {
             callbacks.checkCancelled()
             if (depth > MAX_DEPTH) throw IOException("Sync tree is too deep")
             val directoryAttributes = readAttributes(directory)
             requireSafeAttributes(directory, directoryAttributes)
             if (!directoryAttributes.isDirectory) throw IOException("Sync tree changed during scan")
             if (CryptomatorVault.isVaultRoot(directory)) throw IOException("Unsupported sync root")
+            val nodes = mutableListOf<SyncScanNode>()
+            val names = HashSet<String>()
             val stream = directory.newDirectoryStream()
             try {
                 val iterator = stream.iterator()
@@ -105,6 +141,7 @@ object SyncScanner {
                     val name = nameOf(child)
                     val relative = if (parent.isEmpty()) name else "$parent/$name"
                     try {
+                        if (!names.add(name)) throw IOException("Ambiguous sync filename")
                         if (name == VAULT_MARKER || name == MASTER_KEY_MARKER) {
                             throw IOException("Unsupported sync root")
                         }
@@ -114,25 +151,14 @@ object SyncScanner {
                         requireSafeAttributes(child, attributes)
                         visited++
                         if (visited > MAX_ENTRIES) throw IOException("Sync tree is too large")
+                        progress.discovered(side)
                         if (attributes.isDirectory) {
-                            putUnique(entries, relative, SyncEntry(directory = true))
-                            walk(child, relative, depth + 1)
+                            val children = walk(child, relative, depth + 1)
+                            nodes += SyncScanNode(relative, child, attributes, children)
                         } else {
-                            val cachedDigest = digestCache?.find(relative, attributes)
-                            val digest = cachedDigest ?: hashFile(child, attributes, callbacks, hashBuffer) { bytes ->
-                                    bytesHashed += bytes
-                                    callbacks.onProgress(SyncStatus.SCANNING, 0, 0, bytesHashed, 0)
-                                }.also {
-                                    if (digestCache?.remember(relative, attributes, it) == true) {
-                                        cachedFilesSeen += relative
-                                    }
-                            }
-                            if (cachedDigest != null) cachedFilesSeen += relative
-                            putUnique(
-                                entries,
-                                relative,
-                                SyncEntry(directory = false, size = attributes.size(), digest = digest)
-                            )
+                            if (attributes.size() < 0) throw IOException("Invalid sync file size")
+                            totalBytes = saturatedAdd(totalBytes, attributes.size())
+                            nodes += SyncScanNode(relative, child, attributes, emptyList())
                         }
                     } catch (exception: CancellationException) {
                         throw exception
@@ -153,13 +179,159 @@ object SyncScanner {
             } finally {
                 stream.close()
             }
+            return nodes
+        }
+
+        val rootNode = try {
+            SyncScanNode("", validatedRoot, rootAttributes, walk(validatedRoot, "", 0))
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (exception: SyncPathFailure) {
+            throw exception
+        } catch (exception: Exception) {
+            throw SyncPathFailure(side, "", exception)
+        }
+        return SyncScanInventory(side, validatedRoot, rootAttributes, rootNode, visited, totalBytes)
+    }
+
+    /** Hashes or reuses the captured files after validating their captured metadata again. */
+    internal fun scanInventory(
+        inventory: SyncScanInventory,
+        callbacks: SyncCallbacks,
+        digestCache: SyncDigestCache?,
+        progress: SyncScanProgressReporter
+    ): Map<String, SyncEntry> {
+        try {
+            if (validateRoot(inventory.root) != inventory.root) {
+                throw IOException("Sync root changed during scan")
+            }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (exception: SyncPathFailure) {
+            throw exception
+        } catch (exception: Exception) {
+            throw SyncPathFailure(inventory.side, "", exception)
+        }
+        val entries = LinkedHashMap<String, SyncEntry>()
+        val cachedFilesSeen = mutableSetOf<String>()
+        val hashBuffer = ByteArray(BUFFER_SIZE)
+        var physicalBytesHashed = 0L
+
+        fun verifyRootIdentity(relativePath: String) {
+            val current = readAttributes(inventory.root)
+            requireSafeAttributes(inventory.root, current)
+            if (!current.isDirectory ||
+                (inventory.rootAttributes.fileKey() != null &&
+                    current.fileKey() != inventory.rootAttributes.fileKey()) ||
+                current.lastModifiedTime() != inventory.rootAttributes.lastModifiedTime()
+            ) {
+                throw SyncPathFailure(inventory.side, relativePath, IOException("Sync root changed during scan"))
+            }
+        }
+
+        fun verifyMetadata(node: SyncScanNode, current: BasicFileAttributes) {
+            requireSafeAttributes(node.path, current)
+            val expected = node.attributes
+            if (current.isDirectory != expected.isDirectory || current.isRegularFile != expected.isRegularFile ||
+                current.size() != expected.size() || current.lastModifiedTime() != expected.lastModifiedTime() ||
+                (expected.fileKey() != null && current.fileKey() != expected.fileKey())
+            ) {
+                throw IOException("Sync entry changed during scan")
+            }
+        }
+
+        fun walk(node: SyncScanNode, isRoot: Boolean = false) {
+            callbacks.checkCancelled()
+            if (isRoot) {
+                verifyRootIdentity("")
+                if (CryptomatorVault.isVaultRoot(node.path)) throw IOException("Unsupported sync root")
+                node.children.forEach { child ->
+                    try {
+                        walk(child)
+                    } catch (exception: CancellationException) {
+                        throw exception
+                    } catch (exception: InterruptedIOException) {
+                        throw exception
+                    } catch (exception: SyncPathFailure) {
+                        throw exception
+                    } catch (exception: Exception) {
+                        throw SyncPathFailure(inventory.side, child.relativePath, exception)
+                    }
+                }
+                // The root may have gained entries while its captured children were checked.
+                verifyRootIdentity("")
+                return
+            } else {
+                verifyRootIdentity(node.relativePath)
+                validateAncestors(inventory.root, node.path, includeLeaf = false)
+                val current = readAttributes(node.path)
+                verifyMetadata(node, current)
+                if (node.attributes.isDirectory) {
+                    if (CryptomatorVault.isVaultRoot(node.path)) throw IOException("Unsupported sync root")
+                    putUnique(entries, node.relativePath, SyncEntry(directory = true))
+                    progress.entryCompleted(inventory.side)
+                    node.children.forEach { child ->
+                        try {
+                            walk(child)
+                        } catch (exception: CancellationException) {
+                            throw exception
+                        } catch (exception: InterruptedIOException) {
+                            throw exception
+                        } catch (exception: SyncPathFailure) {
+                            throw exception
+                        } catch (exception: Exception) {
+                            throw SyncPathFailure(inventory.side, child.relativePath, exception)
+                        }
+                    }
+                    // Recheck after the captured children: a new entry added while the last
+                    // captured file was hashed must invalidate this inventory.
+                    verifyRootIdentity(node.relativePath)
+                    validateAncestors(inventory.root, node.path, includeLeaf = false)
+                    verifyMetadata(node, readAttributes(node.path))
+                    return
+                }
+
+                val cachedDigest = digestCache?.find(node.relativePath, current)
+                val digest = cachedDigest ?: hashFile(node.path, current, callbacks, hashBuffer) { bytes ->
+                    physicalBytesHashed = saturatedAdd(physicalBytesHashed, bytes)
+                    progress.bytesChecked(inventory.side, bytes)
+                    callbacks.onProgress(SyncStatus.SCANNING, 0, 0, physicalBytesHashed, 0)
+                }.also { value ->
+                    if (digestCache?.remember(node.relativePath, current, value) == true) {
+                        cachedFilesSeen += node.relativePath
+                    }
+                }
+                if (cachedDigest != null) {
+                    cachedFilesSeen += node.relativePath
+                    progress.bytesChecked(inventory.side, current.size())
+                }
+                putUnique(entries, node.relativePath,
+                    SyncEntry(directory = false, size = current.size(), digest = digest))
+                progress.entryCompleted(inventory.side)
+            }
         }
 
         callbacks.onProgress(SyncStatus.SCANNING, 0, 0, 0, 0)
-        walk(validatedRoot, "", 0)
+        progress.checking(inventory.side)
+        try {
+            walk(inventory.rootNode, isRoot = true)
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: InterruptedIOException) {
+            throw exception
+        } catch (exception: SyncPathFailure) {
+            throw exception
+        } catch (exception: Exception) {
+            throw SyncPathFailure(inventory.side, "", exception)
+        }
+
         digestCache?.let { cache ->
             val state = cache.finishScan(cachedFilesSeen)
-            side?.let { callbacks.onScanCache(it, state) }
+            inventory.side?.let { callbacks.onScanCache(it, state) }
         }
         return entries.toSortedMap()
     }
@@ -400,10 +572,86 @@ object SyncScanner {
         if (entries.put(path, entry) != null) throw IOException("Ambiguous sync filename")
     }
 
+    private fun saturatedAdd(first: Long, second: Long): Long =
+        if (second > 0 && first > Long.MAX_VALUE - second) Long.MAX_VALUE else first + second
+
     private const val BUFFER_SIZE = 64 * 1024
     private const val MAX_DEPTH = 128
     private const val MAX_ENTRIES = 100_000
     private const val RESERVED_PREFIX = ".materialfiles-sync-"
     private const val VAULT_MARKER = "vault.cryptomator"
     private const val MASTER_KEY_MARKER = "masterkey.cryptomator"
+}
+
+internal data class SyncScanNode(
+    val relativePath: String,
+    val path: Path,
+    val attributes: BasicFileAttributes,
+    val children: List<SyncScanNode>
+)
+
+internal data class SyncScanInventory(
+    val side: SyncSide?,
+    val root: Path,
+    val rootAttributes: BasicFileAttributes,
+    val rootNode: SyncScanNode,
+    val totalEntries: Int,
+    val totalBytes: Long
+)
+
+/** Reports one combined scan pass; discovery totals are intentionally unknown until both walks end. */
+internal class SyncScanProgressReporter(
+    private val callbacks: SyncCallbacks,
+    private val finalCheck: Boolean
+) {
+    private var discoveredEntries = 0
+    private var totalEntries: Int? = null
+    private var totalBytes: Long? = null
+    private var checkedEntries = 0
+    private var checkedBytes = 0L
+
+    fun discovered(side: SyncSide?) {
+        discoveredEntries = (discoveredEntries + 1).coerceAtMost(Int.MAX_VALUE)
+        callbacks.onScanProgress(SyncScanProgress(
+            stage = SyncScanStage.DISCOVERING,
+            side = side,
+            completedEntries = discoveredEntries,
+            finalCheck = finalCheck
+        ))
+    }
+
+    fun setTotals(entries: Int, bytes: Long) {
+        totalEntries = entries
+        totalBytes = bytes
+    }
+
+    fun checking(side: SyncSide?) = publish(SyncScanStage.CHECKING, side)
+
+    fun bytesChecked(side: SyncSide?, bytes: Long) {
+        if (bytes > 0) checkedBytes = saturatedAdd(checkedBytes, bytes)
+        publish(SyncScanStage.CHECKING, side)
+    }
+
+    fun entryCompleted(side: SyncSide?) {
+        if (checkedEntries < Int.MAX_VALUE) checkedEntries++
+        publish(SyncScanStage.CHECKING, side)
+    }
+
+    fun finish(side: SyncSide?) = publish(SyncScanStage.CHECKING, side, finished = true)
+
+    private fun publish(stage: SyncScanStage, side: SyncSide?, finished: Boolean = false) {
+        callbacks.onScanProgress(SyncScanProgress(
+            stage = stage,
+            side = side,
+            completedEntries = checkedEntries,
+            totalEntries = totalEntries,
+            checkedBytes = checkedBytes,
+            totalBytes = totalBytes,
+            finalCheck = finalCheck,
+            finished = finished
+        ))
+    }
+
+    private fun saturatedAdd(first: Long, second: Long): Long =
+        if (second > 0 && first > Long.MAX_VALUE - second) Long.MAX_VALUE else first + second
 }

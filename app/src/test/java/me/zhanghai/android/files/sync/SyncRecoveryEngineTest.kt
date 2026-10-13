@@ -3,11 +3,16 @@
 package me.zhanghai.android.files.sync
 
 import android.app.Application
+import java.io.IOException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.UUID
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
+import me.zhanghai.android.files.provider.webdav.client.Authority
+import me.zhanghai.android.files.provider.webdav.client.Client
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -267,6 +272,64 @@ class SyncRecoveryEngineTest {
                 it.method == "PUT" || it.method == "MOVE" || it.method == "DELETE"
             })
         } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun failedRevalidationReportsUnderlyingReadFailureWithoutAnyMutation() {
+        val fixture = SyncDavTestServer()
+        val clientField = Client::class.java.getDeclaredField("clients").apply {
+            isAccessible = true
+        }
+        @Suppress("UNCHECKED_CAST")
+        val clients = clientField.get(Client) as MutableMap<Authority, OkHttpClient>
+        var originalClient: OkHttpClient? = null
+        try {
+            val stageName = ".materialfiles-sync-${UUID.randomUUID()}.stage"
+            fixture.left.resolve(stageName).writeText("staged copy")
+            val task = task(fixture)
+            val item = SyncRecoveryEngine.discover(task, emptyList()).single()
+            val comparison = SyncRecoveryEngine.compare(task, item, "restored.txt")
+            assertTrue(comparison.availableActions.contains(SyncRecoveryAction.RESTORE_STAGE))
+
+            originalClient = requireNotNull(clients[fixture.authority])
+            clients[fixture.authority] = originalClient!!.newBuilder()
+                .addInterceptor { chain ->
+                    if (chain.request().method == "GET" &&
+                        chain.request().url.encodedPath.endsWith("/$stageName")
+                    ) {
+                        throw IOException("WebDAV request failed", UnknownHostException("nextcloud.test"))
+                    }
+                    chain.proceed(chain.request())
+                }
+                .build()
+
+            fun mutationCount() = fixture.requests.count {
+                it.method == "PUT" || it.method == "MOVE" || it.method == "DELETE"
+            }
+            val mutationsBefore = mutationCount()
+            val journals = mutableListOf<SyncRecoveryJournal>()
+            val failure = assertThrows(SyncRecoveryReadException::class.java) {
+                SyncRecoveryEngine.apply(task, comparison, SyncRecoveryAction.RESTORE_STAGE,
+                    callbacks(onJournal = { journals += it }))
+            }
+
+            assertEquals(SyncSide.LEFT, failure.side)
+            assertEquals(stageName, failure.relativePath)
+            var cause: Throwable? = failure
+            var hasUnknownHostCause = false
+            while (cause != null) {
+                if (cause is UnknownHostException) hasUnknownHostCause = true
+                cause = cause.cause
+            }
+            assertTrue("the network failure should remain in the cause chain", hasUnknownHostCause)
+            assertEquals(mutationsBefore, mutationCount())
+            assertTrue(journals.isEmpty())
+            assertTrue(fixture.left.resolve(stageName).exists())
+            assertFalse(fixture.left.resolve("restored.txt").exists())
+        } finally {
+            originalClient?.let { clients[fixture.authority] = it }
             fixture.close()
         }
     }

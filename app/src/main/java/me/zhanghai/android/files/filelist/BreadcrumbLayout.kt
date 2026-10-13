@@ -184,6 +184,7 @@ class BreadcrumbLayout : HorizontalScrollView {
             binding.root.setOnClickListener {
                 if (data.selectedIndex == index) {
                     scrollToSelectedItem()
+                    listener.refresh()
                 } else {
                     listener.navigateTo(path)
                 }
@@ -201,6 +202,7 @@ class BreadcrumbLayout : HorizontalScrollView {
     }
 
     interface Listener {
+        fun refresh()
         fun navigateTo(path: Path)
         fun copyPath(path: Path)
     }

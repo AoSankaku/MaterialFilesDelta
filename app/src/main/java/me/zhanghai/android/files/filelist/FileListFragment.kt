@@ -1087,7 +1087,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         NavigateToPathDialogFragment.show(currentPath, this)
     }
 
-    private fun refresh() {
+    override fun refresh() {
         if (!isFileListInitialized) {
             showToast(R.string.loading)
             return

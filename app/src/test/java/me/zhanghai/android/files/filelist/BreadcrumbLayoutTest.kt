@@ -80,7 +80,7 @@ class BreadcrumbLayoutTest {
         var refreshCount = 0
         val navigatedPaths = mutableListOf<Path>()
 
-        fun refresh() {
+        override fun refresh() {
             ++refreshCount
         }
 

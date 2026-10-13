@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.provider.remote
 
+import android.os.IBinder
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.provider.common.PathObservableProvider
@@ -43,6 +44,19 @@ class RemoteFileSystemProviderInterface(
         tryRun(exception) {
             provider.newDirectoryStream(directory.value(), filter.value())
                 .use { ParcelableDirectoryStream(it) }
+        }
+
+    override fun newPagedDirectoryStream(
+        directory: ParcelableObject,
+        filter: ParcelableObject,
+        clientOwnerToken: IBinder,
+        exception: ParcelableException
+    ): IRemoteDirectoryStream? =
+        tryRun(exception) {
+            RemoteDirectoryStreamInterface(
+                provider.newDirectoryStream(directory.value(), filter.value()),
+                clientOwnerToken
+            )
         }
 
     override fun createDirectory(

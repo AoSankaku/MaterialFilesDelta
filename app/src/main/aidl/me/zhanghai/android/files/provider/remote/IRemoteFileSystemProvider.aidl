@@ -7,10 +7,12 @@ import me.zhanghai.android.files.provider.remote.ParcelableFileAttributes;
 import me.zhanghai.android.files.provider.remote.ParcelableObject;
 import me.zhanghai.android.files.provider.remote.ParcelablePathListConsumer;
 import me.zhanghai.android.files.provider.remote.ParcelableSerializable;
+import me.zhanghai.android.files.provider.remote.IRemoteDirectoryStream;
 import me.zhanghai.android.files.provider.remote.RemotePathObservable;
 import me.zhanghai.android.files.provider.remote.RemoteInputStream;
 import me.zhanghai.android.files.provider.remote.RemoteSeekableByteChannel;
 import me.zhanghai.android.files.util.RemoteCallback;
+import android.os.IBinder;
 
 interface IRemoteFileSystemProvider {
     RemoteInputStream newInputStream(
@@ -104,5 +106,12 @@ interface IRemoteFileSystemProvider {
         long intervalMillis,
         in ParcelablePathListConsumer listener,
         in RemoteCallback callback
+    );
+
+    IRemoteDirectoryStream newPagedDirectoryStream(
+        in ParcelableObject directory,
+        in ParcelableObject filter,
+        in IBinder clientOwnerToken,
+        out ParcelableException exception
     );
 }

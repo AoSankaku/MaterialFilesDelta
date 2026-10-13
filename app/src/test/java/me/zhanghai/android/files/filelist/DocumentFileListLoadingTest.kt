@@ -6,7 +6,6 @@ import android.app.Application
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.pm.ProviderInfo
-import android.database.ContentObserver
 import android.database.Cursor
 import android.database.CursorWrapper
 import android.database.MatrixCursor
@@ -20,9 +19,12 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.document.createDocumentTreeRootPath
+import me.zhanghai.android.files.settings.PathSettings
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
@@ -101,7 +103,87 @@ class DocumentFileListLoadingTest {
     }
 
     @Test
+    fun forcedLoadingSnapshotReplacesQueuedProgressWithAllPreviewRows() {
+        val preview = (0 until 32).map { index ->
+            Entry("file-$index", ROOT_ID, "item-$index.bin", size = index.toLong())
+        }
+        val provider = DirectoryProvider(preview).apply {
+            setLoadingSnapshot(preview, preview)
+        }
+        withProvider(provider) { path ->
+            val executor = newExecutor(provider)
+            val liveData = FileListLiveData(path, null, executor)
+            try {
+                assertTrue(provider.observerRegistered.await(5, TimeUnit.SECONDS))
+                awaitLoadingSnapshotWaiting(provider)
+                idleMainLooper()
+
+                val loading = liveData.value as Loading<List<FileItem>>
+                assertEquals("All 32 rows from the loading snapshot should be shown", 32, loading.value?.size)
+                assertNull(FileListCache.get(path))
+            } finally {
+                liveData.close()
+                provider.releaseAll()
+                shutdown(executor)
+            }
+        }
+    }
+
+    @Test
+    fun cumulativeLoadingSnapshotsReuseUnchangedDirectoryClassification() {
+        val firstSnapshot = listOf(Entry("dir-a", ROOT_ID, "folder-a", isDirectory = true))
+        val secondSnapshot = firstSnapshot +
+            Entry("dir-b", ROOT_ID, "folder-b", isDirectory = true)
+        val provider = DirectoryProvider(secondSnapshot).apply {
+            setLoadingSnapshots(listOf(firstSnapshot, secondSnapshot), secondSnapshot)
+        }
+        withProvider(provider) { path ->
+            val executor = newExecutor(provider)
+            val liveData = FileListLiveData(path, null, executor)
+            try {
+                assertTrue(provider.observerRegistered.await(5, TimeUnit.SECONDS))
+                awaitLoadingSnapshotWaiting(provider)
+                idleMainLooper()
+                assertEquals(
+                    listOf("folder-a"),
+                    (liveData.value as Loading<List<FileItem>>).value
+                        ?.map { it.path.fileName.toString() }
+                )
+                val firstDirectoryChecks = provider.childListQueryCount("dir-a")
+                assertTrue("Directory classification should query its marker children", firstDirectoryChecks > 0)
+
+                provider.notifyChildrenChanged()
+                awaitLoadingSnapshotWaiting(provider, snapshotIndex = 1)
+                idleMainLooper()
+                assertEquals(
+                    listOf("folder-a", "folder-b"),
+                    (liveData.value as Loading<List<FileItem>>).value
+                        ?.map { it.path.fileName.toString() }
+                )
+                assertEquals(firstDirectoryChecks, provider.childListQueryCount("dir-a"))
+
+                provider.notifyChildrenChanged()
+                awaitWorker(executor)
+                idleMainLooper()
+
+                val result = liveData.value as Success<List<FileItem>>
+                assertEquals(listOf("folder-a", "folder-b"), result.value.map { it.path.fileName.toString() })
+                assertEquals(firstDirectoryChecks, provider.childListQueryCount("dir-a"))
+                assertEquals(result.value, FileListCache.get(path))
+                assertTrue(provider.allProviderCursorsClosed())
+            } finally {
+                liveData.close()
+                provider.releaseAll()
+                shutdown(executor)
+            }
+        }
+    }
+
+    @Test
     fun loadingCursorPreviewIsUpsertedByDocumentIdOnCompletion() {
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(
+            FileSortOptions(FileSortOptions.By.NAME, FileSortOptions.Order.ASCENDING, false)
+        )
         val preview = listOf(
             Entry("a", ROOT_ID, "alpha.txt", size = 10),
             Entry("b", ROOT_ID, "before.txt", size = 20)
@@ -114,21 +196,22 @@ class DocumentFileListLoadingTest {
             setLoadingSnapshot(preview, completed)
         }
         withProvider(provider) { path ->
-            val executor = Executors.newSingleThreadExecutor()
+            val executor = newExecutor(provider)
             val liveData = FileListLiveData(path, null, executor)
             try {
                 assertTrue(provider.observerRegistered.await(5, TimeUnit.SECONDS))
+                awaitLoadingSnapshotWaiting(provider)
                 idleMainLooper()
                 val loading = liveData.value as Loading<List<FileItem>>
                 val previewNames = loading.value.orEmpty().map { it.path.fileName.toString() }
 
-                provider.notifyLoadingCursor()
+                provider.notifyChildrenChanged()
                 awaitWorker(executor)
                 idleMainLooper()
 
                 val result = liveData.value as Success<List<FileItem>>
-                assertEquals(listOf("renamed.txt", "charlie.txt"), result.value.map { it.path.fileName.toString() })
-                assertEquals(listOf(40L, 30L), result.value.map { it.attributes.size() })
+                assertEquals(listOf("charlie.txt", "renamed.txt"), result.value.map { it.path.fileName.toString() })
+                assertEquals(listOf(30L, 40L), result.value.map { it.attributes.size() })
                 assertEquals(result.value, FileListCache.get(path))
                 assertTrue(provider.allProviderCursorsClosed())
                 assertEquals(
@@ -156,7 +239,7 @@ class DocumentFileListLoadingTest {
             blockAllColumnCursorAfter(16)
         }
         withProvider(provider) { path ->
-            val executor = Executors.newSingleThreadExecutor()
+            val executor = newExecutor(provider)
             val liveData = FileListLiveData(path, null, executor)
             try {
                 assertTrue(provider.blockEntered.await(5, TimeUnit.SECONDS))
@@ -218,6 +301,95 @@ class DocumentFileListLoadingTest {
     }
 
     @Test
+    fun pathSpecificSortOverridesGlobalSortAndKeepsDirectoriesFirst() {
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(
+            FileSortOptions(FileSortOptions.By.NAME, FileSortOptions.Order.ASCENDING, false)
+        )
+        val entries = listOf(
+            Entry("large", ROOT_ID, "a-large.bin", size = 100),
+            Entry("directory", ROOT_ID, "z-directory", size = 1, isDirectory = true),
+            Entry("medium", ROOT_ID, "m-medium.bin", size = 50)
+        )
+        val provider = DirectoryProvider(entries)
+        withProvider(provider) { path ->
+            val pathSortOptions = PathSettings.getFileListSortOptions(path)
+            val previousPathSortOptions = pathSortOptions.valueCompat
+            pathSortOptions.putValue(
+                FileSortOptions(FileSortOptions.By.SIZE, FileSortOptions.Order.DESCENDING, true)
+            )
+            val executor = Executors.newSingleThreadExecutor()
+            val liveData = FileListLiveData(path, null, executor)
+            try {
+                awaitWorker(executor)
+                idleMainLooper()
+
+                val state = liveData.value
+                if (state is Failure) {
+                    throw AssertionError("Directory listing failed", state.throwable)
+                }
+                val result = state as Success<List<FileItem>>
+                assertEquals(
+                    listOf("z-directory", "a-large.bin", "m-medium.bin"),
+                    result.value.map { it.path.fileName.toString() }
+                )
+            } finally {
+                liveData.close()
+                shutdown(executor)
+                pathSortOptions.putValue(previousPathSortOptions)
+            }
+        }
+    }
+
+    @Test
+    fun appMutationCancelsLoadingCursorAndCoalescesOneFreshRead() {
+        val preview = listOf(
+            Entry("a", ROOT_ID, "alpha.txt", size = 10),
+            Entry("b", ROOT_ID, "bravo.txt", size = 20)
+        )
+        val completed = listOf(
+            Entry("a", ROOT_ID, "alpha.txt", size = 10),
+            Entry("b", ROOT_ID, "bravo.txt", size = 20),
+            Entry("c", ROOT_ID, "charlie.txt", size = 30)
+        )
+        val provider = DirectoryProvider(preview).apply {
+            setLoadingSnapshot(preview, completed)
+        }
+        withProvider(provider) { path ->
+            val executor = newExecutor(provider)
+            val liveData = FileListLiveData(path, null, executor)
+            try {
+                assertTrue(provider.observerRegistered.await(5, TimeUnit.SECONDS))
+                awaitLoadingSnapshotWaiting(provider)
+                idleMainLooper()
+                assertEquals(
+                    listOf("alpha.txt", "bravo.txt"),
+                    (liveData.value as Loading<List<FileItem>>).value
+                        ?.map { it.path.fileName.toString() }
+                )
+
+                repeat(3) { FileChangeNotifications.changed(path) }
+                idleMainLooper()
+
+                assertTrue("The mutation should trigger a fresh listing", provider.secondAllColumnQuery.await(5, TimeUnit.SECONDS))
+                assertEquals("The canceled waiter should be replaced by one observer", 1, provider.activeObserverCount())
+                awaitWorker(executor)
+                idleMainLooper()
+
+                val result = liveData.value as Success<List<FileItem>>
+                assertEquals(2, provider.allColumnQueryCount)
+                assertEquals(
+                    listOf("alpha.txt", "bravo.txt", "charlie.txt"),
+                    result.value.map { it.path.fileName.toString() }
+                )
+            } finally {
+                provider.releaseAll()
+                liveData.close()
+                shutdown(executor)
+            }
+        }
+    }
+
+    @Test
     fun closingWhileProviderIsLoadingReleasesCursorAndRejectsLateNotification() {
         val preview = listOf(
             Entry("a", ROOT_ID, "alpha.txt", size = 10),
@@ -227,19 +399,20 @@ class DocumentFileListLoadingTest {
             setLoadingSnapshot(preview, preview)
         }
         withProvider(provider) { path ->
-            val executor = Executors.newSingleThreadExecutor()
+            val executor = newExecutor(provider)
             val liveData = FileListLiveData(path, null, executor)
             try {
                 assertTrue(provider.observerRegistered.await(5, TimeUnit.SECONDS))
+                awaitLoadingSnapshotWaiting(provider)
                 idleMainLooper()
                 val stateBeforeClose = liveData.value
                 val previewNames = stateBeforeClose!!.value.orEmpty().map { it.path.fileName.toString() }
 
                 liveData.close()
-                assertTrue(provider.observerUnregistered.await(5, TimeUnit.SECONDS))
-                assertTrue(provider.loadingCursorClosed.await(5, TimeUnit.SECONDS))
                 awaitWorker(executor)
-                provider.notifyLoadingCursor()
+                assertEquals(0, provider.activeObserverCount())
+                assertTrue(provider.loadingCursorClosed.await(5, TimeUnit.SECONDS))
+                provider.notifyChildrenChanged()
                 idleMainLooper()
 
                 assertEquals(listOf("alpha.txt", "bravo.txt"), previewNames)
@@ -265,15 +438,16 @@ class DocumentFileListLoadingTest {
             failAfterLoading = true
         }
         withProvider(provider) { path ->
-            val executor = Executors.newSingleThreadExecutor()
+            val executor = newExecutor(provider)
             val liveData = FileListLiveData(path, null, executor)
             try {
                 assertTrue(provider.observerRegistered.await(5, TimeUnit.SECONDS))
+                awaitLoadingSnapshotWaiting(provider)
                 idleMainLooper()
                 val loading = liveData.value as Loading<List<FileItem>>
                 val previewNames = loading.value.orEmpty().map { it.path.fileName.toString() }
 
-                provider.notifyLoadingCursor()
+                provider.notifyChildrenChanged()
                 awaitWorker(executor)
                 idleMainLooper()
 
@@ -298,8 +472,9 @@ class DocumentFileListLoadingTest {
             grantUriPermissions = true
         })
         ShadowContentResolver.registerProviderInternal(authority, provider)
-        val path = DocumentsContract.buildTreeDocumentUri(authority, ROOT_ID)
-            .createDocumentTreeRootPath()
+        val treeUri = DocumentsContract.buildTreeDocumentUri(authority, ROOT_ID)
+        provider.childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, ROOT_ID)
+        val path = treeUri.createDocumentTreeRootPath()
         try {
             block(path)
         } finally {
@@ -308,6 +483,30 @@ class DocumentFileListLoadingTest {
             provider.shutdown()
         }
     }
+
+    private fun awaitLoadingSnapshotWaiting(provider: DirectoryProvider, snapshotIndex: Int = 0) {
+        val scanned = when (snapshotIndex) {
+            0 -> provider.loadingCursorScanned
+            1 -> provider.secondLoadingCursorScanned
+            else -> throw IllegalArgumentException("Unsupported loading snapshot index: $snapshotIndex")
+        }
+        assertTrue("The provider cursor should be fully scanned", scanned.await(5, TimeUnit.SECONDS))
+
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (true) {
+            val worker = provider.listingWorker.get()
+            if (worker?.state == Thread.State.WAITING) return
+            if (worker?.state == Thread.State.TERMINATED || System.nanoTime() >= deadline) {
+                assertEquals("The loader should be waiting for a provider notification", Thread.State.WAITING, worker?.state)
+            }
+            Thread.yield()
+        }
+    }
+
+    private fun newExecutor(provider: DirectoryProvider): ExecutorService =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "document-filelist-test").also(provider.listingWorker::set)
+        }
 
     private fun awaitWorker(executor: ExecutorService) {
         executor.submit {}.get(5, TimeUnit.SECONDS)
@@ -331,22 +530,31 @@ class DocumentFileListLoadingTest {
     )
 
     private class DirectoryProvider(private val initialEntries: List<Entry>) : ContentProvider() {
-        private val allColumnQueryCount = AtomicInteger()
+        private val allColumnQueryCountField = AtomicInteger()
         private val cursors = mutableListOf<TrackedCursor>()
 
         val allColumnSortOrders = mutableListOf<String?>()
         val observerRegistered = CountDownLatch(1)
-        val observerUnregistered = CountDownLatch(1)
         val loadingCursorClosed = CountDownLatch(1)
+        val loadingCursorScanned = CountDownLatch(1)
+        val secondLoadingCursorScanned = CountDownLatch(1)
+        val secondAllColumnQuery = CountDownLatch(1)
         val blockEntered = CountDownLatch(1)
         private var blockRelease: CountDownLatch? = null
         private var blockAfterRows: Int? = null
-        private var loadingEntries: List<Entry>? = null
+        private var loadingSnapshots: List<List<Entry>>? = null
         private var completedEntries: List<Entry>? = null
-        private var loadingCursor: TrackedCursor? = null
+        private val childListQueryCounts = mutableMapOf<String, Int>()
+        private val childListQueryCountsLock = Any()
+
+        lateinit var childrenUri: Uri
+        val listingWorker = AtomicReference<Thread?>()
 
         @Volatile
         var failAfterLoading = false
+
+        val allColumnQueryCount: Int
+            get() = allColumnQueryCountField.get()
 
         @Volatile
         var honorSizeDescendingSort = false
@@ -366,17 +574,42 @@ class DocumentFileListLoadingTest {
                 return trackedCursor(entriesForDocument(documentId), projection)
             }
             val children = entriesForChildren(documentId)
-            if (projection != null) return trackedCursor(children, projection)
+            if (projection != null) {
+                if (projection.contentEquals(CHILD_ID_NAME_COLUMNS)) {
+                    synchronized(childListQueryCountsLock) {
+                        childListQueryCounts[documentId] =
+                            (childListQueryCounts[documentId] ?: 0) + 1
+                    }
+                }
+                return trackedCursor(children, projection)
+            }
 
             allColumnSortOrders += sortOrder
-            val queryIndex = allColumnQueryCount.getAndIncrement()
+            listingWorker.compareAndSet(null, Thread.currentThread())
+            if (shadowOf(context!!.contentResolver).getContentObservers(uri).isNotEmpty()) {
+                observerRegistered.countDown()
+            }
+            val queryIndex = allColumnQueryCountField.getAndIncrement()
+            if (queryIndex == 1) secondAllColumnQuery.countDown()
             if (queryIndex > 0 && failAfterLoading) {
                 throw IllegalStateException("The completed directory query failed")
             }
-            if (queryIndex == 0 && loadingEntries != null) {
+            val snapshots = loadingSnapshots.orEmpty()
+            if (queryIndex < snapshots.size) {
+                val cursorClosedSignal = when (queryIndex) {
+                    0 -> loadingCursorClosed
+                    else -> null
+                }
+                val cursorScannedSignal = when (queryIndex) {
+                    0 -> loadingCursorScanned
+                    1 -> secondLoadingCursorScanned
+                    else -> null
+                }
                 return trackedCursor(
-                    loadingEntries!!, null, extraLoading = true
-                ).also { loadingCursor = it }
+                    snapshots[queryIndex], null, extraLoading = true,
+                    cursorClosedSignal = cursorClosedSignal,
+                    cursorScannedSignal = cursorScannedSignal
+                )
             }
 
             val entries = completedEntries ?: children
@@ -399,22 +632,34 @@ class DocumentFileListLoadingTest {
         }
 
         fun setLoadingSnapshot(preview: List<Entry>, completed: List<Entry>?) {
-            loadingEntries = preview
+            loadingSnapshots = listOf(preview)
             completedEntries = completed
+        }
+
+        fun setLoadingSnapshots(snapshots: List<List<Entry>>, completed: List<Entry>) {
+            loadingSnapshots = snapshots
+            completedEntries = completed
+        }
+
+        fun childListQueryCount(documentId: String): Int = synchronized(childListQueryCountsLock) {
+            childListQueryCounts[documentId] ?: 0
         }
 
         fun releaseBlock() {
             blockRelease?.countDown()
         }
 
-        fun notifyLoadingCursor() {
-            loadingCursor?.notifyRegisteredObservers()
+        fun notifyChildrenChanged() {
+            RuntimeEnvironment.getApplication().contentResolver.notifyChange(childrenUri, null)
         }
 
         fun releaseAll() {
             releaseBlock()
-            notifyLoadingCursor()
+            notifyChildrenChanged()
         }
+
+        fun activeObserverCount(): Int =
+            shadowOf(context!!.contentResolver).getContentObservers(childrenUri).size
 
         fun allProviderCursorsClosed(): Boolean = synchronized(cursors) {
             cursors.all { it.wasClosed }
@@ -437,7 +682,9 @@ class DocumentFileListLoadingTest {
             entries: List<Entry>,
             projection: Array<out String>?,
             extraLoading: Boolean = false,
-            gateAfterRows: Int? = null
+            gateAfterRows: Int? = null,
+            cursorClosedSignal: CountDownLatch? = null,
+            cursorScannedSignal: CountDownLatch? = null
         ): TrackedCursor {
             val columns = projection?.map { it }?.toTypedArray() ?: DOCUMENT_COLUMNS
             val cursor = MatrixCursor(columns)
@@ -464,9 +711,8 @@ class DocumentFileListLoadingTest {
                 if (gateAfterRows != null) blockEntered else null,
                 if (gateAfterRows != null) blockRelease else null,
                 gateAfterRows,
-                if (extraLoading) observerRegistered else null,
-                if (extraLoading) observerUnregistered else null,
-                if (extraLoading) loadingCursorClosed else null
+                cursorClosedSignal,
+                cursorScannedSignal
             ).also { tracked ->
                 synchronized(cursors) { cursors += tracked }
             }
@@ -492,20 +738,22 @@ class DocumentFileListLoadingTest {
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED,
                 DocumentsContract.Document.COLUMN_FLAGS
             )
+            val CHILD_ID_NAME_COLUMNS = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            )
         }
     }
 
     private class TrackedCursor(
-        cursor: Cursor,
+        private val delegateCursor: Cursor,
         private val extraLoading: Boolean,
         private val gateEntered: CountDownLatch?,
         private val gateRelease: CountDownLatch?,
         private val gateAfterRows: Int?,
-        private val observerRegistered: CountDownLatch?,
-        private val observerUnregistered: CountDownLatch?,
-        private val cursorClosedSignal: CountDownLatch?
-    ) : CursorWrapper(cursor) {
-        private val observers = mutableListOf<ContentObserver>()
+        private val cursorClosedSignal: CountDownLatch?,
+        private val cursorScannedSignal: CountDownLatch?
+    ) : CursorWrapper(delegateCursor) {
         private var movedRows = 0
         private var enteredGate = false
         val closed = CountDownLatch(1)
@@ -523,6 +771,7 @@ class DocumentFileListLoadingTest {
             }
             val hasNext = super.moveToNext()
             if (hasNext) ++movedRows
+            else cursorScannedSignal?.countDown()
             return hasNext
         }
 
@@ -532,31 +781,13 @@ class DocumentFileListLoadingTest {
             super.getExtras()
         }
 
-        override fun registerContentObserver(observer: ContentObserver) {
-            synchronized(observers) { observers += observer }
-            observerRegistered?.countDown()
-        }
-
-        override fun unregisterContentObserver(observer: ContentObserver) {
-            synchronized(observers) {
-                observers.remove(observer)
-                if (observers.isEmpty()) observerUnregistered?.countDown()
-            }
-        }
-
-        fun notifyRegisteredObservers() {
-            val currentObservers = synchronized(observers) { observers.toList() }
-            currentObservers.forEach { it.onChange(false) }
-        }
+        override fun getNotificationUris(): MutableList<Uri>? = delegateCursor.notificationUris
 
         override fun close() {
             try {
                 super.close()
             } finally {
                 closed.countDown()
-                if (extraLoading && synchronized(observers) { observers.isEmpty() }) {
-                    observerUnregistered?.countDown()
-                }
                 cursorClosedSignal?.countDown()
             }
         }

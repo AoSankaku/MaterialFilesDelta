@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.provider.remote
 
+import android.os.Binder
 import android.os.Bundle
 import android.os.Parcel
 import android.os.Parcelable
@@ -81,9 +82,23 @@ abstract class RemoteFileSystemProvider(
             filesAcceptAllFilter -> ParcelableAcceptAllFilter.instance
             else -> throw IllegalArgumentException("$filter is not Parcelable")
         }
-        return remoteInterface.get().call { exception ->
-            newDirectoryStream(directory.toParcelable(), filter.toParcelable(), exception)
-        }.value
+        val remote = remoteInterface.get()
+        val ownerToken = Binder()
+        val directoryParcelable = directory.toParcelable()
+        val filterParcelable = filter.toParcelable()
+        val openResult = remote.openPagedDirectoryStream(
+            directoryParcelable, filterParcelable, ownerToken
+        )
+        if (!openResult.isImplemented) {
+            return remote.call { exception ->
+                newDirectoryStream(directoryParcelable, filterParcelable, exception)
+            }.value
+        }
+        val remoteStream = openResult.remoteStream
+        if (remoteStream == null) {
+            throw IOException("Remote provider failed to open the directory stream")
+        }
+        return RemoteDirectoryStream(remoteStream, ownerToken)
     }
 
     @Throws(IOException::class)

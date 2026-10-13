@@ -8,6 +8,7 @@ package me.zhanghai.android.files.provider.content.resolver
 import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import me.zhanghai.android.files.app.contentResolver
@@ -120,10 +121,13 @@ object Resolver {
         projection: Array<out String?>?,
         selection: String?,
         selectionArgs: Array<out String?>?,
-        sortOrder: String?
+        sortOrder: String?,
+        cancellationSignal: CancellationSignal? = null
     ): Cursor =
         try {
-            contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)
+            contentResolver.query(
+                uri, projection, selection, selectionArgs, sortOrder, cancellationSignal
+            )
         } catch (e: Exception) {
             throw ResolverException(e)
         } ?: throw ResolverException("ContentResolver.query() with $uri returned null")

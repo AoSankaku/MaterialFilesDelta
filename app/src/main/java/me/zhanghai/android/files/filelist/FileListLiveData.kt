@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.filelist
 
 import android.os.AsyncTask
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,10 +22,14 @@ import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.file.FileItemMetadata
 import me.zhanghai.android.files.file.loadFileItem
+import me.zhanghai.android.files.file.loadFileItemMetadata
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.newDirectoryStream
+import me.zhanghai.android.files.provider.document.resolver.DocumentResolver
+import me.zhanghai.android.files.settings.PathSettings
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.CloseableLiveData
 import me.zhanghai.android.files.util.Failure
@@ -44,6 +49,7 @@ internal class FileListLiveData(
 ) : CloseableLiveData<Stateful<List<FileItem>>>() {
     private var future: Future<Unit>? = null
     private var cancellationToken: AtomicBoolean? = null
+    private var currentCancellationSignal: CancellationSignal? = null
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
     private var closed = false
@@ -51,7 +57,9 @@ internal class FileListLiveData(
     private var observer: PathObserver? = null
     private var pendingAppChangeRunnable: Runnable? = null
     private var pendingAppChangeReload = false
+    private var pendingAppChangeDuringLoading = false
     private var needsReloadAfterLoading = false
+    private var lastCompletedFiles: List<FileItem>? = null
 
     @Volatile
     private var isChangedWhileInactive = false
@@ -69,6 +77,7 @@ internal class FileListLiveData(
             null
         }
         if (cachedFiles != null) {
+            lastCompletedFiles = cachedFiles
             value = Success(cachedFiles)
         } else {
             if (refreshOnPaneSwitch && isCacheEligible) FileListCache.refresh(path)
@@ -89,19 +98,43 @@ internal class FileListLiveData(
         cancelPendingAppChange()
         needsReloadAfterLoading = false
         val request = ++generation
-        val previous = value?.value
+        val displayedFiles = value?.value
+        val previousCompletedFiles = lastCompletedFiles
+        val retainedCompletedFiles = previousCompletedFiles?.takeIf { it.isNotEmpty() }
+        val sortOptions = PathSettings.getFileListSortOptions(path).valueCompat
+            ?: Settings.FILE_LIST_SORT_OPTIONS.valueCompat
         cancelCurrentLoad()
-        value = Loading(previous)
+        value = Loading(retainedCompletedFiles ?: displayedFiles)
         val requestRevision = if (isCacheEligible) FileListCache.revision(path) else 0L
         val cancellation = AtomicBoolean()
+        val cancellationSignal = CancellationSignal()
         cancellationToken = cancellation
+        currentCancellationSignal = cancellationSignal
         future = executor.submit<Unit> {
             val fileList = mutableListOf<FileItem>()
-            val progressPending = AtomicBoolean()
+            val progressState = ProgressState()
             val loadStartedAt = SystemClock.uptimeMillis()
             var lastProgressAt: Long? = null
+
+            fun publishProgress(force: Boolean = false) {
+                if (retainedCompletedFiles != null || fileList.isEmpty()) return
+                val now = SystemClock.uptimeMillis()
+                val shouldPublish = if (lastProgressAt == null) {
+                    force || fileList.size >= INITIAL_PROGRESS_ITEM_COUNT ||
+                        now - loadStartedAt >= INITIAL_PROGRESS_DELAY_MILLIS
+                } else {
+                    force || now - lastProgressAt!! >= PROGRESS_INTERVAL_MILLIS
+                }
+                if (shouldPublish && postProgress(
+                        request, requestRevision, fileList, progressState, cancellation, force
+                    )
+                ) {
+                    lastProgressAt = now
+                }
+            }
+
             val result = try {
-                checkRequestActive(cancellation)
+                checkRequestActive(cancellation, cancellationSignal)
                 if (rawVaultScope != null && !isAllowedRawVaultPath(path, rawVaultScope)) {
                     Success(emptyList())
                 } else {
@@ -110,55 +143,96 @@ internal class FileListLiveData(
                     } else {
                         CryptomatorVault.findContainingVault(path)
                     }
-                    checkRequestActive(cancellation)
+                    checkRequestActive(cancellation, cancellationSignal)
                     if (vaultRoot != null) {
                         // A dedicated launcher replaces the raw ciphertext directory contents.
                         val launcher = vaultRoot.loadFileItem().copy(isVaultLauncher = true)
-                        checkRequestActive(cancellation)
+                        checkRequestActive(cancellation, cancellationSignal)
                         Success(listOf(launcher))
+                    } else if (path is DocumentResolver.Path) {
+                        DocumentFileListLoader(sortOptions).load(
+                            path, cancellationSignal, fileList,
+                            { checkRequestActive(cancellation, cancellationSignal) },
+                            ::publishProgress
+                        )
+                        checkRequestActive(cancellation, cancellationSignal)
+                        Success(fileList.toList())
                     } else path.newDirectoryStream().use { directoryStream ->
                         val iterator = directoryStream.iterator()
-                        while (true) {
-                            checkRequestActive(cancellation)
-                            if (!iterator.hasNext()) break
-                            checkRequestActive(cancellation)
-                            val childPath = iterator.next()
-                            checkRequestActive(cancellation)
-                            try {
-                                val fileItem = childPath.loadFileItem()
-                                checkRequestActive(cancellation)
-                                fileList.add(fileItem)
-                            } catch (e: DirectoryIteratorException) {
-                                // TODO: Ignoring such a file can be misleading and we need to support
-                                //  files without information.
-                                e.printStackTrace()
-                            } catch (e: IOException) {
-                                e.printStackTrace()
-                            }
+                        val comparator = sortOptions.createComparator()
+                        val metadataBatch = ArrayList<SortableFileItemMetadata>(
+                            INITIAL_PROGRESS_ITEM_COUNT
+                        )
+                        var batchStartedAt = loadStartedAt
 
-                            checkRequestActive(cancellation)
-                            if (fileList.isNotEmpty() && previous.isNullOrEmpty()) {
-                                val now = SystemClock.uptimeMillis()
-                                val shouldPublish = if (lastProgressAt == null) {
-                                    fileList.size >= INITIAL_PROGRESS_ITEM_COUNT ||
-                                        now - loadStartedAt >= INITIAL_PROGRESS_DELAY_MILLIS
-                                } else {
-                                    now - lastProgressAt >= PROGRESS_INTERVAL_MILLIS
-                                }
-                                if (shouldPublish && postProgress(
-                                        request, requestRevision, fileList, progressPending, cancellation
-                                    )
-                                ) {
-                                    lastProgressAt = now
+                        fun processBatch() {
+                            if (metadataBatch.isEmpty()) return
+                            val processingBatch = metadataBatch.toMutableList()
+                            metadataBatch.clear()
+                            processingBatch.sortWith { first, second ->
+                                comparator.compare(first.sortItem, second.sortItem)
+                            }
+                            for (entry in processingBatch) {
+                                checkRequestActive(cancellation, cancellationSignal)
+                                try {
+                                    fileList += entry.metadata.loadFileItem()
+                                    publishProgress()
+                                } catch (e: IOException) {
+                                    e.printStackTrace()
                                 }
                             }
+                            batchStartedAt = SystemClock.uptimeMillis()
+                            publishProgress()
                         }
-                        checkRequestActive(cancellation)
+
+                        try {
+                            while (true) {
+                                checkRequestActive(cancellation, cancellationSignal)
+                                if (!iterator.hasNext()) break
+                                checkRequestActive(cancellation, cancellationSignal)
+                                val childPath = iterator.next()
+                                checkRequestActive(cancellation, cancellationSignal)
+                                try {
+                                    val metadata = childPath.loadFileItemMetadata()
+                                    metadataBatch += SortableFileItemMetadata(
+                                        metadata, metadata.toSortFileItem()
+                                    )
+                                } catch (e: DirectoryIteratorException) {
+                                    // TODO: Ignoring such a file can be misleading and we need to
+                                    // support files without information.
+                                    e.printStackTrace()
+                                } catch (e: IOException) {
+                                    e.printStackTrace()
+                                }
+
+                                checkRequestActive(cancellation, cancellationSignal)
+                                if (metadataBatch.size >= INITIAL_PROGRESS_ITEM_COUNT ||
+                                    metadataBatch.isNotEmpty() &&
+                                    SystemClock.uptimeMillis() - batchStartedAt >=
+                                    INITIAL_PROGRESS_DELAY_MILLIS
+                                ) {
+                                    processBatch()
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (!cancellation.get() && !Thread.currentThread().isInterrupted &&
+                                !cancellationSignal.isCanceled
+                            ) {
+                                processBatch()
+                            }
+                            throw e
+                        }
+                        processBatch()
+                        checkRequestActive(cancellation, cancellationSignal)
                         Success(fileList.toList())
                     }
                 }
             } catch (e: Exception) {
-                Failure(previous?.takeIf { it.isNotEmpty() } ?: fileList.toList(), e)
+                val failureFiles = retainedCompletedFiles
+                    ?: fileList.takeIf { it.isNotEmpty() }
+                    ?: displayedFiles?.takeIf { it.isNotEmpty() }
+                    ?: previousCompletedFiles.orEmpty()
+                Failure(failureFiles, e)
             }
             main.post {
                 if (closed || request != generation) return@post
@@ -180,6 +254,7 @@ internal class FileListLiveData(
                         return@post
                     }
                 }
+                if (result is Success) lastCompletedFiles = result.value
                 value = result
             }
         }
@@ -189,39 +264,63 @@ internal class FileListLiveData(
         request: Int,
         requestRevision: Long,
         fileList: List<FileItem>,
-        progressPending: AtomicBoolean,
-        cancellation: AtomicBoolean
+        progressState: ProgressState,
+        cancellation: AtomicBoolean,
+        force: Boolean
     ): Boolean {
         if (fileList.isEmpty()) return false
-        if (!progressPending.compareAndSet(false, true)) return false
-        // Check pending before copying: slow listings can be large while the main thread is busy.
-        val snapshot = fileList.toList()
-        val posted = main.post {
-            try {
-                if (closed || request != generation || cancellation.get() || needsReloadAfterLoading) {
-                    return@post
-                }
-                if (isCacheEligible && requestRevision != FileListCache.revision(path)) {
-                    return@post
-                }
-                if (value is Loading) value = Loading(snapshot)
-            } finally {
-                progressPending.set(false)
+        var shouldPost = false
+        synchronized(progressState.lock) {
+            if (progressState.callbackPosted) {
+                if (!force) return false
+                // A forced snapshot boundary must include every item even when an earlier
+                // progress callback is still queued on the main looper.
+                progressState.snapshot = fileList.toList()
+            } else {
+                // Check pending before copying: slow listings can be large while main is busy.
+                progressState.snapshot = fileList.toList()
+                progressState.callbackPosted = true
+                shouldPost = true
             }
         }
-        if (!posted) progressPending.set(false)
+        if (!shouldPost) return true
+        val posted = main.post {
+            val snapshot = synchronized(progressState.lock) {
+                progressState.snapshot.also {
+                    progressState.snapshot = null
+                    progressState.callbackPosted = false
+                }
+            } ?: return@post
+            if (closed || request != generation || cancellation.get() || needsReloadAfterLoading) {
+                return@post
+            }
+            if (isCacheEligible && requestRevision != FileListCache.revision(path)) {
+                return@post
+            }
+            if (value is Loading) value = Loading(snapshot)
+        }
+        if (!posted) synchronized(progressState.lock) {
+            progressState.snapshot = null
+            progressState.callbackPosted = false
+        }
         return posted
     }
 
-    private fun checkRequestActive(cancellation: AtomicBoolean) {
-        if (cancellation.get() || Thread.currentThread().isInterrupted) {
+    private fun checkRequestActive(
+        cancellation: AtomicBoolean,
+        cancellationSignal: CancellationSignal
+    ) {
+        if (cancellation.get() || Thread.currentThread().isInterrupted || cancellationSignal.isCanceled) {
             throw InterruptedException("Directory listing was cancelled")
         }
+        cancellationSignal.throwIfCanceled()
     }
 
     private fun cancelCurrentLoad() {
         cancellationToken?.set(true)
         cancellationToken = null
+        currentCancellationSignal?.cancel()
+        currentCancellationSignal = null
         future?.cancel(true)
         future = null
     }
@@ -276,6 +375,7 @@ internal class FileListLiveData(
         if (removed && isAffectedByRemoval(changedPath)) {
             cancelPendingAppChange()
             needsReloadAfterLoading = false
+            lastCompletedFiles = null
             ++generation
             cancelCurrentLoad()
             value = Failure(emptyList(), NoSuchFileException(path.toString()))
@@ -285,9 +385,11 @@ internal class FileListLiveData(
         if (removed && path == changedPath.parent) {
             cancelPendingAppChange()
             needsReloadAfterLoading = false
+            lastCompletedFiles = lastCompletedFiles?.filterNot { it.path == changedPath }
             // FileListCache keeps the parent snapshot with the removed child filtered out.
             val cachedFiles = FileListCache.get(path)
             if (cachedFiles != null) {
+                lastCompletedFiles = cachedFiles
                 ++generation
                 cancelCurrentLoad()
                 value = Success(cachedFiles)
@@ -304,16 +406,30 @@ internal class FileListLiveData(
     private fun scheduleAppChange(reload: Boolean) {
         // Cacheable reads retry on revision changes; other reads need an explicit dirty marker.
         if (value is Loading) {
-            if (reload && !isCacheEligible) needsReloadAfterLoading = true
+            if (reload && path is DocumentResolver.Path) {
+                needsReloadAfterLoading = true
+                pendingAppChangeReload = true
+                pendingAppChangeDuringLoading = true
+                currentCancellationSignal?.cancel()
+                schedulePendingAppChange()
+            } else if (reload && !isCacheEligible) {
+                needsReloadAfterLoading = true
+            }
             return
         }
         pendingAppChangeReload = pendingAppChangeReload || reload
+        schedulePendingAppChange()
+    }
+
+    private fun schedulePendingAppChange() {
         if (pendingAppChangeRunnable != null) return
         val runnable = Runnable {
             pendingAppChangeRunnable = null
             val shouldReload = pendingAppChangeReload
+            val canRestartWhileLoading = pendingAppChangeDuringLoading
             pendingAppChangeReload = false
-            if (!closed && value !is Loading) {
+            pendingAppChangeDuringLoading = false
+            if (!closed && (value !is Loading || canRestartWhileLoading)) {
                 if (shouldReload) {
                     startLoad()
                 } else {
@@ -330,6 +446,7 @@ internal class FileListLiveData(
         pendingAppChangeRunnable?.let(main::removeCallbacks)
         pendingAppChangeRunnable = null
         pendingAppChangeReload = false
+        pendingAppChangeDuringLoading = false
     }
 
     private fun isAffectedByRemoval(removedPath: Path): Boolean {
@@ -352,6 +469,17 @@ internal class FileListLiveData(
 
     private val isCacheEligible: Boolean
         get() = rawVaultScope == null && FileListCache.isCacheablePath(path)
+
+    private data class SortableFileItemMetadata(
+        val metadata: FileItemMetadata,
+        val sortItem: FileItem
+    )
+
+    private class ProgressState {
+        val lock = Any()
+        var callbackPosted = false
+        var snapshot: List<FileItem>? = null
+    }
 
     override fun close() {
         if (closed) return

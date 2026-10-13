@@ -25,6 +25,7 @@ import me.zhanghai.android.files.provider.common.PathObservableProvider
 import me.zhanghai.android.files.provider.common.Searchable
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.util.valueCompat
 import me.zhanghai.android.files.storage.FileSystemRoot
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
@@ -142,7 +143,8 @@ class FileListLoadingTest {
             idleMainLooper()
 
             val complete = liveData.value as Success<List<FileItem>>
-            assertEquals(paths, complete.value.map { it.path })
+            assertEquals(paths.size, complete.value.size)
+            assertEquals(paths.toSet(), complete.value.map { it.path }.toSet())
             assertEquals(partialPaths, partialFiles.map { it.path })
             assertEquals(complete.value, FileListCache.get(fixture.path))
         } finally {
@@ -223,6 +225,48 @@ class FileListLoadingTest {
             liveData.close()
             worker?.join(5000)
             executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun nativeDirectorySortsKnownBatchBeforeLoadingFileItems() {
+        val previousSortOptions = Settings.FILE_LIST_SORT_OPTIONS.valueCompat
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(
+            FileSortOptions(FileSortOptions.By.SIZE, FileSortOptions.Order.DESCENDING, false)
+        )
+        val fixture = Fixture()
+        val sizes = (1L..32L).toList()
+        val paths = fixture.childPathsWithSizes(sizes)
+        val enteredBlock = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        fixture.directoryAction = {
+            blockingDirectoryStream(paths, 16, enteredBlock, interrupted, releaseBlock)
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var worker: Thread? = null
+        try {
+            worker = executor.startNext()
+            assertTrue(enteredBlock.await(5, TimeUnit.SECONDS))
+            idleMainLooper()
+
+            val partial = liveData.value as Loading<List<FileItem>>
+            assertEquals((16L downTo 1L).toList(), partial.value.orEmpty().map { it.attributes.size() })
+
+            releaseBlock.countDown()
+            worker.join(5000)
+            assertFalse(worker.isAlive)
+            idleMainLooper()
+            val complete = liveData.value as Success<List<FileItem>>
+            assertEquals(32, complete.value.size)
+            assertEquals(sizes.toSet(), complete.value.map { it.attributes.size() }.toSet())
+        } finally {
+            releaseBlock.countDown()
+            liveData.close()
+            worker?.join(5000)
+            executor.shutdownNow()
+            Settings.FILE_LIST_SORT_OPTIONS.putValue(previousSortOptions)
         }
     }
 
@@ -400,7 +444,9 @@ class FileListLoadingTest {
             worker.join(5000)
             assertFalse(worker.isAlive)
             idleMainLooper()
-            assertEquals(paths, (liveData.value as Success<List<FileItem>>).value.map { it.path })
+            val reloadedPaths = (liveData.value as Success<List<FileItem>>).value.map { it.path }
+            assertEquals(paths.size, reloadedPaths.size)
+            assertEquals(paths.toSet(), reloadedPaths.toSet())
         } finally {
             releaseBlock.countDown()
             liveData.close()
@@ -940,6 +986,7 @@ class FileListLoadingTest {
         val childPath: Path = Mockito.mock(Path::class.java)
         private val fileSystem = Mockito.mock(FileSystem::class.java)
         private val childPaths = mutableSetOf<Path>()
+        private val childAttributesByPath = mutableMapOf<Path, BasicFileAttributes>()
         private val provider = Mockito.mock(
             FileSystemProvider::class.java,
             Mockito.withSettings().extraInterfaces(PathObservableProvider::class.java, Searchable::class.java)
@@ -964,8 +1011,9 @@ class FileListLoadingTest {
                 .`when`(provider).newDirectoryStream(eq(path), any())
             Mockito.doAnswer { invocation ->
                 val requestedPath = invocation.getArgument<Path>(0)
-                if (requestedPath == childPath || requestedPath in childPaths) childAttributes
-                else throw IOException("No vault markers")
+                childAttributesByPath[requestedPath]
+                    ?: if (requestedPath == childPath || requestedPath in childPaths) childAttributes
+                    else throw IOException("No vault markers")
             }.`when`(provider).readAttributes(
                 any(Path::class.java), eq(BasicFileAttributes::class.java), any()
             )
@@ -987,13 +1035,25 @@ class FileListLoadingTest {
         }
 
         fun childPaths(count: Int): List<Path> = (0 until count).map { index ->
+            newChildPath("item-$index.txt", childAttributes)
+        }
+
+        fun childPathsWithSizes(sizes: List<Long>): List<Path> = sizes.mapIndexed { index, size ->
+            val attributes = Mockito.mock(BasicFileAttributes::class.java)
+            Mockito.`when`(attributes.isSymbolicLink).thenReturn(false)
+            Mockito.`when`(attributes.isDirectory).thenReturn(false)
+            Mockito.`when`(attributes.size()).thenReturn(size)
+            newChildPath("item-$index.txt", attributes)
+        }
+
+        private fun newChildPath(name: String, attributes: BasicFileAttributes): Path =
             Mockito.mock(Path::class.java).also { child ->
                 Mockito.`when`(child.fileSystem).thenReturn(fileSystem)
                 Mockito.`when`(child.fileName).thenReturn(child)
-                Mockito.`when`(child.toString()).thenReturn("item-$index.txt")
+                Mockito.`when`(child.toString()).thenReturn(name)
                 childPaths.add(child)
+                childAttributesByPath[child] = attributes
             }
-        }
     }
 
     private class RecordingPathObservable : PathObservable {

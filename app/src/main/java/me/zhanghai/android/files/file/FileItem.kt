@@ -52,20 +52,56 @@ data class FileItem(
 @WorkerThread
 @Throws(IOException::class)
 fun Path.loadFileItem(): FileItem {
+    return loadFileItemMetadata().loadFileItem()
+}
+
+/** Metadata read once before file-list entries receive their more expensive vault checks. */
+internal data class FileItemMetadata(
+    val path: Path,
+    val nameCollationKey: CollationKey,
+    val attributesNoFollowLinks: BasicFileAttributes,
+    val symbolicLinkTarget: String?,
+    private val symbolicLinkTargetAttributes: BasicFileAttributes?,
+    val isHidden: Boolean,
+    val mimeType: MimeType
+) {
+    fun toSortFileItem(): FileItem = FileItem(
+        path, nameCollationKey, attributesNoFollowLinks, symbolicLinkTarget,
+        symbolicLinkTargetAttributes, isHidden, mimeType
+    )
+
+    @WorkerThread
+    @Throws(IOException::class)
+    fun loadFileItem(): FileItem {
+        if (!attributesNoFollowLinks.isSymbolicLink) {
+            val isCryptomatorVault = attributesNoFollowLinks.isDirectory &&
+                CryptomatorVault.isVaultRoot(path, attributesNoFollowLinks)
+            val canEncrypt = attributesNoFollowLinks.isDirectory && !isCryptomatorVault &&
+                CryptomatorCreateActivity.isSupported(path) &&
+                path.parent?.let { CryptomatorCreateActivity.isSupported(it) } == true
+            return FileItem(
+                path, nameCollationKey, attributesNoFollowLinks, null, null, isHidden, mimeType,
+                isCryptomatorVault, canEncrypt = canEncrypt
+            )
+        }
+        val isCryptomatorContent = symbolicLinkTargetAttributes != null &&
+            CryptomatorVault.findContainingVault(path) != null
+        return FileItem(
+            path, nameCollationKey, attributesNoFollowLinks, symbolicLinkTarget,
+            symbolicLinkTargetAttributes, isHidden, mimeType, isCryptomatorContent
+        )
+    }
+}
+
+@WorkerThread
+@Throws(IOException::class)
+internal fun Path.loadFileItemMetadata(): FileItemMetadata {
     val nameCollationKey = Collator.getInstance().getCollationKeyForFileName(name)
     val attributes = readAttributes(BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
     val isHidden = isHidden
     if (!attributes.isSymbolicLink) {
         val mimeType = AndroidFileTypeDetector.getMimeType(this, attributes).asMimeType()
-        val isCryptomatorVault = attributes.isDirectory &&
-            CryptomatorVault.isVaultRoot(this, attributes)
-        val canEncrypt = attributes.isDirectory && !isCryptomatorVault &&
-            CryptomatorCreateActivity.isSupported(this) &&
-            parent?.let { CryptomatorCreateActivity.isSupported(it) } == true
-        return FileItem(
-            this, nameCollationKey, attributes, null, null, isHidden, mimeType,
-            isCryptomatorVault, canEncrypt = canEncrypt
-        )
+        return FileItemMetadata(this, nameCollationKey, attributes, null, null, isHidden, mimeType)
     }
     val symbolicLinkTarget = readSymbolicLinkByteString().toString()
     val symbolicLinkTargetAttributes = try {
@@ -77,9 +113,8 @@ fun Path.loadFileItem(): FileItem {
     val mimeType = AndroidFileTypeDetector.getMimeType(
         this, symbolicLinkTargetAttributes ?: attributes
     ).asMimeType()
-    return FileItem(
+    return FileItemMetadata(
         this, nameCollationKey, attributes, symbolicLinkTarget, symbolicLinkTargetAttributes,
-        isHidden, mimeType,
-        symbolicLinkTargetAttributes != null && CryptomatorVault.findContainingVault(this) != null
+        isHidden, mimeType
     )
 }

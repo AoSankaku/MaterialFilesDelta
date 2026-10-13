@@ -8,6 +8,7 @@ package me.zhanghai.android.files.filelist
 import android.os.AsyncTask
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.MainThread
 import androidx.lifecycle.Observer
 import java8.nio.file.DirectoryIteratorException
@@ -34,6 +35,7 @@ import me.zhanghai.android.files.util.valueCompat
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal class FileListLiveData(
     private val path: Path,
@@ -41,6 +43,7 @@ internal class FileListLiveData(
     private val executor: ExecutorService = AsyncTask.THREAD_POOL_EXECUTOR as ExecutorService
 ) : CloseableLiveData<Stateful<List<FileItem>>>() {
     private var future: Future<Unit>? = null
+    private var cancellationToken: AtomicBoolean? = null
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
     private var closed = false
@@ -87,11 +90,18 @@ internal class FileListLiveData(
         needsReloadAfterLoading = false
         val request = ++generation
         val previous = value?.value
-        future?.cancel(true)
+        cancelCurrentLoad()
         value = Loading(previous)
         val requestRevision = if (isCacheEligible) FileListCache.revision(path) else 0L
+        val cancellation = AtomicBoolean()
+        cancellationToken = cancellation
         future = executor.submit<Unit> {
+            val fileList = mutableListOf<FileItem>()
+            val progressPending = AtomicBoolean()
+            val loadStartedAt = SystemClock.uptimeMillis()
+            var lastProgressAt: Long? = null
             val result = try {
+                checkRequestActive(cancellation)
                 if (rawVaultScope != null && !isAllowedRawVaultPath(path, rawVaultScope)) {
                     Success(emptyList())
                 } else {
@@ -100,14 +110,24 @@ internal class FileListLiveData(
                     } else {
                         CryptomatorVault.findContainingVault(path)
                     }
+                    checkRequestActive(cancellation)
                     if (vaultRoot != null) {
                         // A dedicated launcher replaces the raw ciphertext directory contents.
-                        Success(listOf(vaultRoot.loadFileItem().copy(isVaultLauncher = true)))
+                        val launcher = vaultRoot.loadFileItem().copy(isVaultLauncher = true)
+                        checkRequestActive(cancellation)
+                        Success(listOf(launcher))
                     } else path.newDirectoryStream().use { directoryStream ->
-                        val fileList = mutableListOf<FileItem>()
-                        for (path in directoryStream) {
+                        val iterator = directoryStream.iterator()
+                        while (true) {
+                            checkRequestActive(cancellation)
+                            if (!iterator.hasNext()) break
+                            checkRequestActive(cancellation)
+                            val childPath = iterator.next()
+                            checkRequestActive(cancellation)
                             try {
-                                fileList.add(path.loadFileItem())
+                                val fileItem = childPath.loadFileItem()
+                                checkRequestActive(cancellation)
+                                fileList.add(fileItem)
                             } catch (e: DirectoryIteratorException) {
                                 // TODO: Ignoring such a file can be misleading and we need to support
                                 //  files without information.
@@ -115,12 +135,30 @@ internal class FileListLiveData(
                             } catch (e: IOException) {
                                 e.printStackTrace()
                             }
+
+                            checkRequestActive(cancellation)
+                            if (fileList.isNotEmpty() && previous.isNullOrEmpty()) {
+                                val now = SystemClock.uptimeMillis()
+                                val shouldPublish = if (lastProgressAt == null) {
+                                    fileList.size >= INITIAL_PROGRESS_ITEM_COUNT ||
+                                        now - loadStartedAt >= INITIAL_PROGRESS_DELAY_MILLIS
+                                } else {
+                                    now - lastProgressAt >= PROGRESS_INTERVAL_MILLIS
+                                }
+                                if (shouldPublish && postProgress(
+                                        request, requestRevision, fileList, progressPending, cancellation
+                                    )
+                                ) {
+                                    lastProgressAt = now
+                                }
+                            }
                         }
-                        Success(fileList as List<FileItem>)
+                        checkRequestActive(cancellation)
+                        Success(fileList.toList())
                     }
                 }
             } catch (e: Exception) {
-                Failure(previous, e)
+                Failure(previous?.takeIf { it.isNotEmpty() } ?: fileList.toList(), e)
             }
             main.post {
                 if (closed || request != generation) return@post
@@ -145,6 +183,47 @@ internal class FileListLiveData(
                 value = result
             }
         }
+    }
+
+    private fun postProgress(
+        request: Int,
+        requestRevision: Long,
+        fileList: List<FileItem>,
+        progressPending: AtomicBoolean,
+        cancellation: AtomicBoolean
+    ): Boolean {
+        if (fileList.isEmpty()) return false
+        if (!progressPending.compareAndSet(false, true)) return false
+        // Check pending before copying: slow listings can be large while the main thread is busy.
+        val snapshot = fileList.toList()
+        val posted = main.post {
+            try {
+                if (closed || request != generation || cancellation.get() || needsReloadAfterLoading) {
+                    return@post
+                }
+                if (isCacheEligible && requestRevision != FileListCache.revision(path)) {
+                    return@post
+                }
+                if (value is Loading) value = Loading(snapshot)
+            } finally {
+                progressPending.set(false)
+            }
+        }
+        if (!posted) progressPending.set(false)
+        return posted
+    }
+
+    private fun checkRequestActive(cancellation: AtomicBoolean) {
+        if (cancellation.get() || Thread.currentThread().isInterrupted) {
+            throw InterruptedException("Directory listing was cancelled")
+        }
+    }
+
+    private fun cancelCurrentLoad() {
+        cancellationToken?.set(true)
+        cancellationToken = null
+        future?.cancel(true)
+        future = null
     }
 
     @MainThread
@@ -198,8 +277,7 @@ internal class FileListLiveData(
             cancelPendingAppChange()
             needsReloadAfterLoading = false
             ++generation
-            future?.cancel(true)
-            future = null
+            cancelCurrentLoad()
             value = Failure(emptyList(), NoSuchFileException(path.toString()))
             return
         }
@@ -211,8 +289,7 @@ internal class FileListLiveData(
             val cachedFiles = FileListCache.get(path)
             if (cachedFiles != null) {
                 ++generation
-                future?.cancel(true)
-                future = null
+                cancelCurrentLoad()
                 value = Success(cachedFiles)
             } else {
                 startLoad()
@@ -282,10 +359,16 @@ internal class FileListLiveData(
         ++generation
         cancelPendingAppChange()
         needsReloadAfterLoading = false
+        cancelCurrentLoad()
         observer?.close()
         observer = null
         FileListCache.removeListener(cacheListener)
         Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.removeObserver(settingsObserver)
-        future?.cancel(true)
+    }
+
+    private companion object {
+        const val INITIAL_PROGRESS_ITEM_COUNT = 16
+        const val INITIAL_PROGRESS_DELAY_MILLIS = 100L
+        const val PROGRESS_INTERVAL_MILLIS = 250L
     }
 }

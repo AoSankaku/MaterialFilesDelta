@@ -24,7 +24,18 @@ class WakeWifiLock(tag: String) {
             }
             if (value) {
                 wakeLock.acquire()
-                wifiLock.acquire()
+                try {
+                    wifiLock.acquire()
+                } catch (failure: Throwable) {
+                    try {
+                        wakeLock.release()
+                    } catch (rollbackFailure: Throwable) {
+                        if (rollbackFailure !== failure) {
+                            failure.addSuppressed(rollbackFailure)
+                        }
+                    }
+                    throw failure
+                }
             } else {
                 wifiLock.release()
                 wakeLock.release()

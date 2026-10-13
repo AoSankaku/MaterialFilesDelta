@@ -63,7 +63,9 @@ class SyncForegroundService : Service() {
             SyncNotifications.createChannels(this)
             showForeground()
             foregroundStarted = true
-            wakeWifiLock = WakeWifiLock("FolderSync").apply { isAcquired = true }
+            val lock = WakeWifiLock("FolderSync")
+            wakeWifiLock = lock
+            lock.isAcquired = true
             scope.launch {
                 SyncManager.records.collect { records ->
                     refreshForeground(records)

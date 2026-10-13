@@ -83,7 +83,7 @@ Those are addressed after this core GREEN checkpoint, before APK delivery.
   and an Activity lifecycle case. That lifecycle case proves retiring the owner
   while the screen is STOPPED starts no new service; re-entry starts exactly one.
   Log: `build/task-verification/recovery-reuse-green-3.log`.
-- An additional targeted UI regression run passed 10 cases. Its one outdated
+- An additional targeted regression run passed 10 cases. Its one outdated
   assertion expected two exception objects because the old UI automatically
   reloaded after a failed apply. The corrected test now checks preservation of
   the original exception with no redundant reload, and passed when rerun alone.
@@ -100,6 +100,29 @@ the ViewModel's existing in-progress guard.
 Independent review confirmed these routing and redraw fixes. It also identified
 a shared lock-helper startup rollback defect, which is verified and repaired
 separately before final delivery.
+
+## Lock startup rollback
+
+- Notification/waiting GREEN checkpoint: `39d474cd`.
+- Rollback RED checkpoint: `26ecef94`,
+  `Test: Reproduce leaked wake lock after Wi-Fi lock failure`.
+- `WakeWifiLockTest.failedWifiAcquireReleasesTheAlreadyAcquiredCpuLock` compiled
+  and failed because a real Robolectric CPU WakeLock remained held after an
+  injected Wi-Fi acquisition failure.
+  Log: `build/task-verification/wake-wifi-rollback-red.log`.
+- The shared helper now rolls back the acquired CPU lock before propagating that
+  failure. The service stores its lock object before requesting acquisition.
+- The focused GREEN test passed and checks the original failure's identity,
+  `isAcquired=false`, CPU rollback, successful retry, and idempotent repeated
+  acquisition/release. Log: `build/task-verification/wake-wifi-rollback-green.log`.
+- A secondary rollback-failure injection could not mock Android's final
+  `PowerManager.WakeLock` in this setup. That probe was removed; preservation of
+  a rollback failure as a suppressed exception was checked in source. No runtime
+  coverage for that secondary failure path is claimed.
+
+Independent review's concrete findings have been addressed. `git diff --check`
+passed after the final changes. Verification remains limited to the affected
+compile, service, UI and lock cases; no full regression suite was run.
 
 ## Android contract and limits
 

@@ -4,6 +4,22 @@ When a task shows **Recovery needed**, open its details and select **Recover
 files**. Sync now and Resume also open recovery while the task needs attention.
 Keep both roots accessible, including the SD card and remote connection.
 
+Recovery inspection and file-changing actions run through the same notification
+service used for manual synchronization. The service acquires CPU and Wi-Fi
+locks before starting recovery work and holds them through the final inventory
+check and saved-state update. The screen can turn off during the operation; it
+does not need to stay lit. Recovery remains a user-requested operation even when
+scheduled background synchronization is disabled. The notification opens the
+task's recovery screen.
+
+Cancelling a queued request withdraws only that request. Cancelling a running
+inspection stops its reads. Leaving the screen does not interrupt a started
+file-changing action: it finishes safely and retains recovery records if needed.
+If Android stops or times out the service, its recovery requests stop and
+unfinished transactions retain their recovery records. Locks are released when
+the service finishes. These protections do not override all device, network or
+VPN power policies; a read can still fail and report its actual cause.
+
 The screen lists recovery items as they are found. Listing reads folder metadata
 without downloading file contents or computing hashes. It shows the current side,
 folder and number of entries searched. A failed or cancelled search retains items
@@ -73,6 +89,11 @@ These retries apply only to inspection; they never replay a file-changing action
 An exhausted retry leaves the files and recovery records available for another
 attempt. A working server or ordinary directory view does not by itself verify
 the additional requests made during recovery.
+
+After applying an action, the screen uses the final inventory already checked by
+the protected worker. It does not start a second automatic inventory request
+after releasing the service. If that final check fails, old comparisons are
+invalidated and **Reload** is available for an explicit new attempt.
 
 Cleanup captures a
 temporary file under a private name, verifies the captured bytes and then deletes

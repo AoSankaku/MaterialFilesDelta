@@ -46,7 +46,9 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import me.zhanghai.android.files.util.WakeWifiLock
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
@@ -56,6 +58,7 @@ class SyncManagerNotificationControlsTest {
     private lateinit var databaseFile: File
     private lateinit var root: File
     private lateinit var task: SyncTask
+    @Volatile private var lastRecoveryService: SyncForegroundService? = null
 
     @Before fun setUp() {
         application = RuntimeEnvironment.getApplication()
@@ -133,11 +136,11 @@ class SyncManagerNotificationControlsTest {
                 pendingDeletes = listOf("RIGHT: old"), conflicts = listOf("file.txt")))
 
             runBlocking {
-                val item = SyncManager.getRecoveryItems(task.id).single()
+                val item = runRecoveryBlocking { SyncManager.getRecoveryItems(task.id) }.single()
                 assertNull(item.journal)
                 assertNull(item.targetRelativePath)
-                val comparison = SyncManager.compareRecovery(task.id, item, "file.txt")
-                SyncManager.applyRecovery(task.id, comparison, SyncRecoveryAction.CLEANUP)
+                val comparison = runRecoveryBlocking { SyncManager.compareRecovery(task.id, item, "file.txt") }
+                runRecoveryBlocking { SyncManager.applyRecovery(task.id, comparison, SyncRecoveryAction.CLEANUP) }
             }
 
             assertEquals("OLD", dav.right.resolve("file.txt").readText())
@@ -169,12 +172,30 @@ class SyncManagerNotificationControlsTest {
                 detail = "recovery_required"))
 
             runBlocking {
-                val item = SyncManager.getRecoveryItems(task.id).single()
-                assertTrue(SyncManager.compareRecovery(task.id, item).availableActions.isEmpty())
-                val comparison = SyncManager.compareRecovery(task.id, item, "file.txt")
+                val item = runRecoveryBlocking { SyncManager.getRecoveryItems(task.id) }.single()
+                assertTrue(runRecoveryBlocking { SyncManager.compareRecovery(task.id, item) }
+                    .availableActions.isEmpty())
+                val comparison = runRecoveryBlocking { SyncManager.compareRecovery(task.id, item, "file.txt") }
                 assertTrue(SyncRecoveryAction.CONTINUE in comparison.availableActions)
-                SyncManager.applyRecovery(task.id, comparison, SyncRecoveryAction.CONTINUE)
-                assertTrue(SyncManager.getRecoveryItems(task.id).isEmpty())
+                val finalInventoryWasProtected = AtomicBoolean(false)
+                runRecoveryBlocking {
+                    SyncManager.applyRecovery(task.id, comparison, SyncRecoveryAction.CONTINUE,
+                        onItems = {
+                            val service = lastRecoveryService
+                            val lock = service?.javaClass?.getDeclaredField("wakeWifiLock")
+                                ?.apply { isAccessible = true }?.get(service) as? WakeWifiLock
+                            val requests = service?.javaClass?.getDeclaredField("requests")
+                                ?.apply { isAccessible = true }?.get(service) as? SyncForegroundRequests
+                            val reserved = synchronized(managerField("lock").get(SyncManager)) {
+                                task.id in (managerField("recoveryTasks").get(SyncManager) as Set<*>)
+                            }
+                            finalInventoryWasProtected.set(lock?.isAcquired == true &&
+                                requests?.size == 1 && reserved)
+                        })
+                }
+                assertTrue("The recovery lease must cover final inventory and task-state saving",
+                    finalInventoryWasProtected.get())
+                assertTrue(runRecoveryBlocking { SyncManager.getRecoveryItems(task.id) }.isEmpty())
             }
 
             assertEquals("NEW", dav.right.resolve("file.txt").readText())
@@ -208,9 +229,17 @@ class SyncManagerNotificationControlsTest {
                     throw AssertionError("Queued recovery must protect task metadata")
                 } catch (_: IllegalStateException) {
                 }
-                gate.release.countDown()
-                assertTrue(pending.get(10, TimeUnit.SECONDS).isEmpty())
-                assertFalse(reserved())
+                val intent = awaitStartedRecoveryIntent()
+                val controller = org.robolectric.Robolectric.buildService(SyncForegroundService::class.java).create()
+                try {
+                    controller.get().onStartCommand(intent, 0, 1)
+                    gate.release.countDown()
+                    assertTrue(pending.get(10, TimeUnit.SECONDS).isEmpty())
+                    assertFalse(reserved())
+                    shadowOf(Looper.getMainLooper()).idle()
+                } finally {
+                    controller.destroy()
+                }
             } finally {
                 gate.release.countDown()
                 caller.shutdownNow()
@@ -258,6 +287,7 @@ class SyncManagerNotificationControlsTest {
                     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                     while (!reserved() && System.nanoTime() < deadline) delay(10)
                     assertTrue(reserved())
+                    val firstIntent = awaitStartedRecoveryIntent()
                     first.cancelAndJoin()
                     assertFalse("Cancelled queued read should release its own reservation", reserved())
 
@@ -265,13 +295,22 @@ class SyncManagerNotificationControlsTest {
                     val secondDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
                     while (!reserved() && System.nanoTime() < secondDeadline) delay(10)
                     assertTrue(reserved())
+                    val secondIntent = awaitStartedRecoveryIntent()
+                    val controller = org.robolectric.Robolectric.buildService(SyncForegroundService::class.java).create()
+                    controller.get().onStartCommand(firstIntent, 0, 1)
+                    controller.get().onStartCommand(secondIntent, 0, 2)
                     executorGate.release.countDown()
-                    assertTrue(requestGate.started.await(5, TimeUnit.SECONDS))
-                    assertTrue("Retired first read must leave the second read reserved", reserved())
-                    assertFalse(SyncManager.runManual(task.id, null) {})
-                    requestGate.release.countDown()
-                    assertTrue(second.await().isEmpty())
-                    assertFalse(reserved())
+                    try {
+                        assertTrue(requestGate.started.await(5, TimeUnit.SECONDS))
+                        assertTrue("Retired first read must leave the second read reserved", reserved())
+                        assertFalse(SyncManager.runManual(task.id, null) {})
+                        requestGate.release.countDown()
+                        assertTrue(second.await().isEmpty())
+                        assertFalse(reserved())
+                        shadowOf(Looper.getMainLooper()).idle()
+                    } finally {
+                        controller.destroy()
+                    }
                 }
             } finally {
                 executorGate.release.countDown()
@@ -287,11 +326,46 @@ class SyncManagerNotificationControlsTest {
                 detail = "recovery_required"))
             val serviceShadow = shadowOf(application)
             while (serviceShadow.nextStartedService != null) Unit
+            val result = CompletableFuture<List<SyncRecoveryItem>>()
+            Thread {
+                try {
+                    result.complete(runBlocking { SyncManager.getRecoveryItems(task.id) })
+                } catch (throwable: Throwable) {
+                    result.completeExceptionally(throwable)
+                }
+            }.apply { isDaemon = true; start() }
 
-            runBlocking { SyncManager.getRecoveryItems(task.id) }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            var startIntent = serviceShadow.nextStartedService
+            while (startIntent == null && System.nanoTime() < deadline) {
+                Thread.sleep(5)
+                startIntent = serviceShadow.nextStartedService
+            }
+            assertNotNull("Recovery inspection must request the foreground service", startIntent)
+            assertEquals(SyncForegroundService.ACTION_RECOVERY, startIntent?.action)
+            assertTrue(startIntent?.extras?.keySet() == setOf(SyncForegroundService.EXTRA_RECOVERY_TOKEN))
+            assertTrue("Recovery must not begin network I/O before service acceptance", dav.requests.isEmpty())
 
-            assertNotNull("Recovery inspection must request the foreground service for its wake lock",
-                serviceShadow.nextStartedService)
+            val controller = org.robolectric.Robolectric.buildService(SyncForegroundService::class.java).create()
+            try {
+                val service = controller.get()
+                val lockField = service.javaClass.getDeclaredField("wakeWifiLock").apply { isAccessible = true }
+                assertTrue("The foreground service must acquire its Wi-Fi lock before accepting recovery",
+                    (lockField.get(service) as WakeWifiLock).isAcquired)
+                assertNotNull(shadowOf(service).lastForegroundNotification)
+                assertTrue("Creating the service alone must not start recovery I/O", dav.requests.isEmpty())
+
+                service.onStartCommand(startIntent, 0, 1)
+                val notification = shadowOf(service).lastForegroundNotification
+                assertEquals(application.getString(R.string.sync_notification_recovering),
+                    notification?.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT))
+                assertTrue(notification?.actions.orEmpty().isEmpty())
+                assertTrue(result.get(10, TimeUnit.SECONDS).isEmpty())
+                assertTrue("The accepted recovery request should inspect both DAV roots", dav.requests.isNotEmpty())
+                shadowOf(Looper.getMainLooper()).idle()
+            } finally {
+                controller.destroy()
+            }
         }
     }
 
@@ -302,6 +376,7 @@ class SyncManagerNotificationControlsTest {
                 detail = "recovery_required"))
             val callbackStarted = CountDownLatch(1)
             val callbackRelease = CountDownLatch(1)
+            var controller: org.robolectric.android.controller.ServiceController<SyncForegroundService>? = null
             try {
                 runBlocking {
                     val read = launch(Dispatchers.Default) {
@@ -310,6 +385,9 @@ class SyncManagerNotificationControlsTest {
                             callbackRelease.await(5, TimeUnit.SECONDS)
                         })
                     }
+                    val intent = awaitStartedRecoveryIntent()
+                    controller = org.robolectric.Robolectric.buildService(SyncForegroundService::class.java).create()
+                    controller!!.get().onStartCommand(intent, 0, 1)
                     assertTrue(callbackStarted.await(5, TimeUnit.SECONDS))
                     read.cancelAndJoin()
                     assertTrue("Cancelled read worker must release its reservation", awaitNoActiveRuns())
@@ -318,6 +396,8 @@ class SyncManagerNotificationControlsTest {
                 assertTrue(dav.requests.isEmpty())
             } finally {
                 callbackRelease.countDown()
+                shadowOf(Looper.getMainLooper()).idle()
+                controller?.destroy()
             }
         }
     }
@@ -325,6 +405,56 @@ class SyncManagerNotificationControlsTest {
     private fun recoveryEntry(text: String) = SyncEntry(false, text.toByteArray().size.toLong(),
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
             .joinToString("") { "%02x".format(it.toInt() and 0xff) })
+
+    private fun awaitStartedRecoveryIntent(): android.content.Intent {
+        val shadow = shadowOf(application)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var intent = shadow.nextStartedService
+        while (intent == null && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+            intent = shadow.nextStartedService
+        }
+        return intent ?: throw AssertionError("Recovery did not request its foreground service")
+    }
+
+    private fun <T> runRecoveryBlocking(block: suspend () -> T): T {
+        val result = CompletableFuture<T>()
+        Thread {
+            try {
+                result.complete(runBlocking { block() })
+            } catch (throwable: Throwable) {
+                result.completeExceptionally(throwable)
+            }
+        }.apply { isDaemon = true; start() }
+        var controller: org.robolectric.android.controller.ServiceController<SyncForegroundService>? = null
+        var startId = 0
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+        try {
+            while (!result.isDone && System.nanoTime() < deadline) {
+                val intent = shadowOf(application).nextStartedService
+                if (intent != null) {
+                    if (controller == null) {
+                        controller = org.robolectric.Robolectric.buildService(SyncForegroundService::class.java).create()
+                        lastRecoveryService = controller!!.get()
+                    }
+                    controller!!.get().onStartCommand(intent, 0, ++startId)
+                } else {
+                    Thread.sleep(5)
+                }
+            }
+            if (!result.isDone) throw AssertionError("Recovery foreground request did not finish")
+            shadowOf(Looper.getMainLooper()).idle()
+            return try {
+                result.get(1, TimeUnit.SECONDS)
+            } catch (exception: ExecutionException) {
+                throw exception.cause ?: exception
+            }
+        } finally {
+            shadowOf(Looper.getMainLooper()).idle()
+            controller?.destroy()
+            lastRecoveryService = null
+        }
+    }
 
     @Test fun pauseRejectsStaleClicksAndResumeWaitsForRunRetirement() {
         SyncDavTestServer().use { dav ->
@@ -757,6 +887,7 @@ class SyncManagerNotificationControlsTest {
         activeRuns().clear()
         (managerField("recoveryTasks").get(manager) as MutableSet<*>).clear()
         (managerField("recoveryTaskOwners").get(manager) as MutableMap<*, *>).clear()
+        (managerField("recoveryRequests").get(manager) as MutableMap<*, *>).clear()
         @Suppress("UNCHECKED_CAST")
         (managerField("mutableRecords").get(manager) as MutableStateFlow<List<SyncRecord>>).value = emptyList()
         managerField("initialized").setBoolean(manager, false)

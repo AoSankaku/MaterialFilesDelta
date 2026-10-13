@@ -252,9 +252,11 @@ internal class SyncRecoveryViewModel : ViewModel() {
         )
         viewModelScope.launch {
             var noticeFailure: Throwable? = null
+            val finalItems = AtomicReference<List<SyncRecoveryItem>?>(null)
             val notice = try {
                 withContext(Dispatchers.IO) {
-                    SyncManager.applyRecovery(taskId, comparison, action)
+                    SyncManager.applyRecovery(taskId, comparison, action,
+                        onItems = { finalItems.set(it) })
                 }
                 SyncRecoveryNotice.APPLIED
             } catch (exception: CancellationException) {
@@ -264,14 +266,25 @@ internal class SyncRecoveryViewModel : ViewModel() {
                 noticeFailure = exception
                 SyncRecoveryNotice.FAILED
             }
-            mutableState.update { it.copy(busyItemId = null) }
-            loaded = false
-            load(
-                taskId,
-                force = true,
-                noticeOnComplete = notice,
-                noticeFailureOnComplete = noticeFailure
-            )
+            val items = finalItems.get()
+            mutableState.update { latest ->
+                val rows = if (items != null) buildRows(items, latest.rows)
+                    else latest.rows.map { it.copy(comparison = null, compareFailed = false) }
+                latest.copy(
+                    loading = false,
+                    busyItemId = null,
+                    rows = rows,
+                    failed = items == null && notice == SyncRecoveryNotice.FAILED,
+                    cancelled = false,
+                    comparing = false,
+                    inventoryComplete = items != null,
+                    progress = null,
+                    failure = if (items == null) noticeFailure else null,
+                    notice = notice,
+                    noticeFailure = noticeFailure
+                )
+            }
+            loaded = items != null
         }
     }
 

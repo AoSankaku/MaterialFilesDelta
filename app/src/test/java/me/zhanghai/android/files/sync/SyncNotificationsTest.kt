@@ -46,6 +46,18 @@ class SyncNotificationsTest {
         assertEquals(SyncActivity::class.java.name, shadowOf(notification.contentIntent).savedIntent.component?.className)
     }
 
+    @Test fun recoveryNotificationOpensRecoveryWithoutManualSyncControls() {
+        val notification = SyncNotifications.recoveryProgress(context, task.id)
+        val intent = shadowOf(notification.contentIntent).savedIntent
+
+        assertEquals(context.getString(R.string.sync_notification_recovering),
+            notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertTrue(notification.actions.orEmpty().isEmpty())
+        assertEquals(SyncRecoveryActivity::class.java.name, intent.component?.className)
+        assertEquals(task.id, intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID))
+    }
+
     @Test fun runningNotificationsHaveImmutableTaskScopedPauseActions() {
         val firstId = "Aa"
         val secondId = "BB"

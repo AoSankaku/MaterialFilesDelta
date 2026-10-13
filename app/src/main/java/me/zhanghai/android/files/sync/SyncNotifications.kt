@@ -72,6 +72,27 @@ internal object SyncNotifications {
             .build()
     }
 
+    fun recoveryProgress(context: Context, taskId: String): Notification {
+        val title = SyncManager.records.value.firstOrNull { it.task.id == taskId }?.task?.name
+            ?: context.getString(R.string.sync_recovery_title)
+        val intent = SyncRecoveryActivity.createIntent(context, taskId)
+            .setData(Uri.Builder().scheme("materialfiles-sync").authority("recovery")
+                .appendPath(taskId).build())
+        val contentIntent = PendingIntent.getActivity(context, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(context, PROGRESS_CHANNEL)
+            .setSmallIcon(R.drawable.notification_icon)
+            .setContentTitle(title)
+            .setContentText(context.getString(R.string.sync_notification_recovering))
+            .setContentIntent(contentIntent)
+            .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setProgress(0, 0, true)
+            .build()
+    }
+
     fun backgroundProgress(context: Context, record: SyncRecord?) {
         record ?: return
         if (record.status !in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)) {

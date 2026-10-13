@@ -4,6 +4,9 @@
     <string name="sync_progress_channel">フォルダー同期の進捗</string>
     <string name="sync_attention_channel">フォルダー同期の警告</string>
     <string name="sync_notification_scanning">両方のフォルダーを確認中…</string>
+    <string name="sync_notification_recovering">復旧ファイルの操作を保護しています…</string>
+    <string name="sync_unavailable">同期を利用できません。</string>
+    <string name="sync_recovery_service_unavailable">保護された復旧を開始できませんでした。</string>
     <string name="sync_notification_pausing">同期を一時停止中…</string>
     <string name="sync_notification_paused">同期を一時停止しました</string>
     <string name="sync_notification_scanning_bytes">両方のフォルダーを確認中… %1$s確認済み</string>

@@ -30,6 +30,35 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal class SyncRecoveryStopSignal {
+    @Volatile
+    var isStopped: Boolean = false
+        private set
+
+    fun stop() {
+        isStopped = true
+    }
+
+    fun check() {
+        if (isStopped || Thread.currentThread().isInterrupted) throw InterruptedIOException()
+    }
+}
+
+internal class SyncRecoveryMutationCallbacks(
+    private val cancellationCheck: () -> Unit,
+    private val progressCallback: (SyncStatus, Int, Int, Long, Long) -> Unit,
+    private val journalCallback: (SyncRecoveryJournal) -> Unit,
+    private val finishedCallback: (String) -> Unit
+) : SyncCallbacks {
+    override fun checkCancelled() = cancellationCheck()
+    override fun onProgress(status: SyncStatus, completed: Int, total: Int,
+        bytes: Long, totalBytes: Long) = progressCallback(status, completed, total, bytes, totalBytes)
+    override fun onOperation(operation: SyncOperation) = Unit
+    override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
+    override fun onRecoveryJournal(journal: SyncRecoveryJournal) = journalCallback(journal)
+    override fun onRecoveryFinished(id: String) = finishedCallback(id)
+}
+
 /** Serializes all sync tasks, including manual and scheduled runs. */
 object SyncManager {
     private val lock = Any()
@@ -41,6 +70,7 @@ object SyncManager {
     private val runs = mutableMapOf<String, Run>()
     private val recoveryTasks = mutableSetOf<String>()
     private val recoveryTaskOwners = mutableMapOf<String, Any>()
+    private val recoveryRequests = mutableMapOf<String, RecoveryRequest>()
     private val mutableRecords = MutableStateFlow<List<SyncRecord>>(emptyList())
     val records: StateFlow<List<SyncRecord>> = mutableRecords
     private val mutableSettings = MutableStateFlow(SyncSettings())
@@ -48,6 +78,22 @@ object SyncManager {
     private var initialized = false
     private var cachedBandwidthLimitMbps: Int? = null
     internal val isInitialized: Boolean get() = synchronized(lock) { initialized }
+
+    private class RecoveryRequest(
+        val token: String,
+        val id: String,
+        val owner: Any,
+        val mutating: Boolean,
+        val enqueue: () -> Unit,
+        val failBeforeStart: (Throwable) -> Unit,
+        val releaseReservation: () -> Unit,
+        val stopSignal: SyncRecoveryStopSignal
+    ) {
+        var accepted = false
+        var workerStarted = false
+        var workerThread: Thread? = null
+        var onServiceFinished: (() -> Unit)? = null
+    }
 
     val backgroundEnabled: Boolean get() = synchronized(lock) { repository.backgroundEnabled }
     val blockMobileTwoWay: Boolean get() = synchronized(lock) { repository.blockMobileTwoWay }
@@ -264,8 +310,9 @@ object SyncManager {
 
     suspend fun applyRecovery(id: String, comparison: SyncRecoveryComparison,
         action: SyncRecoveryAction,
-        onProgress: (SyncRecoveryProgress) -> Unit = {}): Unit =
-        recoveryWork(id, true, onProgress) { record, checkCancelled ->
+        onProgress: (SyncRecoveryProgress) -> Unit = {},
+        onItems: (List<SyncRecoveryItem>) -> Unit = {}): Unit =
+        recoveryWork(id, true, onProgress, onItems) { record, checkCancelled ->
         val currentItem = SyncRecoveryEngine.refreshItem(record.task, comparison.item,
             repository.getRecoveryJournals(id), record.baseline,
             recoveryReadCallbacks(checkCancelled), targetRelativePath = comparison.targetRelativePath)
@@ -275,30 +322,27 @@ object SyncManager {
             // Approvals and cached comparisons must not outlive a manual filesystem decision.
             invalidateRecoveryStateLocked(id, resolved = false, running = true)
         }
+        val ensureWorkerActive = checkCancelled
         var lastProgress = 0L
-        val callbacks = object : SyncCallbacks {
-            override fun checkCancelled() {
-                if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
-            }
-            override fun onProgress(status: SyncStatus, completed: Int, total: Int,
-                bytes: Long, totalBytes: Long) {
+        val callbacks = SyncRecoveryMutationCallbacks(
+            cancellationCheck = ensureWorkerActive,
+            progressCallback = { status, completed, total, bytes, totalBytes ->
                 val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastProgress < 250 && completed != total) return
-                lastProgress = now
-                synchronized(lock) {
-                    mutateLocked(id) { it.copy(status = SyncStatus.SYNCING, detail = "recovering",
-                        completed = completed, total = total, bytes = bytes, totalBytes = totalBytes) }
+                if (now - lastProgress >= 250 || completed == total) {
+                    lastProgress = now
+                    synchronized(lock) {
+                        mutateLocked(id) { it.copy(status = SyncStatus.SYNCING, detail = "recovering",
+                            completed = completed, total = total, bytes = bytes, totalBytes = totalBytes) }
+                    }
                 }
-            }
-            override fun onOperation(operation: SyncOperation) = Unit
-            override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
-            override fun onRecoveryJournal(journal: SyncRecoveryJournal) {
+            },
+            journalCallback = { journal ->
                 synchronized(lock) { repository.saveRecoveryJournal(id, journal) }
-            }
-            override fun onRecoveryFinished(journalId: String) {
+            },
+            finishedCallback = { journalId ->
                 synchronized(lock) { repository.removeRecoveryJournal(id, journalId) }
             }
-        }
+        )
         SyncRecoveryEngine.apply(record.task, comparison, action, callbacks)
     }
 
@@ -329,6 +373,7 @@ object SyncManager {
 
     private suspend fun <T> recoveryWork(id: String, mutating: Boolean,
         onProgress: (SyncRecoveryProgress) -> Unit = {},
+        onFinalItems: ((List<SyncRecoveryItem>) -> Unit)? = null,
         work: (SyncRecord, () -> Unit) -> T): T = suspendCancellableCoroutine { continuation ->
         synchronized(lock) {
             try {
@@ -336,8 +381,6 @@ object SyncManager {
                 check(id !in runs && id !in recoveryTasks) { "Sync task is busy" }
                 val record = currentRecordLocked(id) ?: throw IOException("Sync task is unavailable")
                 val owner = Any()
-                var workerStarted = false
-                var workerThread: Thread? = null
                 recoveryTasks += id
                 recoveryTaskOwners[id] = owner
                 fun releaseReservation() {
@@ -346,70 +389,111 @@ object SyncManager {
                         recoveryTasks -= id
                     }
                 }
-                continuation.invokeOnCancellation {
-                    synchronized(lock) {
-                        if (!workerStarted) releaseReservation()
-                        else if (!mutating) workerThread?.interrupt()
-                    }
+                val token = UUID.randomUUID().toString()
+                val stopSignal = SyncRecoveryStopSignal()
+                lateinit var request: RecoveryRequest
+                val failBeforeStart: (Throwable) -> Unit = { exception ->
+                    if (continuation.isActive) continuation.resumeWithException(exception)
                 }
-                try {
-                    executor.execute {
-                        var result: T? = null
-                        var failure: Throwable? = null
-                        var workBegan = false
-                        synchronized(lock) {
-                            workerStarted = true
-                            workerThread = Thread.currentThread()
-                        }
-                        try {
-                            if (!continuation.isActive) return@execute
-                            workBegan = true
-                            val checkCancelled = {
-                                if (Thread.currentThread().isInterrupted ||
-                                    (!mutating && !continuation.isActive)) throw InterruptedIOException()
-                            }
-                            val limiter = SyncBandwidthLimiter({ bandwidthLimitMbps }, checkCancelled)
-                            result = NetworkTransferContext.withControl(limiter) {
-                                work(record, checkCancelled)
-                            }
-                        } catch (exception: Throwable) {
-                            failure = exception
-                        } finally {
-                            var resolved = false
-                            if (mutating && workBegan) try {
-                                val current = synchronized(lock) { currentRecordLocked(id) }
-                                if (current != null) {
-                                    // Remote discovery may wait on the network. Never hold the
-                                    // manager lock while doing I/O needed by the foreground UI.
-                                    resolved = SyncRecoveryEngine.discover(current.task,
-                                        repository.getRecoveryJournals(id), current.baseline,
-                                        onProgress = onProgress).isEmpty()
+                val enqueue = {
+                    try {
+                        executor.execute {
+                            var result: T? = null
+                            var failure: Throwable? = null
+                            var workBegan = false
+                            val shouldStart = synchronized(lock) {
+                                if (recoveryRequests[token] !== request || request.stopSignal.isStopped ||
+                                    !continuation.isActive) false
+                                else {
+                                    request.workerStarted = true
+                                    request.workerThread = Thread.currentThread()
+                                    true
                                 }
-                            } catch (exception: Exception) {
-                                if (failure == null) failure = exception
                             }
-                            synchronized(lock) {
-                                try {
-                                    if (mutating && workBegan) invalidateRecoveryStateLocked(id, resolved)
+                            if (!shouldStart) return@execute
+                            try {
+                                workBegan = true
+                                val checkCancelled = {
+                                    request.stopSignal.check()
+                                    if (!mutating && !continuation.isActive) throw InterruptedIOException()
+                                }
+                                val limiter = SyncBandwidthLimiter({ bandwidthLimitMbps }, checkCancelled)
+                                result = NetworkTransferContext.withControl(limiter) {
+                                    work(record, checkCancelled)
+                                }
+                            } catch (exception: Throwable) {
+                                failure = exception
+                            } finally {
+                                var resolved = false
+                                val serviceStopped = request.stopSignal.isStopped
+                                if (mutating && workBegan && !serviceStopped) try {
+                                    val current = synchronized(lock) { currentRecordLocked(id) }
+                                    if (current != null) {
+                                        // Keep the service lease through the final inventory read and state update.
+                                        resolved = SyncRecoveryEngine.discover(current.task,
+                                            repository.getRecoveryJournals(id), current.baseline,
+                                            recoveryReadCallbacks {
+                                                request.stopSignal.check()
+                                            }, onProgress = onProgress).also { onFinalItems?.invoke(it) }.isEmpty()
+                                    }
                                 } catch (exception: Exception) {
                                     if (failure == null) failure = exception
-                                } finally {
-                                    workerThread = null
-                                    releaseReservation()
+                                }
+                                val serviceFinished = synchronized(lock) {
+                                    try {
+                                        if (mutating && workBegan) invalidateRecoveryStateLocked(
+                                            id, resolved = resolved && !request.stopSignal.isStopped)
+                                    } catch (exception: Exception) {
+                                        if (failure == null) failure = exception
+                                    } finally {
+                                        request.workerThread = null
+                                        recoveryRequests.remove(token, request)
+                                        releaseReservation()
+                                    }
+                                    request.onServiceFinished.also { request.onServiceFinished = null }
+                                }
+                                Thread.interrupted()
+                                serviceFinished?.invoke()
+                            }
+                            if (continuation.isActive) {
+                                val error = failure
+                                if (error != null) continuation.resumeWithException(error)
+                                else {
+                                    @Suppress("UNCHECKED_CAST")
+                                    continuation.resume(result as T)
                                 }
                             }
-                            Thread.interrupted()
                         }
-                        if (continuation.isActive) {
-                            val error = failure
-                            if (error != null) continuation.resumeWithException(error)
-                            else {
-                                @Suppress("UNCHECKED_CAST")
-                                continuation.resume(result as T)
-                            }
+                    } catch (exception: Exception) {
+                        failRecoveryRequest(token, exception)
+                    }
+                    Unit
+                }
+                request = RecoveryRequest(token, id, owner, mutating, enqueue, failBeforeStart,
+                    ::releaseReservation, stopSignal)
+                recoveryRequests[token] = request
+                continuation.invokeOnCancellation {
+                    val serviceFinished = synchronized(lock) {
+                        if (recoveryRequests[token] !== request) null
+                        else if (!request.workerStarted) {
+                            request.stopSignal.stop()
+                            recoveryRequests.remove(token)
+                            releaseReservation()
+                            request.onServiceFinished.also { request.onServiceFinished = null }
+                        } else {
+                            if (!mutating) request.workerThread?.interrupt()
+                            null
                         }
                     }
+                    serviceFinished?.invoke()
+                }
+                try {
+                    ContextCompat.startForegroundService(application, Intent(application,
+                        SyncForegroundService::class.java).setAction(SyncForegroundService.ACTION_RECOVERY)
+                        .putExtra(SyncForegroundService.EXTRA_RECOVERY_TOKEN, token))
                 } catch (exception: Exception) {
+                    stopSignal.stop()
+                    recoveryRequests.remove(token)
                     releaseReservation()
                     throw exception
                 }
@@ -417,6 +501,48 @@ object SyncManager {
                 continuation.resumeWithException(exception)
             }
         }
+    }
+
+    internal fun recoveryRequestTaskId(token: String): String? = synchronized(lock) {
+        recoveryRequests[token]?.id
+    }
+
+    internal fun acceptRecoveryRequest(token: String, onFinished: () -> Unit): Boolean {
+        val request = synchronized(lock) {
+            val current = recoveryRequests[token] ?: return false
+            if (current.accepted || current.stopSignal.isStopped) return false
+            current.accepted = true
+            current.onServiceFinished = onFinished
+            current
+        }
+        request.enqueue()
+        return true
+    }
+
+    internal fun failRecoveryRequest(token: String, failure: Throwable): Boolean {
+        val (request, serviceFinished) = synchronized(lock) {
+            val current = recoveryRequests[token] ?: return false
+            if (current.workerStarted) return false
+            current.stopSignal.stop()
+            recoveryRequests.remove(token)
+            current.releaseReservation()
+            val callback = current.onServiceFinished
+            current.onServiceFinished = null
+            current to callback
+        }
+        request.failBeforeStart(failure)
+        serviceFinished?.invoke()
+        return true
+    }
+
+    internal fun stopRecoveryRequest(token: String) {
+        val request = synchronized(lock) {
+            val current = recoveryRequests[token] ?: return
+            current.stopSignal.stop()
+            if (current.workerStarted) current.workerThread?.interrupt()
+            current
+        }
+        if (!request.workerStarted) failRecoveryRequest(token, InterruptedIOException())
     }
 
     private fun invalidateRecoveryStateLocked(id: String, resolved: Boolean, running: Boolean = false) {

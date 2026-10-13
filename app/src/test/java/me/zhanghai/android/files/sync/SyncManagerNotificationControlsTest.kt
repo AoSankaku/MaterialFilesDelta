@@ -26,6 +26,7 @@ import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -276,6 +277,21 @@ class SyncManagerNotificationControlsTest {
                 executorGate.release.countDown()
                 requestGate.release.countDown()
             }
+        }
+    }
+
+    @Test fun recoveryInventoryReadRequestsForegroundService() {
+        SyncDavTestServer().use { dav ->
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString()), status = SyncStatus.PAUSED,
+                detail = "recovery_required"))
+            val serviceShadow = shadowOf(application)
+            while (serviceShadow.nextStartedService != null) Unit
+
+            runBlocking { SyncManager.getRecoveryItems(task.id) }
+
+            assertNotNull("Recovery inspection must request the foreground service for its wake lock",
+                serviceShadow.nextStartedService)
         }
     }
 

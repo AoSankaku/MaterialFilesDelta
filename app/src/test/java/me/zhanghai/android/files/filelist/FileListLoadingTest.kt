@@ -154,6 +154,51 @@ class FileListLoadingTest {
     }
 
     @Test
+    fun laterProgressSnapshotIncludesMoreLoadedItems() {
+        val fixture = Fixture()
+        val paths = fixture.childPaths(64)
+        val firstBlockEntered = CountDownLatch(1)
+        val firstRelease = CountDownLatch(1)
+        val secondBlockEntered = CountDownLatch(1)
+        val secondRelease = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        fixture.directoryAction = {
+            twoStageBlockingDirectoryStream(
+                paths, 16, firstBlockEntered, firstRelease,
+                32, secondBlockEntered, secondRelease, interrupted
+            )
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var worker: Thread? = null
+        try {
+            worker = executor.startNext()
+            assertTrue(firstBlockEntered.await(5, TimeUnit.SECONDS))
+            idleMainLooper()
+            val firstProgress = liveData.value as Loading<List<FileItem>>
+            val firstCount = firstProgress.value.orEmpty().size
+            assertTrue(firstCount > 0)
+
+            ShadowSystemClock.advanceBy(Duration.ofMillis(300))
+            firstRelease.countDown()
+            assertTrue(secondBlockEntered.await(5, TimeUnit.SECONDS))
+            idleMainLooper()
+
+            val secondProgress = liveData.value as Loading<List<FileItem>>
+            assertTrue(
+                "A later progress snapshot should include more rows",
+                secondProgress.value.orEmpty().size > firstCount
+            )
+        } finally {
+            firstRelease.countDown()
+            secondRelease.countDown()
+            liveData.close()
+            worker?.join(5000)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun slowDirectoryPublishesBeforeFirstSmallBatchCompletes() {
         val fixture = Fixture()
         val paths = fixture.childPaths(2)
@@ -1058,6 +1103,39 @@ class FileListLoadingTest {
                     if (index == 0) ShadowSystemClock.advanceBy(Duration.ofMillis(150))
                     if (index == 1) {
                         awaitReleaseIgnoringInterrupt(enteredBlock, interrupted, releaseBlock)
+                    }
+                    return paths[index++]
+                }
+
+                override fun remove() = throw UnsupportedOperationException()
+            }
+
+            override fun close() = Unit
+        }
+
+        fun twoStageBlockingDirectoryStream(
+            paths: List<Path>,
+            firstBlockAfter: Int,
+            firstBlockEntered: CountDownLatch,
+            firstRelease: CountDownLatch,
+            secondBlockAfter: Int,
+            secondBlockEntered: CountDownLatch,
+            secondRelease: CountDownLatch,
+            interrupted: CountDownLatch
+        ): DirectoryStream<Path> = object : DirectoryStream<Path> {
+            override fun iterator(): MutableIterator<Path> = object : MutableIterator<Path> {
+                private var index = 0
+
+                override fun hasNext() = index < paths.size
+
+                override fun next(): Path {
+                    when (index) {
+                        firstBlockAfter -> awaitReleaseIgnoringInterrupt(
+                            firstBlockEntered, interrupted, firstRelease
+                        )
+                        secondBlockAfter -> awaitReleaseIgnoringInterrupt(
+                            secondBlockEntered, interrupted, secondRelease
+                        )
                     }
                     return paths[index++]
                 }

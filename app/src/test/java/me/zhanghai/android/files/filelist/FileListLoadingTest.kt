@@ -7,7 +7,9 @@ import android.os.Looper
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.Observer
 import java.net.URI
+import java.time.Duration
 import java.text.Collator
+import java8.nio.file.DirectoryIteratorException
 import java8.nio.file.DirectoryStream
 import java8.nio.file.FileSystem
 import java8.nio.file.Path
@@ -49,6 +51,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowSystemClock
 import java.io.IOException
 import java.util.ArrayDeque
 import java.util.concurrent.AbstractExecutorService
@@ -106,6 +109,258 @@ class FileListLoadingTest {
         } finally {
             second.close()
             secondExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun initialDirectoryPublishesPartialSnapshotBeforeReadCompletes() {
+        val fixture = Fixture()
+        val paths = fixture.childPaths(128)
+        val enteredBlock = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        fixture.directoryAction = {
+            blockingDirectoryStream(paths, 64, enteredBlock, interrupted, releaseBlock)
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var worker: Thread? = null
+        try {
+            worker = executor.startNext()
+            assertTrue(enteredBlock.await(5, TimeUnit.SECONDS))
+            idleMainLooper()
+
+            val partial = liveData.value as Loading<List<FileItem>>
+            val partialFiles = partial.value.orEmpty()
+            assertTrue("A partial list should be visible while the worker is blocked", partialFiles.isNotEmpty())
+            assertNull(FileListCache.get(fixture.path))
+            val partialPaths = partialFiles.map { it.path }
+
+            releaseBlock.countDown()
+            worker.join(5000)
+            assertFalse(worker.isAlive)
+            idleMainLooper()
+
+            val complete = liveData.value as Success<List<FileItem>>
+            assertEquals(paths, complete.value.map { it.path })
+            assertEquals(partialPaths, partialFiles.map { it.path })
+            assertEquals(complete.value, FileListCache.get(fixture.path))
+        } finally {
+            releaseBlock.countDown()
+            liveData.close()
+            worker?.join(5000)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun slowDirectoryPublishesBeforeFirstSmallBatchCompletes() {
+        val fixture = Fixture()
+        val paths = fixture.childPaths(2)
+        val enteredBlock = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        fixture.directoryAction = {
+            slowBlockingDirectoryStream(paths, enteredBlock, interrupted, releaseBlock)
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var worker: Thread? = null
+        try {
+            worker = executor.startNext()
+            assertTrue(enteredBlock.await(5, TimeUnit.SECONDS))
+            idleMainLooper()
+
+            val partial = liveData.value as Loading<List<FileItem>>
+            assertEquals(paths.take(1), partial.value?.map { it.path })
+        } finally {
+            releaseBlock.countDown()
+            liveData.close()
+            worker?.join(5000)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun directoryIteratorFailureRetainsItemsAlreadyRead() {
+        val fixture = Fixture()
+        val paths = fixture.childPaths(3)
+        val failure = DirectoryIteratorException(IOException("Directory read failed"))
+        fixture.directoryAction = {
+            object : DirectoryStream<Path> {
+                override fun iterator(): MutableIterator<Path> = object : MutableIterator<Path> {
+                    private var index = 0
+                    override fun hasNext() = index < paths.size
+                    override fun next(): Path {
+                        if (index == 2) throw failure
+                        return paths[index++]
+                    }
+                    override fun remove() = throw UnsupportedOperationException()
+                }
+                override fun close() = Unit
+            }
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        try {
+            executor.runNext()
+            idleMainLooper()
+
+            val result = liveData.value as Failure<List<FileItem>>
+            assertSame(failure, result.throwable)
+            assertEquals(paths.take(2), result.value?.map { it.path })
+        } finally {
+            liveData.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun reloadRejectsQueuedPartialDirectorySnapshot() {
+        val fixture = Fixture()
+        val paths = fixture.childPaths(128)
+        val enteredBlock = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        val readCount = AtomicInteger()
+        fixture.directoryAction = {
+            if (readCount.incrementAndGet() == 1) {
+                blockingDirectoryStream(paths, 64, enteredBlock, interrupted, releaseBlock)
+            } else {
+                emptyDirectoryStream()
+            }
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var oldWorker: Thread? = null
+        try {
+            oldWorker = executor.startNext()
+            assertTrue(enteredBlock.await(5, TimeUnit.SECONDS))
+
+            liveData.loadValue()
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+            val currentLoading = liveData.value
+            idleMainLooper()
+            assertSame(currentLoading, liveData.value)
+
+            executor.runNext()
+            idleMainLooper()
+            val currentResult = liveData.value
+            assertTrue(currentResult is Success)
+
+            releaseBlock.countDown()
+            oldWorker.join(5000)
+            assertFalse(oldWorker.isAlive)
+            idleMainLooper()
+            assertSame(currentResult, liveData.value)
+        } finally {
+            releaseBlock.countDown()
+            liveData.close()
+            oldWorker?.join(5000)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun closeRejectsQueuedPartialDirectorySnapshot() {
+        val fixture = Fixture()
+        val paths = fixture.childPaths(128)
+        val enteredBlock = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        fixture.directoryAction = {
+            blockingDirectoryStream(paths, 64, enteredBlock, interrupted, releaseBlock)
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var worker: Thread? = null
+        try {
+            worker = executor.startNext()
+            assertTrue(enteredBlock.await(5, TimeUnit.SECONDS))
+            val loading = liveData.value
+
+            liveData.close()
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+            idleMainLooper()
+            assertSame(loading, liveData.value)
+        } finally {
+            releaseBlock.countDown()
+            liveData.close()
+            worker?.join(5000)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun cacheRevisionChangeRejectsQueuedPartialDirectorySnapshot() {
+        val fixture = Fixture()
+        val paths = fixture.childPaths(128)
+        val enteredBlock = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        fixture.directoryAction = {
+            blockingDirectoryStream(paths, 64, enteredBlock, interrupted, releaseBlock)
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var worker: Thread? = null
+        try {
+            worker = executor.startNext()
+            assertTrue(enteredBlock.await(5, TimeUnit.SECONDS))
+            val loading = liveData.value
+
+            FileListCache.refresh(fixture.path)
+            idleMainLooper()
+            assertSame(loading, liveData.value)
+        } finally {
+            releaseBlock.countDown()
+            liveData.close()
+            worker?.join(5000)
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun reloadKeepsPreviousCompleteSnapshotUntilNewDirectoryReadFinishes() {
+        val fixture = Fixture()
+        val oldPaths = fixture.childPaths(1)
+        val paths = fixture.childPaths(128)
+        val enteredBlock = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        val readCount = AtomicInteger()
+        fixture.directoryAction = {
+            when (readCount.incrementAndGet()) {
+                1 -> directoryStream(oldPaths)
+                else -> blockingDirectoryStream(paths, 64, enteredBlock, interrupted, releaseBlock)
+            }
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var worker: Thread? = null
+        try {
+            executor.runNext()
+            idleMainLooper()
+            val previous = liveData.value as Success<List<FileItem>>
+
+            liveData.loadValue()
+            worker = executor.startNext()
+            assertTrue(enteredBlock.await(5, TimeUnit.SECONDS))
+            idleMainLooper()
+
+            val reloading = liveData.value as Loading<List<FileItem>>
+            assertEquals(previous.value.map { it.path }, reloading.value?.map { it.path })
+
+            releaseBlock.countDown()
+            worker.join(5000)
+            assertFalse(worker.isAlive)
+            idleMainLooper()
+            assertEquals(paths, (liveData.value as Success<List<FileItem>>).value.map { it.path })
+        } finally {
+            releaseBlock.countDown()
+            liveData.close()
+            worker?.join(5000)
+            executor.shutdownNow()
         }
     }
 
@@ -639,6 +894,7 @@ class FileListLoadingTest {
         val path: Path = Mockito.mock(Path::class.java)
         val childPath: Path = Mockito.mock(Path::class.java)
         private val fileSystem = Mockito.mock(FileSystem::class.java)
+        private val childPaths = mutableSetOf<Path>()
         private val provider = Mockito.mock(
             FileSystemProvider::class.java,
             Mockito.withSettings().extraInterfaces(PathObservableProvider::class.java, Searchable::class.java)
@@ -663,7 +919,7 @@ class FileListLoadingTest {
                 .`when`(provider).newDirectoryStream(eq(path), any())
             Mockito.doAnswer { invocation ->
                 val requestedPath = invocation.getArgument<Path>(0)
-                if (requestedPath == childPath) childAttributes
+                if (requestedPath == childPath || requestedPath in childPaths) childAttributes
                 else throw IOException("No vault markers")
             }.`when`(provider).readAttributes(
                 any(Path::class.java), eq(BasicFileAttributes::class.java), any()
@@ -683,6 +939,15 @@ class FileListLoadingTest {
             Mockito.`when`(childPath.toString()).thenReturn("partial.txt")
             Mockito.`when`(childAttributes.isSymbolicLink).thenReturn(false)
             Mockito.`when`(childAttributes.isDirectory).thenReturn(false)
+        }
+
+        fun childPaths(count: Int): List<Path> = (0 until count).map { index ->
+            Mockito.mock(Path::class.java).also { child ->
+                Mockito.`when`(child.fileSystem).thenReturn(fileSystem)
+                Mockito.`when`(child.fileName).thenReturn(child)
+                Mockito.`when`(child.toString()).thenReturn("item-$index.txt")
+                childPaths.add(child)
+            }
         }
     }
 
@@ -748,6 +1013,61 @@ class FileListLoadingTest {
     }
 
     private companion object {
+        fun directoryStream(paths: List<Path>): DirectoryStream<Path> = object : DirectoryStream<Path> {
+            override fun iterator(): MutableIterator<Path> = paths.toMutableList().iterator()
+            override fun close() = Unit
+        }
+
+        fun blockingDirectoryStream(
+            paths: List<Path>,
+            blockAfter: Int,
+            enteredBlock: CountDownLatch,
+            interrupted: CountDownLatch,
+            releaseBlock: CountDownLatch
+        ): DirectoryStream<Path> = object : DirectoryStream<Path> {
+            override fun iterator(): MutableIterator<Path> = object : MutableIterator<Path> {
+                private var index = 0
+
+                override fun hasNext() = index < paths.size
+
+                override fun next(): Path {
+                    if (index == blockAfter) {
+                        awaitReleaseIgnoringInterrupt(enteredBlock, interrupted, releaseBlock)
+                    }
+                    return paths[index++]
+                }
+
+                override fun remove() = throw UnsupportedOperationException()
+            }
+
+            override fun close() = Unit
+        }
+
+        fun slowBlockingDirectoryStream(
+            paths: List<Path>,
+            enteredBlock: CountDownLatch,
+            interrupted: CountDownLatch,
+            releaseBlock: CountDownLatch
+        ): DirectoryStream<Path> = object : DirectoryStream<Path> {
+            override fun iterator(): MutableIterator<Path> = object : MutableIterator<Path> {
+                private var index = 0
+
+                override fun hasNext() = index < paths.size
+
+                override fun next(): Path {
+                    if (index == 0) ShadowSystemClock.advanceBy(Duration.ofMillis(150))
+                    if (index == 1) {
+                        awaitReleaseIgnoringInterrupt(enteredBlock, interrupted, releaseBlock)
+                    }
+                    return paths[index++]
+                }
+
+                override fun remove() = throw UnsupportedOperationException()
+            }
+
+            override fun close() = Unit
+        }
+
         fun awaitReleaseIgnoringInterrupt(
             started: CountDownLatch,
             interrupted: CountDownLatch,

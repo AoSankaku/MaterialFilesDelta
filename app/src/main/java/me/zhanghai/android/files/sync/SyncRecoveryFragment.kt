@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import androidx.annotation.StringRes
 import androidx.core.view.isVisible
 import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
@@ -150,8 +151,10 @@ class SyncRecoveryFragment : Fragment() {
         binding.cancelReadButton.isVisible = state.loading && state.busyItemId == null && !previewBusy
         binding.cancelReadButton.isEnabled = state.loading && state.busyItemId == null
         if (state.notice != null && state.notice != lastNotice) {
-            showToast(if (state.notice == SyncRecoveryNotice.APPLIED) R.string.sync_recovery_applied
-                else R.string.sync_recovery_apply_failed)
+            when (state.notice) {
+                SyncRecoveryNotice.APPLIED -> showToast(R.string.sync_recovery_applied)
+                SyncRecoveryNotice.FAILED -> showApplyFailure(state.noticeFailure)
+            }
             model.consumeNotice()
         }
         lastNotice = state.notice
@@ -220,7 +223,9 @@ class SyncRecoveryFragment : Fragment() {
 
     private fun safeFailureDescription(failure: Throwable): String {
         var cause = failure
-        while (cause.cause != null && cause is SyncRecoveryReadException) cause = cause.cause!!
+        while (cause.cause != null &&
+            (cause is SyncRecoveryReadException || cause is SyncRecoveryException)
+        ) cause = cause.cause!!
         val message = cause.message.orEmpty()
             .replace(Regex("(?i)\\b(?:https?|webdavs?|davs?|sftp)://[^\\s<>\\\"]+")) {
                 getString(R.string.sync_recovery_hidden_server_address)
@@ -339,6 +344,13 @@ class SyncRecoveryFragment : Fragment() {
             roles.forEachIndexed { index, role ->
                 if (index != 0) append("\n\n")
                 val version = byRole[role]
+                    ?: if (role == SyncRecoveryRole.CLEANUP_SOURCE) {
+                        val cleanupPath = item.journal?.cleanupRelativePath
+                        comparison.versions.firstOrNull {
+                            (it.role == SyncRecoveryRole.STAGE || it.role == SyncRecoveryRole.BACKUP) &&
+                                it.side == item.side && it.relativePath == cleanupPath
+                        }
+                    } else null
                 val rolePath = when (role) {
                     SyncRecoveryRole.SOURCE -> item.journal?.sourceRelativePath
                     SyncRecoveryRole.TARGET -> comparison?.targetRelativePath ?: item.targetRelativePath
@@ -612,13 +624,7 @@ class SyncRecoveryFragment : Fragment() {
                             context, rootUri, version.relativePath, expected,
                             mimeTypeOverride = mimeType
                         )
-                        if (inspected.actualDigest != digest ||
-                            inspected.status == SyncMediaInspectionStatus.CHANGED
-                        ) throw PreviewChangedException()
-                        if (inspected.status == SyncMediaInspectionStatus.UNREADABLE) {
-                            throw PreviewUnreadableException()
-                        }
-                        PreviewResult.Media(inspected.status)
+                        PreviewResult.Media(requirePreviewableInspection(inspected, digest))
                     }
                 }
                 when (result) {
@@ -637,22 +643,22 @@ class SyncRecoveryFragment : Fragment() {
                                 ))
                             }
                             SyncMediaInspectionStatus.CORRUPTION_DETECTED ->
-                                showToast(R.string.sync_recovery_media_corruption_detected)
+                                showPreviewFailure(R.string.sync_recovery_media_corruption_detected)
                             SyncMediaInspectionStatus.DECODE_FAILED ->
-                                showToast(R.string.sync_recovery_media_decode_failed)
+                                showPreviewFailure(R.string.sync_recovery_media_decode_failed)
                             SyncMediaInspectionStatus.UNSUPPORTED ->
-                                showToast(R.string.sync_recovery_media_unsupported)
+                                showPreviewFailure(R.string.sync_recovery_media_unsupported)
                             SyncMediaInspectionStatus.TIMEOUT ->
-                                showToast(R.string.sync_recovery_media_timeout)
+                                showPreviewFailure(R.string.sync_recovery_media_timeout)
                             SyncMediaInspectionStatus.CHANGED,
                             SyncMediaInspectionStatus.UNREADABLE ->
-                                showToast(R.string.sync_recovery_preview_unreadable)
+                                showPreviewFailure(R.string.sync_recovery_preview_unreadable)
                         }
                     }
                 }
             } catch (exception: Exception) {
                 if (exception is CancellationException) throw exception
-                showToast(when (exception) {
+                showPreviewFailure(when (exception) {
                     is PreviewChangedException -> R.string.sync_recovery_preview_stale
                     is PreviewUnreadableException -> R.string.sync_recovery_preview_unreadable
                     is InvalidTextPreviewException -> R.string.sync_recovery_text_binary
@@ -663,6 +669,42 @@ class SyncRecoveryFragment : Fragment() {
                 if (_binding != null) render(model.state.value)
             }
         }
+    }
+
+    private fun requirePreviewableInspection(
+        result: SyncMediaInspectionResult,
+        expectedDigest: String
+    ): SyncMediaInspectionStatus {
+        if (result.status == SyncMediaInspectionStatus.UNREADABLE) throw PreviewUnreadableException()
+        if (result.status == SyncMediaInspectionStatus.CHANGED || result.actualDigest != expectedDigest) {
+            throw PreviewChangedException()
+        }
+        return result.status
+    }
+
+    private fun showPreviewFailure(@StringRes messageRes: Int) {
+        showPersistentMessage { getString(messageRes) }
+    }
+
+    private fun showApplyFailure(failure: Throwable?) {
+        showPersistentMessage {
+            buildString {
+                append(getString(R.string.sync_recovery_apply_failed))
+                failure?.let {
+                    append("\n\n")
+                    append(safeFailureDescription(it))
+                }
+            }
+        }
+    }
+
+    private fun showPersistentMessage(message: () -> CharSequence) {
+        val host = activity ?: return
+        if (!isAdded || _binding == null || host.isFinishing || host.isDestroyed) return
+        MaterialAlertDialogBuilder(host)
+            .setMessage(message())
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun showTextPreview(

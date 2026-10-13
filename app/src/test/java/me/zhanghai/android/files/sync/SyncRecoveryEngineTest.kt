@@ -5,7 +5,9 @@ package me.zhanghai.android.files.sync
 import android.app.Application
 import java.security.MessageDigest
 import java.util.UUID
+import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,6 +26,9 @@ class SyncRecoveryEngineTest {
     @Before
     fun setUp() {
         TestFileSystemProvider.install()
+        if (FileSystemProvider.installedProviders().none { it.scheme.equals("dav", ignoreCase = true) }) {
+            FileSystemProvider.installProvider(WebDavFileSystemProvider)
+        }
         Class.forName("me.zhanghai.android.files.app.AppProviderKt")
             .getDeclaredField("application").apply { isAccessible = true }
             .set(null, RuntimeEnvironment.getApplication())
@@ -446,6 +451,69 @@ class SyncRecoveryEngineTest {
             })
         } finally {
             fixture.close()
+        }
+    }
+
+    @Test
+    fun restoredStageCleanupContinuesWithJapaneseAndBangNamesAfterRestart() {
+        SyncDavTestServer(nextcloudLayout = true).use { fixture ->
+            val task = task(fixture)
+            val filename = "04_でっかい剣にドーナツをのせないで(Instrumental).flac"
+            val content = "opaque file content preserved by sync"
+            for (folder in listOf("大発見だな～！！！", "Album!")) {
+                fixture.left.resolve(folder).mkdir()
+                val directory = fixture.right.resolve(folder).apply { mkdir() }
+                val stageName = ".materialfiles-sync-${UUID.randomUUID()}.stage"
+                val stageRelative = "$folder/$stageName"
+                directory.resolve(stageName).writeText(content)
+                directory.resolve(filename).writeText(content)
+                val item = SyncRecoveryEngine.discover(task, emptyList()).single()
+                val comparison = SyncRecoveryEngine.compare(task, item, filename)
+                assertTrue(comparison.versions.toString(),
+                    SyncRecoveryAction.RESTORE_STAGE in comparison.availableActions)
+                val journals = linkedMapOf<String, SyncRecoveryJournal>()
+                val record = callbacks(
+                    onJournal = { journals[it.id] = it },
+                    onFinished = { journals.remove(it) }
+                )
+
+                val interruption = assertThrows(java.io.IOException::class.java) {
+                    SyncRecoveryEngine.apply(task, comparison, SyncRecoveryAction.RESTORE_STAGE,
+                        callbacks(
+                            onJournal = { journal ->
+                                record.onRecoveryJournal(journal)
+                                if (journal.cleanupRelativePath == stageRelative) {
+                                    throw java.io.IOException("interrupted before capturing cleanup file")
+                                }
+                            },
+                            onFinished = record::onRecoveryFinished
+                        ))
+                }
+                if (generateSequence<Throwable>(interruption) { it.cause }.none {
+                        it.message == "interrupted before capturing cleanup file"
+                    }
+                ) throw AssertionError("Restore failed before the intended cleanup interruption", interruption)
+
+                val interrupted = journals.values.single()
+                assertEquals(SyncRecoveryPhase.CLEANING_BACKUP, interrupted.phase)
+                assertEquals(SyncSide.RIGHT, interrupted.sourceSide)
+                assertEquals(stageRelative, interrupted.sourceRelativePath)
+                assertTrue(directory.resolve(stageName).exists())
+                val captureRelative = interrupted.cleanupCaptureRelativePath!!
+                assertFalse(fixture.right.resolve(captureRelative).exists())
+                assertEquals(content, directory.resolve(filename).readText())
+
+                val restartedItem = SyncRecoveryEngine.discover(task, journals.values.toList()).single()
+                val restarted = SyncRecoveryEngine.compare(task, restartedItem)
+                assertTrue(SyncRecoveryAction.CONTINUE in restarted.availableActions)
+                SyncRecoveryEngine.apply(task, restarted, SyncRecoveryAction.CONTINUE, record)
+
+                assertEquals(content, directory.resolve(filename).readText())
+                assertFalse(directory.resolve(stageName).exists())
+                assertFalse(fixture.right.resolve(captureRelative).exists())
+                assertTrue(journals.isEmpty())
+                assertTrue(SyncRecoveryEngine.discover(task, journals.values.toList()).isEmpty())
+            }
         }
     }
 

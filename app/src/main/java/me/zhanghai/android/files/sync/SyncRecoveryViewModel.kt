@@ -35,7 +35,8 @@ internal data class SyncRecoveryUiState(
     val inventoryComplete: Boolean = false,
     val progress: SyncRecoveryProgress? = null,
     val failure: Throwable? = null,
-    val notice: SyncRecoveryNotice? = null
+    val notice: SyncRecoveryNotice? = null,
+    val noticeFailure: Throwable? = null
 )
 
 internal enum class SyncRecoveryNotice { APPLIED, FAILED }
@@ -48,7 +49,12 @@ internal class SyncRecoveryViewModel : ViewModel() {
     private var readJobGeneration = 0L
     private val readGeneration = AtomicLong()
 
-    fun load(taskId: String, force: Boolean = false, noticeOnComplete: SyncRecoveryNotice? = null) {
+    fun load(
+        taskId: String,
+        force: Boolean = false,
+        noticeOnComplete: SyncRecoveryNotice? = null,
+        noticeFailureOnComplete: Throwable? = null
+    ) {
         val old = mutableState.value
         if (old.loading || old.busyItemId != null || (loaded && !force)) return
         val generation = readGeneration.incrementAndGet()
@@ -63,7 +69,8 @@ internal class SyncRecoveryViewModel : ViewModel() {
             inventoryComplete = false,
             progress = SyncRecoveryProgress(SyncRecoveryStage.DISCOVERING),
             failure = null,
-            notice = null
+            notice = null,
+            noticeFailure = noticeFailureOnComplete
         )
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             val pendingItems = AtomicReference<List<SyncRecoveryItem>?>(null)
@@ -90,7 +97,8 @@ internal class SyncRecoveryViewModel : ViewModel() {
                     if (readGeneration.get() != generation) current else SyncRecoveryUiState(
                         rows = rows,
                         inventoryComplete = true,
-                        notice = noticeOnComplete
+                        notice = noticeOnComplete,
+                        noticeFailure = noticeFailureOnComplete
                     )
                 }
                 if (readGeneration.get() == generation) loaded = true
@@ -101,7 +109,8 @@ internal class SyncRecoveryViewModel : ViewModel() {
                             loading = false,
                             cancelled = true,
                             inventoryComplete = false,
-                            notice = noticeOnComplete
+                            notice = noticeOnComplete,
+                            noticeFailure = noticeFailureOnComplete
                         )
                 }
                 throw exception
@@ -113,7 +122,8 @@ internal class SyncRecoveryViewModel : ViewModel() {
                             failed = true,
                             inventoryComplete = false,
                             failure = exception,
-                            notice = noticeOnComplete
+                            notice = noticeOnComplete,
+                            noticeFailure = noticeFailureOnComplete
                         )
                 }
             } finally {
@@ -167,6 +177,7 @@ internal class SyncRecoveryViewModel : ViewModel() {
             ),
             failure = null,
             notice = null,
+            noticeFailure = null,
             rows = current.rows.map {
                 if (it.item.id == row.item.id) it.copy(comparison = null, compareFailed = false) else it
             }
@@ -236,8 +247,11 @@ internal class SyncRecoveryViewModel : ViewModel() {
         val row = current.rows.firstOrNull { it.item.id == itemId } ?: return
         val comparison = row.comparison ?: return
         if (action !in comparison.availableActions) return
-        mutableState.value = current.copy(busyItemId = itemId, notice = null, failure = null)
+        mutableState.value = current.copy(
+            busyItemId = itemId, notice = null, noticeFailure = null, failure = null
+        )
         viewModelScope.launch {
+            var noticeFailure: Throwable? = null
             val notice = try {
                 withContext(Dispatchers.IO) {
                     SyncManager.applyRecovery(taskId, comparison, action)
@@ -246,12 +260,18 @@ internal class SyncRecoveryViewModel : ViewModel() {
             } catch (exception: CancellationException) {
                 // The manager deliberately lets a started recovery mutation finish safely.
                 throw exception
-            } catch (_: Exception) {
+            } catch (exception: Exception) {
+                noticeFailure = exception
                 SyncRecoveryNotice.FAILED
             }
             mutableState.update { it.copy(busyItemId = null) }
             loaded = false
-            load(taskId, force = true, noticeOnComplete = notice)
+            load(
+                taskId,
+                force = true,
+                noticeOnComplete = notice,
+                noticeFailureOnComplete = noticeFailure
+            )
         }
     }
 
@@ -298,6 +318,6 @@ internal class SyncRecoveryViewModel : ViewModel() {
     }
 
     fun consumeNotice() {
-        mutableState.value = mutableState.value.copy(notice = null)
+        mutableState.value = mutableState.value.copy(notice = null, noticeFailure = null)
     }
 }

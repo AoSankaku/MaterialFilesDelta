@@ -369,6 +369,36 @@ class SyncManagerNotificationControlsTest {
         }
     }
 
+    @Test fun retiringRecoveryTicketImmediatelyRestoresRemainingManualNotification() {
+        val controller = org.robolectric.Robolectric.buildService(SyncForegroundService::class.java).create()
+        try {
+            val service = controller.get()
+            shadowOf(Looper.getMainLooper()).idle()
+            val requests = service.javaClass.getDeclaredField("requests")
+                .apply { isAccessible = true }.get(service) as SyncForegroundRequests
+            val manualTicket = requests.add(task.id)
+            val recoveryTicket = requests.addRecovery("opaque-test-token", task.id)
+            service.javaClass.getDeclaredMethod("showRecoveryForeground", String::class.java)
+                .apply { isAccessible = true }.invoke(service, task.id)
+            assertEquals(application.getString(R.string.sync_notification_recovering),
+                shadowOf(service).lastForegroundNotification?.extras
+                    ?.getCharSequence(android.app.Notification.EXTRA_TEXT))
+
+            service.javaClass.getDeclaredMethod("finishRequest", Long::class.javaPrimitiveType,
+                Int::class.javaObjectType).apply { isAccessible = true }
+                .invoke(service, recoveryTicket, null)
+
+            assertEquals("A remaining manual ticket must regain its foreground notification at once",
+                application.getString(R.string.sync_notification_scanning),
+                shadowOf(service).lastForegroundNotification?.extras
+                    ?.getCharSequence(android.app.Notification.EXTRA_TEXT))
+            assertEquals(setOf(task.id), requests.taskIds())
+            assertTrue(requests.remove(manualTicket))
+        } finally {
+            controller.destroy()
+        }
+    }
+
     @Test fun cancellingStartedReadInterruptsItsWorkerAndKeepsRecoveryRequired() {
         SyncDavTestServer().use { dav ->
             updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),

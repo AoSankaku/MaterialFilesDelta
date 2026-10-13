@@ -483,6 +483,55 @@ class SyncRecoveryPresentationTest {
     }
 
     @Suppress("UNCHECKED_CAST")
+    @Test fun recoveryLoadWaitsWhenItsTaskHasAnActiveRecoveryOwner() {
+        val model = SyncRecoveryViewModel()
+        val taskId = "busy-recovery-${System.nanoTime()}"
+        val application = RuntimeEnvironment.getApplication()
+        me.zhanghai.android.files.app.RecoveryStore(application).clearFailure()
+        me.zhanghai.android.files.app.StartupRecovery.initializeGate(application)
+        val lock = SyncManager.javaClass.getDeclaredField("lock").apply { isAccessible = true }
+            .get(SyncManager)
+        val tasks = SyncManager.javaClass.getDeclaredField("recoveryTasks")
+            .apply { isAccessible = true }.get(SyncManager) as MutableSet<String>
+        val owners = SyncManager.javaClass.getDeclaredField("recoveryTaskOwners")
+            .apply { isAccessible = true }.get(SyncManager) as MutableMap<String, Any>
+        val owner = Any()
+        val initialized = SyncManager.javaClass.getDeclaredField("initialized")
+            .apply { isAccessible = true }
+        val wasInitialized = initialized.getBoolean(SyncManager)
+        synchronized(lock) {
+            tasks += taskId
+            owners[taskId] = owner
+        }
+        initialized.setBoolean(SyncManager, true)
+
+        try {
+            model.load(taskId)
+            await {
+                model.state.value.failed ||
+                    model.state.value.progress?.stage == SyncRecoveryStage.WAITING
+            }
+            Thread.sleep(100)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val state = model.state.value
+            assertFalse("An active recovery is a wait condition, not a read failure", state.failed)
+            assertTrue("The recovery screen should continue to show progress while waiting", state.loading)
+            assertEquals(SyncRecoveryStage.WAITING, state.progress?.stage)
+            assertNull(state.failure)
+        } finally {
+            model.viewModelScope.cancel()
+            synchronized(lock) {
+                if (owners[taskId] === owner) {
+                    owners.remove(taskId)
+                    tasks.remove(taskId)
+                }
+            }
+            initialized.setBoolean(SyncManager, wasInitialized)
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
     @Test fun failedApplyKeepsOriginalErrorWhileReloadFailureIsReportedSeparately() {
         val model = SyncRecoveryViewModel()
         val item = SyncRecoveryItem(

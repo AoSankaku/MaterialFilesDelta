@@ -56,6 +56,8 @@ class SyncNotificationsTest {
         assertTrue(notification.actions.orEmpty().isEmpty())
         assertEquals(SyncRecoveryActivity::class.java.name, intent.component?.className)
         assertEquals(task.id, intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID))
+        assertTrue(intent.flags and android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT != 0)
+        assertTrue(intent.flags and android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP != 0)
     }
 
     @Test fun runningNotificationsHaveImmutableTaskScopedPauseActions() {

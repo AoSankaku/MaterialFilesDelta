@@ -7,6 +7,7 @@ import java.io.IOException
 import java.net.UnknownHostException
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.provider.webdav.WebDavFileSystemProvider
@@ -285,6 +286,7 @@ class SyncRecoveryEngineTest {
         @Suppress("UNCHECKED_CAST")
         val clients = clientField.get(Client) as MutableMap<Authority, OkHttpClient>
         var originalClient: OkHttpClient? = null
+        val networkReads = AtomicInteger()
         try {
             val stageName = ".materialfiles-sync-${UUID.randomUUID()}.stage"
             fixture.left.resolve(stageName).writeText("staged copy")
@@ -299,6 +301,7 @@ class SyncRecoveryEngineTest {
                     if (chain.request().method == "GET" &&
                         chain.request().url.encodedPath.endsWith("/$stageName")
                     ) {
+                        networkReads.incrementAndGet()
                         throw IOException("WebDAV request failed", UnknownHostException("nextcloud.test"))
                     }
                     chain.proceed(chain.request())
@@ -324,10 +327,62 @@ class SyncRecoveryEngineTest {
                 cause = cause.cause
             }
             assertTrue("the network failure should remain in the cause chain", hasUnknownHostCause)
+            assertEquals("the initial read and two retries should be attempted", 3, networkReads.get())
             assertEquals(mutationsBefore, mutationCount())
             assertTrue(journals.isEmpty())
             assertTrue(fixture.left.resolve(stageName).exists())
             assertFalse(fixture.left.resolve("restored.txt").exists())
+        } finally {
+            originalClient?.let { clients[fixture.authority] = it }
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun transientReadFailureRetriesFreshComparisonBeforeApplyingOnce() {
+        val fixture = SyncDavTestServer()
+        val clientField = Client::class.java.getDeclaredField("clients").apply {
+            isAccessible = true
+        }
+        @Suppress("UNCHECKED_CAST")
+        val clients = clientField.get(Client) as MutableMap<Authority, OkHttpClient>
+        var originalClient: OkHttpClient? = null
+        val networkReads = AtomicInteger()
+        try {
+            val stageName = ".materialfiles-sync-${UUID.randomUUID()}.stage"
+            fixture.left.resolve(stageName).writeText("staged copy")
+            val task = task(fixture)
+            val item = SyncRecoveryEngine.discover(task, emptyList()).single()
+            val comparison = SyncRecoveryEngine.compare(task, item, "restored.txt")
+
+            originalClient = requireNotNull(clients[fixture.authority])
+            clients[fixture.authority] = originalClient!!.newBuilder()
+                .addInterceptor { chain ->
+                    if (chain.request().method == "GET" &&
+                        chain.request().url.encodedPath.endsWith("/$stageName") &&
+                        networkReads.getAndIncrement() == 0
+                    ) {
+                        throw IOException("WebDAV request failed", UnknownHostException("nextcloud.test"))
+                    }
+                    chain.proceed(chain.request())
+                }
+                .build()
+
+            val journals = mutableListOf<SyncRecoveryJournal>()
+            var stageReadsBeforeMutation: Int? = null
+            SyncRecoveryEngine.apply(task, comparison, SyncRecoveryAction.RESTORE_STAGE,
+                callbacks(onJournal = {
+                    if (stageReadsBeforeMutation == null) stageReadsBeforeMutation = networkReads.get()
+                    journals += it
+                }))
+
+            assertEquals("the failed read should be followed by a fresh successful read before mutation", 2,
+                stageReadsBeforeMutation)
+            assertEquals("staged copy", fixture.left.resolve("restored.txt").readText())
+            assertFalse(fixture.left.resolve(stageName).exists())
+            assertEquals(2, fixture.requests.count { it.method == "MOVE" })
+            assertEquals(1, fixture.requests.count { it.method == "PUT" })
+            assertTrue(journals.isNotEmpty())
         } finally {
             originalClient?.let { clients[fixture.authority] = it }
             fixture.close()

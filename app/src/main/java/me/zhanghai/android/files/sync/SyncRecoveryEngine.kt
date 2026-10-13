@@ -59,6 +59,17 @@ internal object SyncRecoveryEngine {
         callbacks: SyncCallbacks = RecoveryCallbacks,
         onItems: (List<SyncRecoveryItem>) -> Unit = {},
         onProgress: (SyncRecoveryProgress) -> Unit = {}
+    ): List<SyncRecoveryItem> = SyncRecoveryReadRetry.run(callbacks) {
+        discoverOnce(task, journals, baseline, callbacks, onItems, onProgress)
+    }
+
+    private fun discoverOnce(
+        task: SyncTask,
+        journals: List<SyncRecoveryJournal>,
+        baseline: Map<String, SyncEntry>,
+        callbacks: SyncCallbacks,
+        onItems: (List<SyncRecoveryItem>) -> Unit,
+        onProgress: (SyncRecoveryProgress) -> Unit
     ): List<SyncRecoveryItem> {
         callbacks.checkCancelled()
         onProgress(SyncRecoveryProgress(SyncRecoveryStage.WAITING))
@@ -186,6 +197,18 @@ internal object SyncRecoveryEngine {
         callbacks: SyncCallbacks = RecoveryCallbacks,
         onProgress: (SyncRecoveryProgress) -> Unit = {},
         targetRelativePath: String? = null
+    ): SyncRecoveryItem = SyncRecoveryReadRetry.run(callbacks) {
+        refreshItemOnce(task, item, journals, baseline, callbacks, onProgress, targetRelativePath)
+    }
+
+    private fun refreshItemOnce(
+        task: SyncTask,
+        item: SyncRecoveryItem,
+        journals: List<SyncRecoveryJournal>,
+        baseline: Map<String, SyncEntry>,
+        callbacks: SyncCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit,
+        targetRelativePath: String?
     ): SyncRecoveryItem {
         callbacks.checkCancelled()
         onProgress(SyncRecoveryProgress(SyncRecoveryStage.WAITING, item.side, item.parentRelativePath))
@@ -242,6 +265,16 @@ internal object SyncRecoveryEngine {
     ): SyncRecoveryComparison = compare(task, item, targetRelativePath, callbacks) { }
 
     internal fun compare(
+        task: SyncTask,
+        item: SyncRecoveryItem,
+        targetRelativePath: String?,
+        callbacks: SyncCallbacks,
+        onProgress: (SyncRecoveryProgress) -> Unit
+    ): SyncRecoveryComparison = SyncRecoveryReadRetry.run(callbacks) {
+        compareOnce(task, item, targetRelativePath, callbacks, onProgress)
+    }
+
+    private fun compareOnce(
         task: SyncTask,
         item: SyncRecoveryItem,
         targetRelativePath: String?,
@@ -307,6 +340,10 @@ internal object SyncRecoveryEngine {
     ) {
         callbacks.checkCancelled()
         val pinned = compare(task, comparison.item, comparison.targetRelativePath, callbacks)
+        pinned.versions.firstOrNull { it.state == SyncRecoveryVersionState.UNREADABLE }?.let { unreadable ->
+            throw SyncRecoveryReadException(unreadable.side, unreadable.relativePath,
+                IOException(unreadable.error ?: "Could not read recovery version"))
+        }
         if (pinned.fingerprint != comparison.fingerprint || action !in pinned.availableActions ||
             action !in comparison.availableActions
         ) throw SyncRecoveryException(IOException("Recovery comparison changed; review it again"))
@@ -1429,9 +1466,7 @@ internal object SyncRecoveryEngine {
             } catch (exception: InterruptedIOException) {
                 throw exception
             } catch (exception: Exception) {
-                return SyncRecoveryVersion(role, side, relativePath,
-                    state = SyncRecoveryVersionState.UNREADABLE,
-                    error = exception.message?.take(MAX_ERROR_CHARS) ?: exception.javaClass.simpleName)
+                return unreadableVersion(role, side, relativePath, exception)
             }
             SyncRecoveryVersion(role, side, relativePath, state = SyncRecoveryVersionState.MISSING)
         } catch (exception: CancellationException) {
@@ -1439,10 +1474,22 @@ internal object SyncRecoveryEngine {
         } catch (exception: InterruptedIOException) {
             throw exception
         } catch (exception: Exception) {
-            SyncRecoveryVersion(role, side, relativePath,
-                state = SyncRecoveryVersionState.UNREADABLE,
-                error = exception.message?.take(MAX_ERROR_CHARS) ?: exception.javaClass.simpleName)
+            unreadableVersion(role, side, relativePath, exception)
         }
+    }
+
+    private fun unreadableVersion(
+        role: SyncRecoveryRole,
+        side: SyncSide,
+        relativePath: String,
+        exception: Exception
+    ): SyncRecoveryVersion {
+        if (SyncRecoveryReadRetry.isTransientNetworkReadFailure(exception)) {
+            throw SyncRecoveryReadException(side, relativePath, exception)
+        }
+        return SyncRecoveryVersion(role, side, relativePath,
+            state = SyncRecoveryVersionState.UNREADABLE,
+            error = exception.message?.take(MAX_ERROR_CHARS) ?: exception.javaClass.simpleName)
     }
 
     private fun hashPath(

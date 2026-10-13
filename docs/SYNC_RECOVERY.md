@@ -64,7 +64,17 @@ versions; their exact paths and hashes are available in **Details** without
 applying the operation.
 
 The app checks the comparison again immediately before applying an action. If
-anything changes, refresh and review the new versions. Cleanup captures a
+anything changes, refresh and review the new versions. If a version cannot be
+read, the app reports the read failure rather than claiming its contents changed.
+Recovery inspection retries transient DNS, connection, routing and timeout errors
+up to twice, after two and ten seconds, using fresh reads each time. Cancellation,
+HTTP failures, certificate failures and changed-file checks are not retried.
+These retries apply only to inspection; they never replay a file-changing action.
+An exhausted retry leaves the files and recovery records available for another
+attempt. A working server or ordinary directory view does not by itself verify
+the additional requests made during recovery.
+
+Cleanup captures a
 temporary file under a private name, verifies the captured bytes and then deletes
 it; changed or unverified data remains available for recovery. Neither cleanup
 nor delete continuation recursively removes non-empty directories. A complete

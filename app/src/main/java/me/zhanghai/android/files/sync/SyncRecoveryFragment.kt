@@ -13,8 +13,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.StringRes
+import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.core.content.ContextCompat
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,6 +63,7 @@ class SyncRecoveryFragment : Fragment() {
     private var previewBusy = false
     private var lastNotice: SyncRecoveryNotice? = null
     private var pendingSyncAfterSettings = false
+    private val expandedDetailItemIds = mutableSetOf<String>()
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -250,19 +253,34 @@ class SyncRecoveryFragment : Fragment() {
         val item = row.item
         val comparison = row.comparison
         val targetPath = row.targetRelativePath
+        val displayPath = targetPath ?: item.targetRelativePath
+        val detailsExpanded = item.id in expandedDetailItemIds
+        views.fileNameText.text = displayPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: getString(R.string.sync_recovery_choose_filename_placeholder)
         views.headingText.text = getString(
             R.string.sync_recovery_item_heading, sideName(item.side), kindName(item)
         )
         val taskName = SyncManager.records.value.firstOrNull { it.task.id == taskId }?.task?.name
             .orEmpty()
+        val parentPath = item.parentRelativePath.ifEmpty { getString(R.string.sync_root_folder) }
+        views.contextText.text = if (taskName.isBlank()) {
+            getString(R.string.sync_recovery_parent, parentPath)
+        } else getString(R.string.sync_recovery_card_context, taskName, parentPath)
+        if (comparison == null && !row.compareFailed) {
+            views.meaningText.setText(R.string.sync_recovery_before_compare)
+        } else if (comparison != null && comparison.availableActions.isNotEmpty() && !row.compareFailed) {
+            views.meaningText.setText(R.string.sync_recovery_after_compare)
+        } else {
+            views.meaningText.text = ""
+        }
+        views.meaningText.isVisible = !row.compareFailed &&
+            (comparison == null || comparison.availableActions.isNotEmpty())
         views.pathText.text = buildString {
             append(getString(R.string.sync_recovery_task, taskName))
             append('\n')
-            append(getString(R.string.sync_recovery_parent, item.parentRelativePath.ifEmpty {
-                getString(R.string.sync_root_folder)
-            }))
+            append(getString(R.string.sync_recovery_parent, parentPath))
             append('\n')
-            append(getString(R.string.sync_recovery_path, targetPath ?: item.targetRelativePath
+            append(getString(R.string.sync_recovery_path, displayPath
                 ?: getString(R.string.sync_recovery_no_record)))
             item.stageRelativePath?.let { append("\n").append(getString(R.string.sync_recovery_stage))
                 .append(": ").append(it) }
@@ -279,6 +297,17 @@ class SyncRecoveryFragment : Fragment() {
         views.phaseText.text = item.journal?.let {
             getString(R.string.sync_recovery_phase, phaseName(it.phase))
         }.orEmpty()
+        views.detailsContainer.isVisible = detailsExpanded
+        views.detailsButton.setText(if (detailsExpanded) R.string.sync_recovery_hide_details
+            else R.string.sync_recovery_show_details)
+        views.detailsButton.isEnabled = true
+        views.detailsButton.setOnClickListener {
+            if (!expandedDetailItemIds.add(item.id)) expandedDetailItemIds.remove(item.id)
+            val expanded = item.id in expandedDetailItemIds
+            views.detailsContainer.isVisible = expanded
+            views.detailsButton.setText(if (expanded) R.string.sync_recovery_hide_details
+                else R.string.sync_recovery_show_details)
+        }
         views.compareButton.isEnabled = !busy
         views.compareButton.setText(
             if (comparison == null) R.string.sync_recovery_compare else R.string.sync_recovery_compare_again
@@ -289,8 +318,9 @@ class SyncRecoveryFragment : Fragment() {
         views.mapButton.setText(R.string.sync_recovery_choose_name)
         views.mapButton.setOnClickListener { chooseTarget(item) }
         views.versionsText.text = renderVersions(item, comparison)
+        bindCompactVersions(views.compactVersions, item, comparison)
         views.previews.removeAllViews()
-        comparison?.versions.orEmpty().filter {
+        comparison?.versions.orEmpty().prioritizedDistinctVersions().filter {
             it.state == SyncRecoveryVersionState.PRESENT && it.entry?.directory == false &&
                 it.sha256 != null
         }.forEach { version ->
@@ -301,36 +331,278 @@ class SyncRecoveryFragment : Fragment() {
             })
         }
 
-        val actions = listOf(
-            SyncRecoveryAction.RESTORE_STAGE to views.restoreStageButton,
-            SyncRecoveryAction.RESTORE_BACKUP to views.restoreBackupButton,
-            SyncRecoveryAction.RESTORE_CLEANUP_CAPTURE to views.restoreCleanupCaptureButton,
-            SyncRecoveryAction.CONTINUE to views.continueButton,
-            SyncRecoveryAction.CLEANUP to views.cleanupButton
+        val actionViews = listOf(
+            RecoveryActionViews(SyncRecoveryAction.CONTINUE, views.continueButton,
+                views.continueDescriptionText),
+            RecoveryActionViews(SyncRecoveryAction.CLEANUP, views.cleanupButton,
+                views.cleanupDescriptionText),
+            RecoveryActionViews(SyncRecoveryAction.RESTORE_STAGE, views.restoreStageButton,
+                views.restoreStageDescriptionText),
+            RecoveryActionViews(SyncRecoveryAction.RESTORE_BACKUP, views.restoreBackupButton,
+                views.restoreBackupDescriptionText),
+            RecoveryActionViews(SyncRecoveryAction.RESTORE_CLEANUP_CAPTURE,
+                views.restoreCleanupCaptureButton, views.restoreCleanupCaptureDescriptionText)
         )
-        val canMap = targetPath != null && comparison != null && !row.compareFailed
-        var hasUnavailable = !canMap
-        actions.forEach { (action, button) ->
-            val available = canMap && action in comparison!!.availableActions
-            button.isEnabled = available && !busy
-            if (!available) hasUnavailable = true
-            button.setOnClickListener(if (available) View.OnClickListener {
-                confirmAction(item, comparison!!, action)
-            } else null)
+        actionViews.forEach { actionView ->
+            val available = comparison != null && !row.compareFailed &&
+                actionView.action in comparison.availableActions
+            actionView.button.isVisible = available
+            actionView.description.isVisible = available
+            actionView.button.isEnabled = available && !busy
+            if (available) {
+                val presentation = actionPresentation(item, comparison!!, actionView.action)
+                actionView.button.text = presentation.label
+                actionView.button.isAllCaps = false
+                actionView.description.text = presentation.description
+                actionView.button.setOnClickListener {
+                    confirmAction(item, comparison, actionView.action)
+                }
+            } else {
+                actionView.button.setOnClickListener(null)
+            }
         }
-        views.unavailableText.isVisible = hasUnavailable
-        views.unavailableText.setText(if (row.compareFailed) R.string.sync_recovery_compare_failed
-            else R.string.sync_recovery_action_unavailable)
-        if (busy && model.state.value.busyItemId == item.id) {
-            actions.forEach { (_, button) -> button.setText(R.string.sync_recovery_loading) }
-        } else {
-            views.restoreStageButton.setText(R.string.sync_recovery_restore_stage)
-            views.restoreBackupButton.setText(R.string.sync_recovery_restore_backup)
-            views.restoreCleanupCaptureButton.setText(R.string.sync_recovery_restore_cleanup_capture)
-            views.continueButton.setText(R.string.sync_recovery_continue)
-            views.cleanupButton.setText(R.string.sync_recovery_cleanup)
+        val hasNoAvailableActions = comparison != null && comparison.availableActions.isEmpty()
+        views.unavailableText.isVisible = row.compareFailed || hasNoAvailableActions
+        if (row.compareFailed) views.unavailableText.setText(R.string.sync_recovery_compare_failed)
+        else if (hasNoAvailableActions) views.unavailableText.setText(R.string.sync_recovery_no_actions)
+    }
+
+    private fun bindCompactVersions(
+        container: LinearLayout,
+        item: SyncRecoveryItem,
+        comparison: SyncRecoveryComparison?
+    ) {
+        container.removeAllViews()
+        val versions = comparison?.versions.orEmpty().prioritizedDistinctVersions()
+        if (comparison == null || versions.isEmpty()) {
+            container.addView(TextView(requireContext()).apply {
+                setText(R.string.sync_recovery_compact_not_compared)
+                setTextAppearance(android.R.style.TextAppearance_Material_Body1)
+            })
+            return
+        }
+        versions.forEach { version ->
+            val size = when {
+                version.state != SyncRecoveryVersionState.PRESENT ->
+                    getString(R.string.sync_recovery_compact_no_size)
+                version.entry == null -> getString(R.string.sync_recovery_compact_no_size)
+                version.entry.directory -> getString(R.string.sync_recovery_compact_folder)
+                else -> android.text.format.Formatter.formatFileSize(requireContext(), version.entry.size)
+            }
+            container.addView(TextView(requireContext()).apply {
+                text = getString(R.string.sync_recovery_compact_version,
+                    roleName(version.role), size, compactVersionStatus(version, comparison))
+                setTextAppearance(android.R.style.TextAppearance_Material_Body1)
+            })
         }
     }
+
+    private fun compactVersionStatus(
+        version: SyncRecoveryVersion,
+        comparison: SyncRecoveryComparison
+    ): String {
+        if (version.state == SyncRecoveryVersionState.MISSING) {
+            return getString(R.string.sync_recovery_compact_missing)
+        }
+        if (version.state == SyncRecoveryVersionState.UNREADABLE || version.entry == null) {
+            return getString(R.string.sync_recovery_compact_unreadable)
+        }
+        if (version.role == SyncRecoveryRole.TARGET) {
+            return getString(R.string.sync_recovery_compact_current)
+        }
+        val target = comparison.versions.firstOrNull { it.role == SyncRecoveryRole.TARGET }
+        return when {
+            target?.state != SyncRecoveryVersionState.PRESENT || !hasComparableContent(target) ||
+                !hasComparableContent(version) ->
+                getString(R.string.sync_recovery_compact_not_compared)
+            !sameContent(target, version) -> getString(R.string.sync_recovery_compact_different)
+            else -> getString(R.string.sync_recovery_compact_same)
+        }
+    }
+
+    private fun hasComparableContent(version: SyncRecoveryVersion): Boolean =
+        version.state == SyncRecoveryVersionState.PRESENT && version.entry != null &&
+            version.sha256 != null
+
+    private fun sameContent(first: SyncRecoveryVersion, second: SyncRecoveryVersion): Boolean {
+        val firstEntry = first.entry ?: return false
+        val secondEntry = second.entry ?: return false
+        val firstSha = first.sha256 ?: return false
+        val secondSha = second.sha256 ?: return false
+        return firstEntry.directory == secondEntry.directory &&
+            (firstEntry.directory || firstEntry.size == secondEntry.size) && firstSha == secondSha
+    }
+
+    private fun List<SyncRecoveryVersion>.prioritizedDistinctVersions() =
+        sortedBy { version -> RECOVERY_VERSION_PRIORITY.indexOf(version.role) }
+            .distinctBy { it.side to it.relativePath }
+
+    private fun actionPresentation(
+        item: SyncRecoveryItem,
+        comparison: SyncRecoveryComparison,
+        action: SyncRecoveryAction
+    ): RecoveryActionPresentation {
+        val journal = item.journal
+        val target = comparison.versions.firstOrNull { it.role == SyncRecoveryRole.TARGET }
+        val targetPresent = target?.state == SyncRecoveryVersionState.PRESENT && target.entry != null
+        val targetAlreadyPublished = targetMatchesRecordedCopy(item, comparison)
+        val removedRoles = comparison.removedArtifactRoles[action].orEmpty()
+        val removedTemporaryVersions = removedRoles.any { role ->
+            isTemporaryArtifactRole(role) && findVersion(item, comparison, role)?.let {
+                it.state == SyncRecoveryVersionState.PRESENT && it.entry != null
+            } == true
+        }
+        val cleanupArtifact = journal?.cleanupRelativePath?.let {
+            findVersion(item, comparison, SyncRecoveryRole.CLEANUP_SOURCE)
+        }
+        val cleanupCapture = findVersion(item, comparison, SyncRecoveryRole.CLEANUP_CAPTURE)
+        val cleanupPaths = setOfNotNull(journal?.cleanupRelativePath, journal?.cleanupCaptureRelativePath)
+        val otherReviewedTemporaryVersionPresent = comparison.versions.any {
+            isTemporaryArtifactRole(it.role) && it.relativePath !in cleanupPaths &&
+                it.state == SyncRecoveryVersionState.PRESENT && it.entry != null
+        }
+        val cleanupFilesAlreadyGone = journal?.cleanupRelativePath != null &&
+            cleanupArtifact?.state == SyncRecoveryVersionState.MISSING &&
+            cleanupCapture?.state == SyncRecoveryVersionState.MISSING &&
+            !otherReviewedTemporaryVersionPresent
+
+        return when (action) {
+            SyncRecoveryAction.CONTINUE -> when {
+                journal?.cleanupRelativePath != null && journal.cleanupRequiresMissingTarget &&
+                    cleanupFilesAlreadyGone -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_finish_deletion_cleanup),
+                    getString(R.string.sync_recovery_deletion_cleanup_record_only_description)
+                )
+                journal?.cleanupRelativePath != null && cleanupFilesAlreadyGone -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_finish_cleanup),
+                    getString(R.string.sync_recovery_cleanup_record_only_description)
+                )
+                journal?.cleanupRelativePath != null && journal.cleanupRequiresMissingTarget ->
+                    RecoveryActionPresentation(
+                        getString(R.string.sync_recovery_finish_deletion_cleanup),
+                        getString(R.string.sync_recovery_deletion_cleanup_description)
+                    )
+                journal?.cleanupRelativePath != null && cleanupArtifact?.state ==
+                    SyncRecoveryVersionState.MISSING && cleanupCapture?.state ==
+                    SyncRecoveryVersionState.MISSING -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_resume_cleanup),
+                    getString(R.string.sync_recovery_resume_cleanup_remaining_description)
+                )
+                journal?.cleanupRelativePath != null -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_resume_cleanup),
+                    getString(R.string.sync_recovery_resume_cleanup_description)
+                )
+                journal?.kind == SyncRecoveryKind.DELETE && targetPresent -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_finish_deletion),
+                    getString(R.string.sync_recovery_finish_deletion_description)
+                )
+                journal?.kind == SyncRecoveryKind.DELETE -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_finish_deletion_cleanup),
+                    getString(R.string.sync_recovery_finish_deletion_cleanup_description)
+                )
+                targetAlreadyPublished -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_finish_cleanup),
+                    getString(if (journal == null) {
+                        R.string.sync_recovery_legacy_already_published_description
+                    } else R.string.sync_recovery_already_published_description)
+                )
+                else -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_finish_copy),
+                    getString(R.string.sync_recovery_finish_copy_description)
+                )
+            }
+            SyncRecoveryAction.CLEANUP -> when {
+                targetPresent -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_keep_current_file),
+                    if (removedTemporaryVersions) getString(R.string.sync_recovery_keep_current_description)
+                    else getString(R.string.sync_recovery_keep_current_record_only_description)
+                )
+                removedTemporaryVersions -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_remove_temporary),
+                    getString(R.string.sync_recovery_remove_temporary_description)
+                )
+                else -> RecoveryActionPresentation(
+                    getString(R.string.sync_recovery_clear_record),
+                    getString(R.string.sync_recovery_clear_record_description)
+                )
+            }
+            SyncRecoveryAction.RESTORE_STAGE,
+            SyncRecoveryAction.RESTORE_BACKUP,
+            SyncRecoveryAction.RESTORE_CLEANUP_CAPTURE -> {
+                val role = restoreRole(action)!!
+                val version = findVersion(item, comparison, role)
+                val size = version?.entry?.takeIf { !it.directory }?.let {
+                    android.text.format.Formatter.formatFileSize(requireContext(), it.size)
+                } ?: version?.entry?.takeIf { it.directory }?.let {
+                    getString(R.string.sync_recovery_compact_folder)
+                } ?: getString(R.string.sync_recovery_compact_no_size)
+                RecoveryActionPresentation(
+                    actionName(action),
+                    getString(R.string.sync_recovery_restore_description, roleName(role), size)
+                )
+            }
+        }
+    }
+
+    private fun restoreRole(action: SyncRecoveryAction) = when (action) {
+        SyncRecoveryAction.RESTORE_STAGE -> SyncRecoveryRole.STAGE
+        SyncRecoveryAction.RESTORE_BACKUP -> SyncRecoveryRole.BACKUP
+        SyncRecoveryAction.RESTORE_CLEANUP_CAPTURE -> SyncRecoveryRole.CLEANUP_CAPTURE
+        else -> null
+    }
+
+    private fun isTemporaryArtifactRole(role: SyncRecoveryRole) = when (role) {
+        SyncRecoveryRole.STAGE, SyncRecoveryRole.BACKUP,
+        SyncRecoveryRole.CLEANUP_SOURCE, SyncRecoveryRole.CLEANUP_CAPTURE -> true
+        else -> false
+    }
+
+    private fun findVersion(
+        item: SyncRecoveryItem,
+        comparison: SyncRecoveryComparison,
+        role: SyncRecoveryRole
+    ): SyncRecoveryVersion? {
+        comparison.versions.firstOrNull { it.role == role }?.let { return it }
+        if (role != SyncRecoveryRole.CLEANUP_SOURCE) return null
+        val cleanupPath = item.journal?.cleanupRelativePath ?: return null
+        return comparison.versions.firstOrNull {
+            it.role in setOf(SyncRecoveryRole.STAGE, SyncRecoveryRole.BACKUP) &&
+                it.side == item.side && it.relativePath == cleanupPath
+        }
+    }
+
+    private fun matchesExpected(
+        version: SyncRecoveryVersion,
+        expected: SyncEntry,
+        expectedSha256: String?
+    ): Boolean = version.state == SyncRecoveryVersionState.PRESENT && version.entry == expected &&
+        (!expected.directory || version.sha256 != null) &&
+        (expectedSha256 == null || version.sha256 == expectedSha256)
+
+    private fun targetMatchesRecordedCopy(
+        item: SyncRecoveryItem,
+        comparison: SyncRecoveryComparison
+    ): Boolean {
+        val target = comparison.versions.firstOrNull { it.role == SyncRecoveryRole.TARGET } ?: return false
+        val journal = item.journal
+        if (journal?.kind == SyncRecoveryKind.COPY && journal.expectedSource != null) {
+            return matchesExpected(target, journal.expectedSource, journal.expectedSourceSha256)
+        }
+        if (journal != null) return false
+        val source = comparison.versions.firstOrNull { it.role == SyncRecoveryRole.SOURCE } ?: return false
+        val sourceEntry = source.entry ?: return false
+        val sourceSha = source.sha256 ?: return false
+        return matchesExpected(source, sourceEntry, sourceSha) &&
+            matchesExpected(target, sourceEntry, sourceSha)
+    }
+
+    private data class RecoveryActionViews(
+        val action: SyncRecoveryAction,
+        val button: com.google.android.material.button.MaterialButton,
+        val description: TextView
+    )
+
+    private data class RecoveryActionPresentation(val label: String, val description: String)
 
     private fun renderVersions(item: SyncRecoveryItem, comparison: SyncRecoveryComparison?): String {
         if (comparison == null) return getString(R.string.sync_recovery_not_compared)
@@ -395,14 +667,13 @@ class SyncRecoveryFragment : Fragment() {
                 }
             }
             val target = byRole[SyncRecoveryRole.TARGET]
-            if (target?.state == SyncRecoveryVersionState.PRESENT && target.sha256 != null) {
+            if (target != null && hasComparableContent(target)) {
                 comparison?.versions.orEmpty().filter {
-                    it.role != SyncRecoveryRole.TARGET &&
-                        it.state == SyncRecoveryVersionState.PRESENT && it.sha256 != null
+                    it.role != SyncRecoveryRole.TARGET && hasComparableContent(it)
                 }.forEach { other ->
                     append("\n\n")
                     append(getString(
-                        if (target.sha256 == other.sha256) R.string.sync_recovery_same
+                        if (sameContent(target, other)) R.string.sync_recovery_same
                         else R.string.sync_recovery_different,
                         roleName(other.role)
                     ))
@@ -487,11 +758,9 @@ class SyncRecoveryFragment : Fragment() {
     ) {
         if (action !in comparison.availableActions) return
         val removedRoles = comparison.removedArtifactRoles[action].orEmpty()
-        val removedArtifacts = removedRoles.filter {
-            it == SyncRecoveryRole.STAGE || it == SyncRecoveryRole.BACKUP ||
-                it == SyncRecoveryRole.CLEANUP_SOURCE || it == SyncRecoveryRole.CLEANUP_CAPTURE
-        }.joinToString("\n") { role ->
-            val version = comparison.versions.firstOrNull { it.role == role }
+        val removableRoles = removedRoles.filter(::isTemporaryArtifactRole)
+        val removedArtifacts = removableRoles.joinToString("\n") { role ->
+            val version = findVersion(item, comparison, role)
             val path = version?.relativePath ?: when (role) {
                 SyncRecoveryRole.STAGE -> item.stageRelativePath
                 SyncRecoveryRole.BACKUP -> item.backupRelativePath
@@ -523,6 +792,7 @@ class SyncRecoveryFragment : Fragment() {
             ?: getString(R.string.sync_recovery_version_missing)
         val isContinuingCleanup = action == SyncRecoveryAction.CONTINUE &&
             item.journal?.cleanupRelativePath != null
+        val targetAlreadyPublished = targetMatchesRecordedCopy(item, comparison)
         val removedOriginal = currentTargetVersion?.takeIf {
             action == SyncRecoveryAction.CONTINUE && !isContinuingCleanup &&
                 item.journal?.kind == SyncRecoveryKind.DELETE &&
@@ -537,15 +807,24 @@ class SyncRecoveryFragment : Fragment() {
                 })
             }
         val restoreRole = when (action) {
-            SyncRecoveryAction.RESTORE_STAGE -> SyncRecoveryRole.STAGE
-            SyncRecoveryAction.RESTORE_BACKUP -> SyncRecoveryRole.BACKUP
-            SyncRecoveryAction.RESTORE_CLEANUP_CAPTURE -> SyncRecoveryRole.CLEANUP_CAPTURE
+            SyncRecoveryAction.RESTORE_STAGE,
+            SyncRecoveryAction.RESTORE_BACKUP,
+            SyncRecoveryAction.RESTORE_CLEANUP_CAPTURE -> restoreRole(action)
             else -> null
         }
         val restoreVersion = when {
+            isContinuingCleanup && actionPresentation(item, comparison, action).label ==
+                getString(R.string.sync_recovery_finish_cleanup) ->
+                getString(R.string.sync_recovery_cleanup_record_only_description)
             isContinuingCleanup -> getString(R.string.sync_recovery_continue_cleanup)
             action == SyncRecoveryAction.CONTINUE && item.journal?.kind == SyncRecoveryKind.DELETE ->
-                getString(R.string.sync_recovery_continue_delete)
+                getString(if (currentTargetVersion?.state == SyncRecoveryVersionState.PRESENT) {
+                    R.string.sync_recovery_continue_delete
+                } else R.string.sync_recovery_finish_deletion_cleanup_description)
+            action == SyncRecoveryAction.CONTINUE && targetAlreadyPublished ->
+                getString(if (item.journal == null) {
+                    R.string.sync_recovery_legacy_already_published_description
+                } else R.string.sync_recovery_already_published_description)
             action == SyncRecoveryAction.CONTINUE -> {
                 val result = comparison.versions.firstOrNull {
                     it.role == SyncRecoveryRole.STAGE &&
@@ -562,16 +841,68 @@ class SyncRecoveryFragment : Fragment() {
                     ?: getString(R.string.sync_recovery_version_missing)
             } ?: getString(R.string.sync_recovery_no_restore)
         }
-        val label = actionName(action)
-        MaterialAlertDialogBuilder(requireContext())
+        val presentation = actionPresentation(item, comparison, action)
+        val label = presentation.label
+        val compactRemovedArtifacts = distinctRemovalVersions(item, comparison, removableRoles)
+            .joinToString("\n") { compactRoleAndSize(it) }
+            .ifBlank { getString(R.string.sync_recovery_no_temporary_files_removed) }
+        val compactMessage = getString(
+            R.string.sync_recovery_confirm_effect,
+            original.substringAfterLast('/'), label, presentation.description,
+            compactRoleAndSize(currentTargetVersion), compactRemovedArtifacts
+        )
+        val fullDetails = getString(
+            R.string.sync_recovery_confirm_message, label, original,
+            currentTarget, restoreVersion, removed
+        ) + "\n\n" + renderVersions(item, comparison)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.sync_recovery_confirm_title)
-            .setMessage(getString(
-                R.string.sync_recovery_confirm_message, label, original,
-                currentTarget, restoreVersion, removed
-            ))
+            .setMessage(compactMessage)
             .setPositiveButton(label) { _, _ -> model.apply(taskId, item.id, action) }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .setNeutralButton(R.string.sync_recovery_confirm_details, null)
+            .create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            if (isAdded) showConfirmationDetails(fullDetails)
+        }
+    }
+
+    private fun showConfirmationDetails(message: String) {
+        if (!isAdded) return
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sync_recovery_confirm_details_title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+        }
+        dialog.show()
+    }
+
+    private fun distinctRemovalVersions(
+        item: SyncRecoveryItem,
+        comparison: SyncRecoveryComparison,
+        roles: Collection<SyncRecoveryRole>
+    ): List<SyncRecoveryVersion> {
+        val seen = mutableSetOf<Pair<SyncSide, String>>()
+        return roles.sortedBy { RECOVERY_VERSION_PRIORITY.indexOf(it) }
+            .mapNotNull { findVersion(item, comparison, it) }
+            .filter { it.state == SyncRecoveryVersionState.PRESENT && it.entry != null }
+            .filter { seen.add(it.side to it.relativePath) }
+    }
+
+    private fun compactRoleAndSize(version: SyncRecoveryVersion?): String {
+        if (version == null || version.state == SyncRecoveryVersionState.MISSING) {
+            return getString(R.string.sync_recovery_compact_missing)
+        }
+        if (version.state == SyncRecoveryVersionState.UNREADABLE || version.entry == null) {
+            return getString(R.string.sync_recovery_compact_unreadable)
+        }
+        val size = if (version.entry.directory) getString(R.string.sync_recovery_compact_folder)
+            else android.text.format.Formatter.formatFileSize(requireContext(), version.entry.size)
+        return getString(R.string.sync_recovery_role_size, roleName(version.role), size)
     }
 
     private fun preview(
@@ -891,6 +1222,10 @@ class SyncRecoveryFragment : Fragment() {
     companion object {
         private const val MAX_TEXT_PREVIEW_BYTES = 64 * 1024
         private const val MAX_ERROR_DETAIL_CHARS = 180
+        private val RECOVERY_VERSION_PRIORITY = listOf(
+            SyncRecoveryRole.TARGET, SyncRecoveryRole.STAGE, SyncRecoveryRole.BACKUP,
+            SyncRecoveryRole.CLEANUP_SOURCE, SyncRecoveryRole.CLEANUP_CAPTURE, SyncRecoveryRole.SOURCE
+        )
 
         fun newInstance(taskId: String) = SyncRecoveryFragment().apply {
             arguments = Bundle().apply { putString(SyncTaskActivity.EXTRA_TASK_ID, taskId) }

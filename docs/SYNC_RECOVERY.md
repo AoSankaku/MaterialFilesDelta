@@ -10,10 +10,12 @@ folder and number of entries searched. A failed or cancelled search retains item
 already found and displays the failing side, path and reason; it does not mark the
 inventory complete or resume sync.
 
-Select **Compare and calculate SHA-256** on an item to compare the current original,
-source, stage and backup. The screen
-shows which side each version belongs to, its path, type, size and freshly
-computed SHA-256. Missing versions and unreadable versions have separate states.
+Select **Compare files** on an item to compare the current destination,
+source, stage and backup. Each card puts the normal filename, content comparison
+and available action results first. Version summaries show readable sizes and
+whether their contents match the current destination. Full paths, temporary UUID
+filenames, recorded phases and complete SHA-256 values remain under **Details**.
+Missing versions and unreadable versions have separate states.
 Comparison shows the current file and bytes checked, and can be cancelled while
 it is reading. Hashes come from complete reads without the normal scan cache. Directory hashes
 cover their contents and names. A comparison can therefore take time for large
@@ -39,13 +41,27 @@ Available actions depend on the actual versions:
   path. File restoration stages a new copy and verifies it before replacing the
   original. The confirmation identifies the original being replaced and temporary
   files being removed.
-- **Continue** finishes an interrupted operation only when current versions and
-  the live source satisfy its recorded expectations. A partial stage, changed
-  source or conflicting original prevents continuation.
-- **Clean up temporary files** keeps the verified original and removes only the
-  reviewed temporary versions. It is unavailable when it would discard the only
-  remaining copy. An unfinished verified deletion can be completed through
-  Continue after checking that its source still justifies deletion.
+- **Continue** follows the recorded operation and its expected contents. An
+  unfinished copy may replace the current destination with the verified stage;
+  an unfinished deletion may remove the destination. When publishing is already
+  complete or only cleanup remains, it preserves the destination's current
+  presence or absence and finishes temporary-file cleanup. A partial stage,
+  changed source or conflicting destination prevents continuation.
+- **Keep current file** preserves the destination that exists now, including a
+  version edited after the interruption, and removes reviewed temporary versions.
+  It does not publish a stage or restore an older backup. When the destination is
+  absent, the label describes removing temporary versions or clearing just the
+  record; it does not promise to restore a missing file. An unfinished verified
+  deletion can be completed through Continue after checking that its source still
+  justifies deletion.
+
+For a published copy or a pending cleanup with a present destination, Continue
+and Keep current file can leave the same resulting files. Continue requires the
+stored operation proofs to match; Keep current file expresses a fresh choice to
+retain the currently reviewed destination. Each button explains its result
+before the confirmation. Confirmations summarize retained, replaced or removed
+versions; their exact paths and hashes are available in **Details** without
+applying the operation.
 
 The app checks the comparison again immediately before applying an action. If
 anything changes, refresh and review the new versions. Cleanup captures a

@@ -4,11 +4,17 @@ package me.zhanghai.android.files.sync
 
 import android.app.Application
 import android.os.Looper
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.SyncRecoveryFragmentBinding
+import me.zhanghai.android.files.databinding.SyncRecoveryItemBinding
+import com.google.android.material.button.MaterialButton
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
 import org.junit.After
@@ -189,6 +195,293 @@ class SyncRecoveryPresentationTest {
         assertEquals("PreviewUnreadableException", failure.targetException.javaClass.simpleName)
     }
 
+    @Test fun collapsedCardShowsFilenameAndCompactVersionsAndDeduplicatesPreviewAliases() {
+        val item = displayItem()
+        val digest = "a".repeat(64)
+        val entry = SyncEntry(false, 8192, digest)
+        val stagePath = item.stageRelativePath!!
+        val comparison = comparison(item, listOf(
+            SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+                item.targetRelativePath!!, entry, digest),
+            SyncRecoveryVersion(SyncRecoveryRole.STAGE, SyncSide.RIGHT, stagePath, entry, digest),
+            SyncRecoveryVersion(SyncRecoveryRole.CLEANUP_SOURCE, SyncSide.RIGHT,
+                stagePath, entry, digest),
+            SyncRecoveryVersion(SyncRecoveryRole.SOURCE, SyncSide.LEFT,
+                "source/song.flac", SyncEntry(true, 0, digest), digest)
+        )).copy(availableActions = setOf(SyncRecoveryAction.CONTINUE))
+
+        val binding = bindRow(item, comparison)
+        val compactText = binding.compactVersions.childrenText()
+        val stagePreviewLabel = activity.getString(R.string.sync_recovery_preview,
+            activity.getString(R.string.sync_recovery_stage))
+
+        assertEquals("track! song.flac", binding.fileNameText.text.toString())
+        assertFalse(binding.detailsContainer.isVisible)
+        assertTrue(compactText.contains(activity.getString(R.string.sync_recovery_compact_same)))
+        assertFalse(compactText.contains(digest))
+        assertFalse(compactText.contains("materialfiles-sync-"))
+        assertEquals(1, binding.previews.childrenButtons().count {
+            it.text.toString() == stagePreviewLabel
+        })
+
+        binding.detailsButton.performClick()
+        assertTrue(binding.detailsContainer.isVisible)
+        assertTrue(binding.versionsText.text.contains(digest))
+        assertTrue(binding.versionsText.text.contains(stagePath))
+        bindRow(item, comparison, binding = binding)
+        assertTrue("expanded state should survive a recycled row bind", binding.detailsContainer.isVisible)
+    }
+
+    @Test fun compactComparisonIncludesEntryTypeAndSizeAlongsideDigest() {
+        val item = displayItem()
+        val sameEmptyDigest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        val comparison = comparison(item, listOf(
+            SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+                item.targetRelativePath!!, SyncEntry(false, 0, sameEmptyDigest), sameEmptyDigest),
+            SyncRecoveryVersion(SyncRecoveryRole.STAGE, SyncSide.RIGHT,
+                item.stageRelativePath!!, SyncEntry(true, 0, sameEmptyDigest), sameEmptyDigest)
+        ))
+
+        val text = bindRow(item, comparison).compactVersions.childrenText()
+
+        assertTrue(text.contains(activity.getString(R.string.sync_recovery_compact_different)))
+        assertFalse(text.contains(activity.getString(R.string.sync_recovery_compact_same)))
+        val details = render(item, comparison)
+        assertTrue(details.contains(activity.getString(
+            R.string.sync_recovery_different, activity.getString(R.string.sync_recovery_stage)
+        )))
+        assertFalse(details.contains(activity.getString(
+            R.string.sync_recovery_same, activity.getString(R.string.sync_recovery_stage)
+        )))
+    }
+
+    @Test fun onlyAvailableActionsAreShownAndBusyDoesNotDisableDetailsToggle() {
+        val item = displayItem()
+        val entry = SyncEntry(false, 8, "expected")
+        val comparison = comparison(item, listOf(
+            SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+                item.targetRelativePath!!, SyncEntry(false, 2, "old"), "old"),
+            SyncRecoveryVersion(SyncRecoveryRole.STAGE, SyncSide.RIGHT,
+                item.stageRelativePath!!, entry, "expected")
+        )).copy(availableActions = setOf(SyncRecoveryAction.CONTINUE))
+
+        val binding = bindRow(item, comparison, busy = true)
+
+        assertEquals(View.VISIBLE, binding.continueButton.visibility)
+        assertFalse(binding.continueButton.isEnabled)
+        assertTrue(binding.continueDescriptionText.isVisible)
+        assertEquals(View.GONE, binding.cleanupButton.visibility)
+        assertEquals(View.GONE, binding.restoreStageButton.visibility)
+        assertTrue(binding.detailsButton.isEnabled)
+        assertFalse(binding.unavailableText.isVisible)
+    }
+
+    @Test fun continueCopyLabelsReplacementAndRecognizesAlreadyPublishedJournalAndLegacyTarget() {
+        val digest = "c".repeat(64)
+        val expected = SyncEntry(false, 10, "expected-entry")
+        val base = displayItem(expectedSource = expected, expectedSourceSha256 = digest)
+        val current = SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+            base.targetRelativePath!!, SyncEntry(false, 3, "old"), "old")
+        val staged = SyncRecoveryVersion(SyncRecoveryRole.STAGE, SyncSide.RIGHT,
+            base.stageRelativePath!!, expected, digest)
+        val normal = comparison(base, listOf(current, staged))
+            .copy(availableActions = setOf(SyncRecoveryAction.CONTINUE))
+        val normalBinding = bindRow(base, normal)
+
+        assertEquals(activity.getString(R.string.sync_recovery_finish_copy),
+            normalBinding.continueButton.text.toString())
+        assertTrue(normalBinding.continueDescriptionText.text.contains(
+            activity.getString(R.string.sync_recovery_finish_copy_description)
+        ))
+
+        val publishedTarget = current.copy(entry = expected, sha256 = digest)
+        val published = normal.copy(versions = listOf(publishedTarget, staged))
+        val publishedBinding = bindRow(base, published)
+        assertEquals(activity.getString(R.string.sync_recovery_finish_cleanup),
+            publishedBinding.continueButton.text.toString())
+        assertTrue(publishedBinding.continueDescriptionText.text.contains(
+            activity.getString(R.string.sync_recovery_already_published_description)
+        ))
+        assertFalse(publishedBinding.continueDescriptionText.text.contains("Publish"))
+
+        val legacyItem = base.copy(id = "legacy-published", journal = null)
+        val source = SyncRecoveryVersion(SyncRecoveryRole.SOURCE, SyncSide.LEFT,
+            "source/song.flac", expected, digest)
+        val legacyComparison = comparison(legacyItem, listOf(source, publishedTarget, staged))
+            .copy(availableActions = setOf(SyncRecoveryAction.CONTINUE))
+        val legacyBinding = bindRow(legacyItem, legacyComparison)
+        assertEquals(activity.getString(R.string.sync_recovery_finish_cleanup),
+            legacyBinding.continueButton.text.toString())
+        assertTrue(legacyBinding.continueDescriptionText.text.contains(
+            activity.getString(R.string.sync_recovery_legacy_already_published_description)
+        ))
+    }
+
+    @Test fun pendingCleanupExplainsResumeAndCleanupAsPreservingTheCurrentFile() {
+        val item = displayItem(cleanupPath = "folder/.cleanup.stage")
+        val entry = SyncEntry(false, 8, "content")
+        val versions = listOf(
+            SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+                item.targetRelativePath!!, SyncEntry(false, 8, "current"), "current"),
+            SyncRecoveryVersion(SyncRecoveryRole.STAGE, SyncSide.RIGHT,
+                item.stageRelativePath!!, entry, "content"),
+            SyncRecoveryVersion(SyncRecoveryRole.CLEANUP_CAPTURE, SyncSide.RIGHT,
+                item.journal!!.cleanupCaptureRelativePath!!, entry, "content")
+        )
+        val comparison = comparison(item, versions).copy(
+            availableActions = setOf(SyncRecoveryAction.CONTINUE, SyncRecoveryAction.CLEANUP),
+            removedArtifactRoles = mapOf(
+                SyncRecoveryAction.CONTINUE to setOf(SyncRecoveryRole.STAGE,
+                    SyncRecoveryRole.CLEANUP_CAPTURE),
+                SyncRecoveryAction.CLEANUP to setOf(SyncRecoveryRole.STAGE,
+                    SyncRecoveryRole.CLEANUP_CAPTURE)
+            )
+        )
+
+        val binding = bindRow(item, comparison)
+
+        assertEquals(activity.getString(R.string.sync_recovery_resume_cleanup),
+            binding.continueButton.text.toString())
+        assertEquals(activity.getString(R.string.sync_recovery_keep_current_file),
+            binding.cleanupButton.text.toString())
+        assertTrue(binding.continueDescriptionText.text.contains("current file"))
+        assertTrue(binding.cleanupDescriptionText.text.contains("current file"))
+        assertNotEquals(binding.continueDescriptionText.text, binding.cleanupDescriptionText.text)
+    }
+
+    @Test fun missingPendingCleanupKeepsRecordOnlyAndRemainingArtifactsDistinct() {
+        val cleanupPath = "folder/.cleanup.stage"
+        val capturePath = "folder/.cleanup.backup"
+        val base = displayItem(cleanupPath = cleanupPath, cleanupCapturePath = capturePath,
+            backupPath = "folder/.other.backup")
+        val target = SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+            base.targetRelativePath!!, SyncEntry(false, 5, "target"), "target")
+        val stageMissing = SyncRecoveryVersion(SyncRecoveryRole.STAGE, SyncSide.RIGHT,
+            cleanupPath, state = SyncRecoveryVersionState.MISSING)
+        val captureMissing = SyncRecoveryVersion(SyncRecoveryRole.CLEANUP_CAPTURE, SyncSide.RIGHT,
+            capturePath, state = SyncRecoveryVersionState.MISSING)
+        val backupPresent = SyncRecoveryVersion(SyncRecoveryRole.BACKUP, SyncSide.RIGHT,
+            base.backupRelativePath!!, SyncEntry(false, 12, "other"), "other")
+        val versions = listOf(target, stageMissing, captureMissing, backupPresent)
+        val comparison = comparison(base, versions).copy(
+            availableActions = setOf(SyncRecoveryAction.CONTINUE),
+            removedArtifactRoles = mapOf(SyncRecoveryAction.CONTINUE to setOf(
+                SyncRecoveryRole.STAGE, SyncRecoveryRole.CLEANUP_CAPTURE, SyncRecoveryRole.BACKUP
+            ))
+        )
+
+        val binding = bindRow(base, comparison)
+
+        assertEquals(activity.getString(R.string.sync_recovery_resume_cleanup),
+            binding.continueButton.text.toString())
+        assertTrue(binding.continueDescriptionText.text.contains(
+            activity.getString(R.string.sync_recovery_resume_cleanup_remaining_description)
+        ))
+
+        val noOtherTemporary = comparison.copy(versions = listOf(target, stageMissing, captureMissing),
+            removedArtifactRoles = mapOf(SyncRecoveryAction.CONTINUE to setOf(
+                SyncRecoveryRole.STAGE, SyncRecoveryRole.CLEANUP_CAPTURE
+            )))
+        val recordOnlyBinding = bindRow(base, noOtherTemporary)
+        assertEquals(activity.getString(R.string.sync_recovery_finish_cleanup),
+            recordOnlyBinding.continueButton.text.toString())
+        assertTrue(recordOnlyBinding.continueDescriptionText.text.contains(
+            activity.getString(R.string.sync_recovery_cleanup_record_only_description)
+        ))
+    }
+
+    @Test fun deletionAndCleanupActionsStateWhatTheyPreserveOrRemove() {
+        val presentItem = displayItem(kind = SyncRecoveryKind.DELETE)
+        val presentTarget = SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+            presentItem.targetRelativePath!!, SyncEntry(false, 22, "delete-me"), "delete-me")
+        val deletion = comparison(presentItem, listOf(presentTarget))
+            .copy(availableActions = setOf(SyncRecoveryAction.CONTINUE))
+        val deletionBinding = bindRow(presentItem, deletion)
+        assertEquals(activity.getString(R.string.sync_recovery_finish_deletion),
+            deletionBinding.continueButton.text.toString())
+        assertTrue(deletionBinding.continueDescriptionText.text.contains("Delete"))
+
+        val missingItem = displayItem(kind = SyncRecoveryKind.DELETE)
+        val missingTarget = presentTarget.copy(state = SyncRecoveryVersionState.MISSING,
+            entry = null, sha256 = null)
+        val missingDeletion = comparison(missingItem, listOf(missingTarget))
+            .copy(availableActions = setOf(SyncRecoveryAction.CONTINUE))
+        val missingDeletionBinding = bindRow(missingItem, missingDeletion)
+        assertEquals(activity.getString(R.string.sync_recovery_finish_deletion_cleanup),
+            missingDeletionBinding.continueButton.text.toString())
+        assertTrue(missingDeletionBinding.continueDescriptionText.text.contains("without recreating"))
+
+        val copyItem = displayItem()
+        val copyTarget = SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+            copyItem.targetRelativePath!!, SyncEntry(false, 8, "current"), "current")
+        val keepCurrent = comparison(copyItem, listOf(copyTarget))
+            .copy(availableActions = setOf(SyncRecoveryAction.CLEANUP))
+        val keepBinding = bindRow(copyItem, keepCurrent)
+        assertEquals(activity.getString(R.string.sync_recovery_keep_current_file),
+            keepBinding.cleanupButton.text.toString())
+        assertTrue(keepBinding.cleanupDescriptionText.text.contains(
+            activity.getString(R.string.sync_recovery_keep_current_record_only_description)
+        ))
+
+        val absentItem = displayItem()
+        val absentTarget = copyTarget.copy(state = SyncRecoveryVersionState.MISSING,
+            entry = null, sha256 = null)
+        val clearRecord = comparison(absentItem, listOf(absentTarget))
+            .copy(availableActions = setOf(SyncRecoveryAction.CLEANUP))
+        val clearBinding = bindRow(absentItem, clearRecord)
+        assertEquals(activity.getString(R.string.sync_recovery_clear_record),
+            clearBinding.cleanupButton.text.toString())
+        assertTrue(clearBinding.cleanupDescriptionText.text.contains("Leave the original absent"))
+
+        val temp = SyncRecoveryVersion(SyncRecoveryRole.STAGE, SyncSide.RIGHT,
+            absentItem.stageRelativePath!!, SyncEntry(false, 11, "temp"), "temp")
+        val removeTemp = clearRecord.copy(versions = listOf(absentTarget, temp),
+            removedArtifactRoles = mapOf(SyncRecoveryAction.CLEANUP to setOf(SyncRecoveryRole.STAGE)))
+        val removeBinding = bindRow(absentItem, removeTemp)
+        assertEquals(activity.getString(R.string.sync_recovery_remove_temporary),
+            removeBinding.cleanupButton.text.toString())
+        assertTrue(removeBinding.cleanupDescriptionText.text.contains("remove the reviewed"))
+    }
+
+    @Test fun compactConfirmationShowsEffectAndDetailsLeavesItOpen() {
+        val digest = "d".repeat(64)
+        val expected = SyncEntry(false, 24, "verified")
+        val item = displayItem(expectedSource = expected, expectedSourceSha256 = digest)
+        val stagePath = item.stageRelativePath!!
+        val comparison = comparison(item, listOf(
+            SyncRecoveryVersion(SyncRecoveryRole.TARGET, SyncSide.RIGHT,
+                item.targetRelativePath!!, SyncEntry(false, 6, "old"), "old"),
+            SyncRecoveryVersion(SyncRecoveryRole.STAGE, SyncSide.RIGHT, stagePath, expected, digest)
+        )).copy(availableActions = setOf(SyncRecoveryAction.CONTINUE),
+            removedArtifactRoles = mapOf(SyncRecoveryAction.CONTINUE to setOf(SyncRecoveryRole.STAGE)))
+        val confirm = SyncRecoveryFragment::class.java.getDeclaredMethod(
+            "confirmAction", SyncRecoveryItem::class.java, SyncRecoveryComparison::class.java,
+            SyncRecoveryAction::class.java
+        ).apply { isAccessible = true }
+
+        confirm.invoke(fragment, item, comparison, SyncRecoveryAction.CONTINUE)
+        val confirmation = ShadowDialog.getLatestDialog() as AlertDialog
+        val compactMessage = confirmation.findViewById<TextView>(android.R.id.message)?.text.toString()
+
+        assertTrue(compactMessage.contains("track! song.flac"))
+        assertTrue(compactMessage.contains(activity.getString(R.string.sync_recovery_finish_copy)))
+        assertFalse(compactMessage.contains(stagePath))
+        assertFalse(compactMessage.contains(digest))
+        assertTrue(compactMessage.contains(android.text.format.Formatter.formatFileSize(activity, expected.size)))
+
+        confirmation.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val details = ShadowDialog.getLatestDialog() as AlertDialog
+        val fullMessage = details.findViewById<TextView>(android.R.id.message)?.text.toString()
+        assertNotSame(confirmation, details)
+        assertTrue(confirmation.isShowing)
+        assertTrue(fullMessage.contains(stagePath))
+        assertTrue(fullMessage.contains(digest))
+        assertEquals(activity.getString(android.R.string.ok), details.getButton(AlertDialog.BUTTON_POSITIVE).text)
+        details.dismiss()
+        confirmation.dismiss()
+    }
+
     @Suppress("UNCHECKED_CAST")
     @Test fun failedApplyKeepsOriginalErrorWhileReloadFailureIsReportedSeparately() {
         val model = SyncRecoveryViewModel()
@@ -283,6 +576,47 @@ class SyncRecoveryPresentationTest {
             availableActions = emptySet()
         )
 
+    private fun displayItem(
+        id: String = "display-row",
+        kind: SyncRecoveryKind = SyncRecoveryKind.COPY,
+        targetPath: String = "folder/track! song.flac",
+        cleanupPath: String? = null,
+        cleanupCapturePath: String? = null,
+        backupPath: String? = null,
+        expectedSource: SyncEntry? = null,
+        expectedSourceSha256: String? = null
+    ): SyncRecoveryItem {
+        val stagePath = cleanupPath ?: "folder/.materialfiles-sync-$id.stage"
+        val journal = SyncRecoveryJournal(
+            id = id,
+            kind = kind,
+            side = SyncSide.RIGHT,
+            relativePath = targetPath,
+            sourceSide = SyncSide.LEFT,
+            sourceRelativePath = "source/song.flac",
+            sourceRootUri = "file:///left",
+            targetRootUri = "file:///right",
+            stageRelativePath = stagePath,
+            backupRelativePath = backupPath,
+            expectedSource = expectedSource,
+            expectedSourceSha256 = expectedSourceSha256,
+            cleanupRelativePath = cleanupPath,
+            cleanupCaptureRelativePath = cleanupCapturePath ?: cleanupPath?.let {
+                "folder/.materialfiles-sync-$id.capture"
+            }
+        )
+        return SyncRecoveryItem(
+            id = id,
+            side = SyncSide.RIGHT,
+            parentRelativePath = "folder",
+            targetRelativePath = targetPath,
+            stageRelativePath = stagePath,
+            backupRelativePath = backupPath,
+            journal = journal,
+            candidateTargetPaths = emptyList()
+        )
+    }
+
     private fun present(
         role: SyncRecoveryRole,
         path: String,
@@ -302,6 +636,32 @@ class SyncRecoveryPresentationTest {
         SyncRecoveryFragment::class.java.getDeclaredField("_binding")
             .apply { isAccessible = true }.set(fragment, binding)
     }
+
+    private fun bindRow(
+        item: SyncRecoveryItem,
+        comparison: SyncRecoveryComparison?,
+        busy: Boolean = false,
+        binding: SyncRecoveryItemBinding = SyncRecoveryItemBinding.inflate(activity.layoutInflater)
+    ): SyncRecoveryItemBinding {
+        val row = SyncRecoveryRowState(
+            item = item,
+            targetRelativePath = comparison?.targetRelativePath ?: item.targetRelativePath,
+            legacyTargetRequest = item.targetRelativePath,
+            comparison = comparison
+        )
+        SyncRecoveryFragment::class.java.getDeclaredMethod(
+            "bindRow", SyncRecoveryItemBinding::class.java, SyncRecoveryRowState::class.java,
+            Boolean::class.javaPrimitiveType
+        ).apply { isAccessible = true }.invoke(fragment, binding, row, busy)
+        return binding
+    }
+
+    private fun LinearLayout.childrenText(): String = (0 until childCount).joinToString("\n") {
+        (getChildAt(it) as? TextView)?.text?.toString().orEmpty()
+    }
+
+    private fun LinearLayout.childrenButtons(): List<MaterialButton> =
+        (0 until childCount).mapNotNull { getChildAt(it) as? MaterialButton }
 
     private fun assertCleanupState(rendered: String, path: String, statusResource: Int) {
         val heading = activity.getString(

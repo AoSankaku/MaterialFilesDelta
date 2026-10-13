@@ -176,7 +176,7 @@ class SyncConflictUiTest {
                 layout(activity.window.decorView)
                 recoveryRows.childCount == 1 &&
                     descendants(recoveryRows).filterIsInstance<TextView>().any {
-                        it.text.contains(activity.getString(R.string.sync_recovery_not_compared))
+                        it.text.contains(activity.getString(R.string.sync_recovery_compact_not_compared))
                     }
             }, failureDescription = {
                 val status = activity.findViewById<TextView>(R.id.statusText)?.text
@@ -191,6 +191,9 @@ class SyncConflictUiTest {
                 it.id == R.id.compareButton
             }
             compare.performClick()
+            descendants(recoveryRows).filterIsInstance<MaterialButton>().first {
+                it.id == R.id.detailsButton
+            }.performClick()
             await(condition = {
                 descendants(recoveryRows).filterIsInstance<TextView>().any {
                     it.text.contains(digest("legacy staged text"))
@@ -486,6 +489,9 @@ class SyncConflictUiTest {
             descendants(rows).filterIsInstance<MaterialButton>().first {
                 it.id == R.id.compareButton
             }.performClick()
+            descendants(rows).filterIsInstance<MaterialButton>().first {
+                it.id == R.id.detailsButton
+            }.performClick()
             await(condition = {
                 descendants(rows).filterIsInstance<TextView>().any { it.text.contains(digest("legacy stage")) } &&
                     activity.findViewById<TextView>(R.id.statusText)?.text ==
@@ -607,9 +613,14 @@ class SyncConflictUiTest {
             SyncRecoveryComparison::class.java, SyncRecoveryAction::class.java
         ).apply { isAccessible = true }
         method.invoke(fragment, item, comparison, action)
-        val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
-        val message = dialog.findViewById<TextView>(android.R.id.message)?.text?.toString().orEmpty()
-        dialog.dismiss()
+        val confirmation = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+        confirmation.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        val details = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+        assertNotSame(confirmation, details)
+        val message = details.findViewById<TextView>(android.R.id.message)?.text?.toString().orEmpty()
+        details.dismiss()
+        confirmation.dismiss()
         return message
     }
 

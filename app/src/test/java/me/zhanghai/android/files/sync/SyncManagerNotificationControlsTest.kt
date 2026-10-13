@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.security.MessageDigest
 import java8.nio.file.spi.FileSystemProvider
+import java.io.IOException
 import me.zhanghai.android.files.app.RecoveryStore
 import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.R
@@ -27,6 +28,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -399,6 +401,56 @@ class SyncManagerNotificationControlsTest {
         }
     }
 
+    @Test fun waitingRecoveryDoesNotRestartWhileStoppedAndLoadsOnceWhenStartedAgain() {
+        val serviceShadow = shadowOf(application)
+        while (serviceShadow.nextStartedService != null) Unit
+        val ownerResult = CompletableFuture<List<SyncRecoveryItem>>()
+        Thread {
+            try {
+                ownerResult.complete(runBlocking { SyncManager.getRecoveryItems(task.id) })
+            } catch (throwable: Throwable) {
+                ownerResult.completeExceptionally(throwable)
+            }
+        }.apply { isDaemon = true; start() }
+        val ownerIntent = awaitStartedRecoveryIntent()
+        val ownerToken = requireNotNull(ownerIntent.getStringExtra(SyncForegroundService.EXTRA_RECOVERY_TOKEN))
+        val controller = org.robolectric.Robolectric.buildActivity(
+            SyncRecoveryActivity::class.java,
+            SyncRecoveryActivity.createIntent(application, task.id)
+        ).setup().visible()
+        var retryToken: String? = null
+        try {
+            val activity = controller.get()
+            awaitCondition {
+                activity.findViewById<android.widget.TextView>(R.id.statusText)?.text ==
+                    application.getString(R.string.sync_recovery_waiting)
+            }
+
+            controller.pause().stop()
+            assertTrue(SyncManager.failRecoveryRequest(ownerToken, IOException("release test owner")))
+            try {
+                ownerResult.get(5, TimeUnit.SECONDS)
+                throw AssertionError("The test owner should have been failed before service acceptance")
+            } catch (_: ExecutionException) {
+            }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull("A stopped recovery screen must not start another foreground request",
+                serviceShadow.nextStartedService)
+
+            controller.start().resume().visible()
+            val retryIntent = awaitStartedRecoveryIntent()
+            retryToken = requireNotNull(retryIntent.getStringExtra(SyncForegroundService.EXTRA_RECOVERY_TOKEN))
+            assertEquals(SyncForegroundService.ACTION_RECOVERY, retryIntent.action)
+            assertNotEquals(ownerToken, retryToken)
+            assertNull("Waiting collectors should trigger only one foreground reload",
+                serviceShadow.nextStartedService)
+        } finally {
+            retryToken?.let { SyncManager.failRecoveryRequest(it, IOException("release retry")) }
+            if (!ownerResult.isDone) SyncManager.failRecoveryRequest(ownerToken, IOException("release owner"))
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun cancellingStartedReadInterruptsItsWorkerAndKeepsRecoveryRequired() {
         SyncDavTestServer().use { dav ->
             updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
@@ -445,6 +497,15 @@ class SyncManagerNotificationControlsTest {
             intent = shadow.nextStartedService
         }
         return intent ?: throw AssertionError("Recovery did not request its foreground service")
+    }
+
+    private fun awaitCondition(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition() && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertTrue("Expected recovery UI state was not reached", condition())
     }
 
     private fun <T> runRecoveryBlocking(block: suspend () -> T): T {

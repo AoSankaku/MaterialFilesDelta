@@ -4,7 +4,7 @@
     <string name="sync_progress_channel">Folder sync progress</string>
     <string name="sync_attention_channel">Folder sync warnings</string>
     <string name="sync_notification_scanning">Checking both folders…</string>
-    <string name="sync_notification_recovering">Protecting recovery file operations…</string>
+    <string name="sync_notification_recovering">Recovering sync files…</string>
     <string name="sync_unavailable">Sync is unavailable.</string>
     <string name="sync_recovery_service_unavailable">Could not start protected recovery.</string>
     <string name="sync_notification_pausing">Pausing sync…</string>

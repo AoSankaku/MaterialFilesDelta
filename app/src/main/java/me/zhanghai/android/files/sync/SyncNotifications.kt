@@ -76,6 +76,7 @@ internal object SyncNotifications {
         val title = SyncManager.records.value.firstOrNull { it.task.id == taskId }?.task?.name
             ?: context.getString(R.string.sync_recovery_title)
         val intent = SyncRecoveryActivity.createIntent(context, taskId)
+            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .setData(Uri.Builder().scheme("materialfiles-sync").authority("recovery")
                 .appendPath(taskId).build())
         val contentIntent = PendingIntent.getActivity(context, 0, intent,

@@ -44,6 +44,9 @@ internal class SyncRecoveryStopSignal {
     }
 }
 
+internal class SyncRecoveryBusyException(val taskId: String) :
+    IllegalStateException("Sync task is busy")
+
 internal class SyncRecoveryMutationCallbacks(
     private val cancellationCheck: () -> Unit,
     private val progressCallback: (SyncStatus, Int, Int, Long, Long) -> Unit,
@@ -73,6 +76,8 @@ object SyncManager {
     private val recoveryRequests = mutableMapOf<String, RecoveryRequest>()
     private val mutableRecords = MutableStateFlow<List<SyncRecord>>(emptyList())
     val records: StateFlow<List<SyncRecord>> = mutableRecords
+    private val mutableBusyTaskIds = MutableStateFlow<Set<String>>(emptySet())
+    val busyTaskIds: StateFlow<Set<String>> = mutableBusyTaskIds
     private val mutableSettings = MutableStateFlow(SyncSettings())
     val settings: StateFlow<SyncSettings> = mutableSettings
     private var initialized = false
@@ -378,15 +383,17 @@ object SyncManager {
         synchronized(lock) {
             try {
                 check(initialized && !StartupRecovery.shouldRecover) { "Sync is unavailable" }
-                check(id !in runs && id !in recoveryTasks) { "Sync task is busy" }
+                if (id in runs || id in recoveryTasks) throw SyncRecoveryBusyException(id)
                 val record = currentRecordLocked(id) ?: throw IOException("Sync task is unavailable")
                 val owner = Any()
                 recoveryTasks += id
                 recoveryTaskOwners[id] = owner
+                publishBusyTaskIdsLocked()
                 fun releaseReservation() {
                     if (recoveryTaskOwners[id] === owner) {
                         recoveryTaskOwners.remove(id)
                         recoveryTasks -= id
+                        publishBusyTaskIdsLocked()
                     }
                 }
                 val token = UUID.randomUUID().toString()
@@ -710,6 +717,7 @@ object SyncManager {
             }
             val run = Run(id, manual)
             runs[id] = run
+            publishBusyTaskIdsLocked()
             if (resolution != null) repository.clearDigestCache(id)
             SyncNotifications.clearPaused(application, id)
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,
@@ -977,6 +985,7 @@ object SyncManager {
             synchronized(lock) {
                 run.runnerThread = null
                 runs.remove(run.id)
+                publishBusyTaskIdsLocked()
                 finishRunLogLocked(run)
                 SyncNotifications.attention(application, records.value.find { it.task.id == run.id }, allowResume = true)
                 // Serialize retirement with callbacks: an old watch must not interrupt the next run.
@@ -995,6 +1004,9 @@ object SyncManager {
     private fun mutateLocked(id: String, transform: (SyncRecord) -> SyncRecord) {
         repository.list().find { it.task.id == id }?.let { repository.update(transform(it)) }
         publishLocked()
+    }
+    private fun publishBusyTaskIdsLocked() {
+        mutableBusyTaskIds.value = (runs.keys + recoveryTasks).toSet()
     }
     private fun publishLocked() { mutableRecords.value = repository.list() }
     private fun publishSettingsLocked() {

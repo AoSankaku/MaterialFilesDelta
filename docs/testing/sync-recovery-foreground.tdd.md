@@ -68,6 +68,39 @@ follow-up tests: returning to an existing recovery screen, waiting when another
 screen owns the task, and switching back to a remaining manual-sync notification.
 Those are addressed after this core GREEN checkpoint, before APK delivery.
 
+## Notification and waiting follow-up
+
+- Core GREEN checkpoint: `031a71f6`.
+- Follow-up RED checkpoint: `3cc06842`,
+  `Test: Reproduce recovery notification and busy-state regressions`.
+- Five compiled runtime assertions failed as expected: missing notification reuse
+  flags, unchanged Activity Intent, unchanged fragment for a different task,
+  active-owner waiting classified as a read failure, and a retired recovery
+  notification remaining while a manual ticket was still active.
+  Log: `build/task-verification/recovery-reuse-red-4.log`.
+- The follow-up run passed 6 tests: both Activity routing cases, notification
+  reuse flags, busy-state classification, immediate manual-notification redraw,
+  and an Activity lifecycle case. That lifecycle case proves retiring the owner
+  while the screen is STOPPED starts no new service; re-entry starts exactly one.
+  Log: `build/task-verification/recovery-reuse-green-3.log`.
+- An additional targeted UI regression run passed 10 cases. Its one outdated
+  assertion expected two exception objects because the old UI automatically
+  reloaded after a failed apply. The corrected test now checks preservation of
+  the original exception with no redundant reload, and passed when rerun alone.
+  Logs: `build/task-verification/recovery-core-regressions.log` and
+  `build/task-verification/recovery-apply-failure-green.log`.
+
+The notification brings an existing recovery Activity forward. A same-task
+Intent preserves its fragment and ViewModel; a different task replaces the
+fragment. Busy-state snapshots include both normal sync and recovery reservations
+and are updated after release. Only a STARTED recovery view observes those
+snapshots to initiate its pending read. Duplicate collectors are constrained by
+the ViewModel's existing in-progress guard.
+
+Independent review confirmed these routing and redraw fixes. It also identified
+a shared lock-helper startup rollback defect, which is verified and repaired
+separately before final delivery.
+
 ## Android contract and limits
 
 The implementation follows Android's recommendation to hold a needed wake lock
@@ -82,5 +115,6 @@ not keep the display lit or request a battery-optimization exemption.
 
 These protections do not guarantee network availability or override all device
 and VPN power policies. The original phone's sleep/network sequence has not been
-reproduced. Targeted tests establish the service and ownership behavior;
+reproduced. Lifecycle and lock checks use Robolectric, not the phone's real power
+policy. Targeted tests establish the service and ownership behavior;
 no line or branch coverage percentage is claimed.

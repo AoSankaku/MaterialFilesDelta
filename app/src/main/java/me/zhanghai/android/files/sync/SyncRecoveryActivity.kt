@@ -30,6 +30,23 @@ class SyncRecoveryActivity : AppActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isRecoveryRedirected) return
+        val oldTaskId = getIntent().getStringExtra(SyncTaskActivity.EXTRA_TASK_ID)
+        setIntent(intent)
+        val taskId = intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID)
+        if (taskId == null) {
+            finish()
+            return
+        }
+        if (taskId == oldTaskId) return
+        title = getString(R.string.sync_recovery_title)
+        supportFragmentManager.commit {
+            replace(R.id.syncTaskContent, SyncRecoveryFragment.newInstance(taskId))
+        }
+    }
+
     companion object {
         fun createIntent(context: Context, taskId: String): Intent =
             Intent(context, SyncRecoveryActivity::class.java)

@@ -66,16 +66,7 @@ class SyncForegroundService : Service() {
             wakeWifiLock = WakeWifiLock("FolderSync").apply { isAcquired = true }
             scope.launch {
                 SyncManager.records.collect { records ->
-                    val recoveryId = requests.recoveryTaskIds().firstOrNull()
-                    if (recoveryId != null) {
-                        showRecoveryForeground(recoveryId)
-                    } else {
-                        val requestedIds = requests.taskIds()
-                        val requested = records.filter { it.task.id in requestedIds }
-                        showForeground(requested.firstOrNull {
-                            it.status in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)
-                        } ?: requested.firstOrNull { it.status == SyncStatus.PAUSED && it.detail == "pausing" })
-                    }
+                    refreshForeground(records)
                 }
             }
         } catch (throwable: Throwable) {
@@ -149,10 +140,24 @@ class SyncForegroundService : Service() {
     }
 
     private fun finishRequest(ticket: Long, startId: Int? = null) {
-        if (requests.remove(ticket) && requests.isEmpty) {
-            stopSelfResult(startId ?: latestStartId)
-        } else if (requests.isEmpty) {
+        val removed = requests.remove(ticket)
+        if (requests.isEmpty) {
             stopIfEmpty(startId ?: latestStartId)
+        } else if (removed) {
+            refreshForeground()
+        }
+    }
+
+    private fun refreshForeground(records: List<SyncRecord> = SyncManager.records.value) {
+        val recoveryId = requests.recoveryTaskIds().firstOrNull()
+        if (recoveryId != null) {
+            showRecoveryForeground(recoveryId)
+        } else {
+            val requestedIds = requests.taskIds()
+            val requested = records.filter { it.task.id in requestedIds }
+            showForeground(requested.firstOrNull {
+                it.status in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)
+            } ?: requested.firstOrNull { it.status == SyncStatus.PAUSED && it.detail == "pausing" })
         }
     }
 

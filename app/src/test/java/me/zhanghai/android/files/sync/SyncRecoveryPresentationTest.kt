@@ -532,7 +532,7 @@ class SyncRecoveryPresentationTest {
     }
 
     @Suppress("UNCHECKED_CAST")
-    @Test fun failedApplyKeepsOriginalErrorWhileReloadFailureIsReportedSeparately() {
+    @Test fun failedApplyKeepsItsOriginalErrorWithoutStartingARedundantReload() {
         val model = SyncRecoveryViewModel()
         val item = SyncRecoveryItem(
             id = "apply-failure",
@@ -577,7 +577,7 @@ class SyncRecoveryPresentationTest {
             assertEquals("Sync is unavailable", state.noticeFailure?.message)
             assertTrue(state.failure is IllegalStateException)
             assertEquals("Sync is unavailable", state.failure?.message)
-            assertNotSame(state.noticeFailure, state.failure)
+            assertSame(state.noticeFailure, state.failure)
 
             model.consumeNotice()
             assertNull(model.state.value.notice)

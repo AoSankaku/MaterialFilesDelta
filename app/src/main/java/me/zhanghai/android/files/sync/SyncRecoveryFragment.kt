@@ -99,7 +99,21 @@ class SyncRecoveryFragment : Fragment() {
         model.load(taskId)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                launch { model.state.collect(::render) }
+                launch {
+                    model.state.collect { state ->
+                        render(state)
+                        if (state.waitingForRecovery && taskId !in SyncManager.busyTaskIds.value) {
+                            model.load(taskId, force = true)
+                        }
+                    }
+                }
+                launch {
+                    SyncManager.busyTaskIds.collect { busyTaskIds ->
+                        if (model.state.value.waitingForRecovery && taskId !in busyTaskIds) {
+                            model.load(taskId, force = true)
+                        }
+                    }
+                }
                 launch { SyncManager.records.collect { render(model.state.value) } }
             }
         }
@@ -123,6 +137,7 @@ class SyncRecoveryFragment : Fragment() {
         binding.loadingProgress.isVisible = state.loading || state.busyItemId != null || previewBusy
         binding.statusText.setText(when {
             previewBusy -> R.string.sync_recovery_preview_loading
+            state.waitingForRecovery -> R.string.sync_recovery_waiting
             state.loading && state.comparing ->
                 R.string.sync_recovery_comparing
             state.loading -> R.string.sync_recovery_loading
@@ -151,8 +166,10 @@ class SyncRecoveryFragment : Fragment() {
             (!state.inventoryComplete && !state.loading && state.busyItemId == null)
         binding.reloadButton.isEnabled = !busy
         binding.reloadButton.setOnClickListener { model.load(taskId, force = true) }
-        binding.cancelReadButton.isVisible = state.loading && state.busyItemId == null && !previewBusy
-        binding.cancelReadButton.isEnabled = state.loading && state.busyItemId == null
+        binding.cancelReadButton.isVisible = state.loading && !state.waitingForRecovery &&
+            state.busyItemId == null && !previewBusy
+        binding.cancelReadButton.isEnabled = state.loading && !state.waitingForRecovery &&
+            state.busyItemId == null
         if (state.notice != null && state.notice != lastNotice) {
             when (state.notice) {
                 SyncRecoveryNotice.APPLIED -> showToast(R.string.sync_recovery_applied)

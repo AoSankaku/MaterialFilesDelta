@@ -27,6 +27,7 @@ internal data class SyncRecoveryRowState(
 
 internal data class SyncRecoveryUiState(
     val loading: Boolean = false,
+    val waitingForRecovery: Boolean = false,
     val busyItemId: String? = null,
     val rows: List<SyncRecoveryRowState> = emptyList(),
     val failed: Boolean = false,
@@ -56,12 +57,13 @@ internal class SyncRecoveryViewModel : ViewModel() {
         noticeFailureOnComplete: Throwable? = null
     ) {
         val old = mutableState.value
-        if (old.loading || old.busyItemId != null || (loaded && !force)) return
+        if ((old.loading && !old.waitingForRecovery) || old.busyItemId != null || (loaded && !force)) return
         val generation = readGeneration.incrementAndGet()
         val previousRows = old.rows
         loaded = false
         mutableState.value = old.copy(
             loading = true,
+            waitingForRecovery = false,
             rows = emptyList(),
             failed = false,
             cancelled = false,
@@ -102,11 +104,29 @@ internal class SyncRecoveryViewModel : ViewModel() {
                     )
                 }
                 if (readGeneration.get() == generation) loaded = true
+            } catch (exception: SyncRecoveryBusyException) {
+                pendingItems.getAndSet(null)?.let { mergeDiscovered(generation, it, previousRows) }
+                mutableState.update { current ->
+                    if (readGeneration.get() != generation) current else current.copy(
+                        loading = true,
+                        waitingForRecovery = true,
+                        rows = previousRows.map { it.copy(comparison = null, compareFailed = false) },
+                        failed = false,
+                        cancelled = false,
+                        comparing = false,
+                        inventoryComplete = false,
+                        progress = SyncRecoveryProgress(SyncRecoveryStage.WAITING),
+                        failure = null,
+                        notice = null,
+                        noticeFailure = noticeFailureOnComplete
+                    )
+                }
             } catch (exception: CancellationException) {
                 pendingItems.getAndSet(null)?.let { mergeDiscovered(generation, it, previousRows) }
                 mutableState.update {
                     if (readGeneration.get() != generation) it else it.copy(
                             loading = false,
+                            waitingForRecovery = false,
                             cancelled = true,
                             inventoryComplete = false,
                             notice = noticeOnComplete,
@@ -119,6 +139,7 @@ internal class SyncRecoveryViewModel : ViewModel() {
                 mutableState.update {
                     if (readGeneration.get() != generation) it else it.copy(
                             loading = false,
+                            waitingForRecovery = false,
                             failed = true,
                             inventoryComplete = false,
                             failure = exception,
@@ -167,6 +188,7 @@ internal class SyncRecoveryViewModel : ViewModel() {
         val generation = readGeneration.incrementAndGet()
         mutableState.value = current.copy(
             loading = true,
+            waitingForRecovery = false,
             failed = false,
             cancelled = false,
             comparing = true,
@@ -192,6 +214,7 @@ internal class SyncRecoveryViewModel : ViewModel() {
                 mutableState.update { latest ->
                     if (readGeneration.get() != generation) latest else latest.copy(
                         loading = false,
+                        waitingForRecovery = false,
                         comparing = false,
                         progress = null,
                         failure = null,
@@ -208,14 +231,28 @@ internal class SyncRecoveryViewModel : ViewModel() {
             } catch (exception: CancellationException) {
                 mutableState.update {
                     if (readGeneration.get() != generation) it else it.copy(
-                        loading = false, cancelled = true, comparing = true
+                        loading = false, waitingForRecovery = false, cancelled = true, comparing = true
                     )
                 }
                 throw exception
+            } catch (exception: SyncRecoveryBusyException) {
+                mutableState.update { latest ->
+                    if (readGeneration.get() != generation) latest else latest.copy(
+                        loading = true,
+                        waitingForRecovery = true,
+                        failed = false,
+                        cancelled = false,
+                        comparing = false,
+                        inventoryComplete = false,
+                        progress = SyncRecoveryProgress(SyncRecoveryStage.WAITING),
+                        failure = null
+                    )
+                }
             } catch (exception: Exception) {
                 mutableState.update { latest ->
                     if (readGeneration.get() != generation) latest else latest.copy(
                         loading = false,
+                        waitingForRecovery = false,
                         failed = true,
                         comparing = true,
                         failure = exception,
@@ -248,12 +285,14 @@ internal class SyncRecoveryViewModel : ViewModel() {
         val comparison = row.comparison ?: return
         if (action !in comparison.availableActions) return
         mutableState.value = current.copy(
+            waitingForRecovery = false,
             busyItemId = itemId, notice = null, noticeFailure = null, failure = null
         )
         viewModelScope.launch {
             var noticeFailure: Throwable? = null
+            var waitingForOwner = false
             val finalItems = AtomicReference<List<SyncRecoveryItem>?>(null)
-            val notice = try {
+            val notice: SyncRecoveryNotice? = try {
                 withContext(Dispatchers.IO) {
                     SyncManager.applyRecovery(taskId, comparison, action,
                         onItems = { finalItems.set(it) })
@@ -263,8 +302,31 @@ internal class SyncRecoveryViewModel : ViewModel() {
                 // The manager deliberately lets a started recovery mutation finish safely.
                 throw exception
             } catch (exception: Exception) {
-                noticeFailure = exception
-                SyncRecoveryNotice.FAILED
+                if (exception is SyncRecoveryBusyException) {
+                    waitingForOwner = true
+                    null
+                } else {
+                    noticeFailure = exception
+                    SyncRecoveryNotice.FAILED
+                }
+            }
+            if (waitingForOwner) {
+                mutableState.update { latest -> latest.copy(
+                    loading = true,
+                    waitingForRecovery = true,
+                    busyItemId = null,
+                    rows = latest.rows.map { it.copy(comparison = null, compareFailed = false) },
+                    failed = false,
+                    cancelled = false,
+                    comparing = false,
+                    inventoryComplete = false,
+                    progress = SyncRecoveryProgress(SyncRecoveryStage.WAITING),
+                    failure = null,
+                    notice = null,
+                    noticeFailure = null
+                ) }
+                loaded = false
+                return@launch
             }
             val items = finalItems.get()
             mutableState.update { latest ->
@@ -272,6 +334,7 @@ internal class SyncRecoveryViewModel : ViewModel() {
                     else latest.rows.map { it.copy(comparison = null, compareFailed = false) }
                 latest.copy(
                     loading = false,
+                    waitingForRecovery = false,
                     busyItemId = null,
                     rows = rows,
                     failed = items == null && notice == SyncRecoveryNotice.FAILED,

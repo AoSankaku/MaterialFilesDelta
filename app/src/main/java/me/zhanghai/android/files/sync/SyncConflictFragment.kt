@@ -116,6 +116,9 @@ class SyncConflictFragment : Fragment() {
         val current = SyncManager.records.value.firstOrNull { it.task.id == taskId }
         val running = current?.status in setOf(SyncStatus.SCANNING, SyncStatus.SYNCING)
         val available = presentation != null && selection != null && model.isCurrent(taskId)
+        if (available && !model.loading && !model.failed) {
+            SyncManager.dismissConflictNotification(taskId, presentation!!.comparison.originalPlanFingerprint)
+        }
         binding.unavailableText.isVisible = !model.loading && !available
         binding.unavailableText.setText(when {
             model.failed -> R.string.sync_resolution_load_failed

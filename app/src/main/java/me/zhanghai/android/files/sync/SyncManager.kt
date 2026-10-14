@@ -572,6 +572,16 @@ object SyncManager {
     /** Returns the captured snapshots for a paused conflict, loading them only when requested. */
     fun comparison(id: String): SyncComparison? = synchronized(lock) { repository.comparison(id) }
 
+    internal fun dismissConflictNotification(id: String, comparisonFingerprint: String) = synchronized(lock) {
+        val record = repository.get(id) ?: return@synchronized
+        if (record.status != SyncStatus.CONFLICT ||
+            (record.pendingResolution?.comparisonFingerprint ?: record.pendingPlanFingerprint) !=
+                comparisonFingerprint) return@synchronized
+        // Keep late terminal notifications dismissed even after the review screen closes.
+        runs[id]?.reviewedConflictFingerprint = comparisonFingerprint
+        SyncNotifications.clearAttention(application, id)
+    }
+
     /** Builds a no-write preview against the persisted comparison. A missing or stale comparison returns null. */
     fun prepareResolution(id: String, resolution: SyncResolution): SyncPlan? = synchronized(lock) {
         val record = repository.get(id) ?: return@synchronized null
@@ -719,6 +729,7 @@ object SyncManager {
             runs[id] = run
             publishBusyTaskIdsLocked()
             if (resolution != null) repository.clearDigestCache(id)
+            SyncNotifications.clearAttention(application, id)
             SyncNotifications.clearPaused(application, id)
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,
                 bytes = 0, totalBytes = 0, detail = "",
@@ -944,7 +955,7 @@ object SyncManager {
                         result.status == SyncStatus.CONFLICT) result.plan.fingerprint else null,
                     conflicts = result.plan.conflicts, pendingResolution = null) }
             }
-            SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
+            notifyRunAttention(run)
         } catch (_: InterruptedIOException) {
             synchronized(lock) {
                 recoveryRequired = recoveryRequired || repository.hasRecoveryJournals(run.id)
@@ -962,7 +973,7 @@ object SyncManager {
                     estimatedRemainingMillis = null,
                     lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis) }
             }
-            if (recoveryRequired) SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
+            if (recoveryRequired) notifyRunAttention(run)
         } catch (exception: Exception) {
             synchronized(lock) {
                 recoveryRequired = recoveryRequired || repository.hasRecoveryJournals(run.id)
@@ -978,7 +989,7 @@ object SyncManager {
                     estimatedRemainingMillis = null,
                     detail = if (recoveryRequired) "recovery_required" else "io_error") }
             }
-            SyncNotifications.attention(application, records.value.find { it.task.id == run.id })
+            notifyRunAttention(run)
         } finally {
             networkWatch?.let { runCatching { it.close() } }
             SyncNotifications.clearProgress(application, run.id)
@@ -987,11 +998,22 @@ object SyncManager {
                 runs.remove(run.id)
                 publishBusyTaskIdsLocked()
                 finishRunLogLocked(run)
-                SyncNotifications.attention(application, records.value.find { it.task.id == run.id }, allowResume = true)
+                notifyRunAttention(run, allowResume = true)
                 // Serialize retirement with callbacks: an old watch must not interrupt the next run.
                 Thread.interrupted()
             }
             handler.post(onFinished)
+        }
+    }
+
+    private fun notifyRunAttention(run: Run, allowResume: Boolean = false) = synchronized(lock) {
+        val record = repository.get(run.id) ?: return@synchronized
+        val comparisonFingerprint = record.pendingResolution?.comparisonFingerprint ?: record.pendingPlanFingerprint
+        if (record.status == SyncStatus.CONFLICT && run.reviewedConflictFingerprint != null &&
+            run.reviewedConflictFingerprint == comparisonFingerprint) {
+            SyncNotifications.clearAttention(application, run.id)
+        } else {
+            SyncNotifications.attention(application, record, allowResume)
         }
     }
 
@@ -1146,6 +1168,8 @@ object SyncManager {
         var failure: SyncFailureDiagnostic? = null
         var terminalEvent: String? = null
         var terminalReason: String? = null
+        // Read and written only while holding the manager lock.
+        var reviewedConflictFingerprint: String? = null
         var stopReason: String? = null
         private val cancellation = SyncCancellationPolicy()
         val retryAllowed: Boolean get() = cancellation.retryAllowed

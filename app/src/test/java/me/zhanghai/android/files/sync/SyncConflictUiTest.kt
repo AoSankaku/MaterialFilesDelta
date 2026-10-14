@@ -152,24 +152,32 @@ class SyncConflictUiTest {
             }) { controller ->
                 assertTrue("The visible comparison must dismiss its warning immediately",
                     notifications.activeNotifications.isEmpty())
-                val run = runs.getValue(taskId!!)
+                val id = taskId!!
+                val run = runs.getValue(id)
                 val notify = SyncManager.javaClass.getDeclaredMethod("notifyRunAttention", run.javaClass,
                     Boolean::class.javaPrimitiveType!!).apply { isAccessible = true }
                 controller.pause().stop()
                 try {
                     // Exercise both terminal notification calls without an active screen collector.
                     notify.invoke(SyncManager, run, false)
-                    runs.remove(taskId)
+                    runs.remove(id)
                     publishBusy.invoke(SyncManager)
                     notify.invoke(SyncManager, run, true)
                     assertTrue("Final warning was reposted after the review screen stopped",
                         notifications.activeNotifications.isEmpty())
 
+                    val nextRun = run.javaClass.getDeclaredConstructor(String::class.java,
+                        Boolean::class.javaPrimitiveType!!).apply { isAccessible = true }.newInstance(id, true)
+                    notify.invoke(SyncManager, nextRun, true)
+                    assertEquals("A new run must still notify for the same comparison", listOf("sync:$id"),
+                        notifications.activeNotifications.map { it.tag })
+                    notifications.cancelAll()
+
                     val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
-                    val newer = repository.get(taskId!!)!!.copy(pendingPlanFingerprint = "new-comparison")
+                    val newer = repository.get(id)!!.copy(pendingPlanFingerprint = "new-comparison")
                     repository.update(newer)
                     notify.invoke(SyncManager, run, true)
-                    assertEquals("A different comparison must still notify", listOf("sync:$taskId"),
+                    assertEquals("A different comparison must still notify", listOf("sync:$id"),
                         notifications.activeNotifications.map { it.tag })
                 } finally {
                     controller.start().resume()

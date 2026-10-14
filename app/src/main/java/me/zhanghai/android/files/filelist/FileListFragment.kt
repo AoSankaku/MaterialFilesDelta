@@ -574,6 +574,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         }
         viewModel.sortOptionsLiveData.observe(viewLifecycleOwner) { onSortOptionsChanged(it) }
+        Settings.FILE_LIST_NAME_PRIORITY_SYMBOLS.observe(viewLifecycleOwner) {
+            adapter.refreshSort()
+        }
         viewModel.viewSortPathSpecificLiveData.observe(viewLifecycleOwner) {
             onViewSortPathSpecificChanged(it)
         }

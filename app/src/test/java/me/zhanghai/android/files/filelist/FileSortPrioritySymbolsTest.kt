@@ -7,6 +7,11 @@ import java.text.Collator
 import java.util.Locale
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.app.defaultSharedPreferences
 import me.zhanghai.android.files.file.FileItem
@@ -128,6 +133,27 @@ class FileSortPrioritySymbolsTest {
                 FileSortOptions(FileSortOptions.By.SIZE, FileSortOptions.Order.ASCENDING, false)
             )
         )
+    }
+
+    @Test
+    fun refreshingSortAppliesEditedSymbolsToAlreadyLoadedRows() = runBlocking {
+        val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
+        val adapter = FileListAdapter(mock(FileListAdapter.Listener::class.java), scope)
+        try {
+            adapter.sortOptions = nameOptions()
+            val files = listOf(file(".zulu"), file("alpha"))
+            adapter.replaceListAndIsSearching(
+                files, isSearching = false, showHiddenFiles = true
+            ).join()
+            assertEquals(listOf("alpha", ".zulu"), adapter.list.map { it.name })
+
+            setSymbols(".")
+            adapter.refreshSort().join()
+            assertEquals(listOf(".zulu", "alpha"), adapter.list.map { it.name })
+        } finally {
+            adapter.clear()
+            scope.cancel()
+        }
     }
 
     private fun setSymbols(symbols: String) {

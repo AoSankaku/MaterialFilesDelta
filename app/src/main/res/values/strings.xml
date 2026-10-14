@@ -805,6 +805,9 @@
     <string name="settings_file_list_use_storage_names_title">Show storage names</string>
     <string name="settings_file_list_use_storage_names_summary">Show Internal Storage and SD card names in the top heading instead of folder names or IDs.</string>
     <string name="settings_file_name_ellipsize_title">Display long file name</string>
+    <string name="settings_name_priority_symbols_title">Priority symbols for name sorting</string>
+    <string name="settings_name_priority_symbols_message">Enter symbols together (for example, !★_). Names starting with any of them come first in both ascending and descending name order. Folder priority is preserved. Leave empty to use the usual order.</string>
+    <string name="settings_name_priority_symbols_empty">Usual name order</string>
     <string-array name="settings_file_name_ellipsize_entries">
         <item>Ellipsize the beginning</item>
         <item>Ellipsize the middle</item>

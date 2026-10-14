@@ -72,6 +72,11 @@ object Settings {
             ::isFileSortOptions
         )
 
+    val FILE_LIST_NAME_PRIORITY_SYMBOLS: SettingLiveData<String> =
+        StringSettingLiveData(
+            R.string.pref_key_file_list_name_priority_symbols, R.string.pref_default_value_empty
+        )
+
     val CREATE_ARCHIVE_TYPE: SettingLiveData<Int> =
         ResourceIdSettingLiveData(R.string.pref_key_create_archive_type, R.id.zipRadio)
 

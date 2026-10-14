@@ -300,6 +300,8 @@ class FileListAdapter(
         notifyItemRangeChanged(0, itemCount, PAYLOAD_DIRECTORY_CONTENTS_CHANGED)
     }
 
+    fun refreshSort(): Job = submitLatestInput()
+
     fun setDirectoryContentsSharedCacheEnabled(enabled: Boolean) {
         directoryContentsLoader.setSharedCacheEnabled(enabled)
     }

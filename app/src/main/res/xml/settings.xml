@@ -67,6 +67,12 @@
             android:entries="@array/settings_file_name_ellipsize_entries"
             android:entryValues="@array/pref_entry_values_file_name_ellipsize"
             app:useSimpleSummaryProvider="true" />
+
+        <me.zhanghai.android.files.settings.NamePrioritySymbolsPreference
+            android:key="@string/pref_key_file_list_name_priority_symbols"
+            android:title="@string/settings_name_priority_symbols_title"
+            android:dialogMessage="@string/settings_name_priority_symbols_message"
+            android:defaultValue="@string/pref_default_value_empty" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/settings_behavior_title">

@@ -53,6 +53,7 @@ import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveWriter
+import me.zhanghai.android.files.provider.archive.archiver.RarArchiveVolumes
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.ByteString
@@ -179,14 +180,22 @@ private fun FileJob.showToast(text: CharSequence, duration: Int = Toast.LENGTH_S
 
 private fun FileJob.getFileName(path: Path): String = getDisplayFileName(path, service)
 
-private fun FileJob.getTargetFileName(source: Path): Path {
+internal fun getTargetFileName(source: Path): Path {
     if (source.isArchivePath) {
         val archiveFile = source.archiveFile.asByteStringListPath()
         val archiveRoot = archiveFile.createArchiveRootPath()
         if (source == archiveRoot) {
-            return archiveFile.fileSystem.getPath(
-                archiveFile.fileNameByteString!!.asFileName().baseName
-            )
+            val fileName = archiveFile.fileNameByteString!!
+            val baseName = fileName.asFileName().baseName
+            val rarName = RarArchiveVolumes.parseName(fileName.toString())
+            val targetName = if (rarName?.scheme == RarArchiveVolumes.Scheme.PART &&
+                rarName.baseName != "." && rarName.baseName != "..") {
+                // Keep the original filename bytes, including non-UTF-8 names.
+                baseName.substring(0, baseName.lastIndexOf('.'.code.toByte()))
+            } else {
+                baseName
+            }
+            return archiveFile.fileSystem.getPath(targetName)
         }
     }
     return source.fileName

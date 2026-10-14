@@ -744,6 +744,49 @@ class SyncManagerNotificationControlsTest {
         }
     }
 
+    @Test fun acceptedManualRunClearsItsOldWarningBeforeTheWorkerStarts() {
+        SyncDavTestServer().use { dav ->
+            val remoteTask = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString())
+            val notifications = application.getSystemService(NotificationManager::class.java)
+            val other = SyncRecord(task.copy(id = "other"), status = SyncStatus.CONFLICT)
+            for (status in listOf(SyncStatus.CONFLICT, SyncStatus.DELETION_REVIEW, SyncStatus.ERROR)) {
+                notifications.cancelAll()
+                val record = record().copy(task = remoteTask, status = status,
+                    pendingPlanFingerprint = "reviewed-plan")
+                updateRecord(record)
+                SyncNotifications.attention(application, record)
+                SyncNotifications.attention(application, other)
+                assertEquals(2, notifications.activeNotifications.size)
+                val gate = blockSyncExecutor()
+                var future: Future<*>? = null
+                try {
+                    assertTrue(SyncManager.runManual(task.id, "reviewed-plan") {})
+                    future = runFuture(task.id)
+                    assertEquals(SyncStatus.SCANNING, record().status)
+                    assertEquals("Old $status warning remains after restart", listOf("sync:other"),
+                        notifications.activeNotifications.map { it.tag })
+                } finally {
+                    gate.release.countDown()
+                    future?.let(::awaitRunFuture)
+                }
+            }
+        }
+    }
+
+    @Test fun rejectedManualRunKeepsItsReviewWarning() {
+        val notifications = application.getSystemService(NotificationManager::class.java)
+        val review = record().copy(status = SyncStatus.DELETION_REVIEW,
+            pendingPlanFingerprint = "current-plan", pendingDeletes = listOf("RIGHT: old.txt"))
+        updateRecord(review)
+        SyncNotifications.attention(application, review)
+
+        assertFalse(SyncManager.runManual(task.id, null) {})
+        assertFalse(SyncManager.runManual(task.id, "stale-plan") {})
+        assertEquals(review, record())
+        assertEquals(listOf("sync:${task.id}"), notifications.activeNotifications.map { it.tag })
+    }
+
     @Test fun manualRunConflictPersistsComparisonAndPublishesItsReviewFingerprint() {
         SyncDavTestServer().use { dav ->
             File(dav.left, "shared.txt").writeText("left version")

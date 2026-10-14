@@ -3,6 +3,7 @@
 package me.zhanghai.android.files.sync
 
 import android.app.Application
+import android.app.NotificationManager
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import android.view.View
@@ -95,6 +96,76 @@ class SyncConflictUiTest {
             await { org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true }
             assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedService)
             assertEquals(SyncStatus.CONFLICT, SyncManager.records.value.single { it.task.id == activity.intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID) }.status)
+        }
+    }
+
+    @Test fun viewingConflictClearsOnlyItsWarningWithoutApprovingChanges() {
+        val application = RuntimeEnvironment.getApplication()
+        val notifications = application.getSystemService(NotificationManager::class.java)
+        shadowOf(application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val other = SyncRecord(SyncTask("other", "Other task", "file:///other-left",
+            "file:///other-right", SyncMode.TWO_WAY), status = SyncStatus.CONFLICT)
+        exerciseScreen(beforeShow = { record ->
+            SyncNotifications.attention(application, record)
+            SyncNotifications.attention(application, other)
+            assertEquals(2, notifications.activeNotifications.size)
+        }) { controller ->
+            val id = controller.get().intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID)!!
+            assertEquals(listOf("sync:other"), notifications.activeNotifications.map { it.tag })
+            val record = SyncManager.records.value.single { it.task.id == id }
+            assertEquals(SyncStatus.CONFLICT, record.status)
+            assertNotNull(record.pendingPlanFingerprint)
+            assertNull(record.pendingResolution)
+            assertNotNull(SyncManager.comparison(id))
+            assertNull(shadowOf(application).nextStartedService)
+
+            // An old review screen must not dismiss a newer error for this task.
+            val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+            val failed = record.copy(status = SyncStatus.ERROR)
+            repository.update(failed)
+            SyncNotifications.attention(application, failed)
+            SyncManager.refresh()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(setOf("sync:$id", "sync:other"),
+                notifications.activeNotifications.map { it.tag }.toSet())
+        }
+    }
+
+    @Test fun viewingConflictClearsTheFinalWarningAfterItsRunRetires() {
+        val application = RuntimeEnvironment.getApplication()
+        val notifications = application.getSystemService(NotificationManager::class.java)
+        shadowOf(application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        @Suppress("UNCHECKED_CAST")
+        val runs = managerField("runs").get(SyncManager) as MutableMap<String, Any>
+        val publishBusy = SyncManager.javaClass.getDeclaredMethod("publishBusyTaskIdsLocked")
+            .apply { isAccessible = true }
+        var taskId: String? = null
+        try {
+            exerciseScreen(beforeShow = { record ->
+                taskId = record.task.id
+                val runClass = Class.forName("me.zhanghai.android.files.sync.SyncManager\$Run")
+                runs[record.task.id] = runClass.getDeclaredConstructor(String::class.java,
+                    Boolean::class.javaPrimitiveType!!).apply { isAccessible = true }
+                    .newInstance(record.task.id, true)
+                publishBusy.invoke(SyncManager)
+                SyncNotifications.attention(application, record)
+            }) { _ ->
+                assertEquals(listOf("sync:$taskId"), notifications.activeNotifications.map { it.tag })
+                // Retirement publishes availability before it posts the final warning, under one lock.
+                val lock = managerField("lock").get(SyncManager)
+                synchronized(lock) {
+                    runs.remove(taskId)
+                    publishBusy.invoke(SyncManager)
+                    SyncNotifications.attention(application,
+                        SyncManager.records.value.single { it.task.id == taskId })
+                }
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue("Final warning was reposted after the review was shown",
+                    notifications.activeNotifications.isEmpty())
+            }
+        } finally {
+            taskId?.let(runs::remove)
+            publishBusy.invoke(SyncManager)
         }
     }
 
@@ -533,7 +604,8 @@ class SyncConflictUiTest {
         }
     }
 
-    private fun exerciseScreen(fileName: String = "same.txt", test: (ActivityController<SyncConflictActivity>) -> Unit) {
+    private fun exerciseScreen(fileName: String = "same.txt", beforeShow: (SyncRecord) -> Unit = {},
+        test: (ActivityController<SyncConflictActivity>) -> Unit) {
         val application = RuntimeEnvironment.getApplication()
         val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
         val id = UUID.randomUUID().toString()
@@ -548,6 +620,7 @@ class SyncConflictUiTest {
         repository.checkpoint(id, emptyMap(), baseline)
         repository.saveComparison(id, SyncComparison(left, right, baseline, plan.fingerprint, "roots", plan.conflicts))
         SyncManager.refresh()
+        beforeShow(SyncManager.records.value.single { it.task.id == id })
         val controller = Robolectric.buildActivity(SyncConflictActivity::class.java,
             SyncConflictActivity.createIntent(application, id)).setup().visible()
         try {

@@ -131,7 +131,7 @@ class SyncConflictUiTest {
         }
     }
 
-    @Test fun viewingConflictClearsTheFinalWarningAfterItsRunRetires() {
+    @Test fun viewedConflictWarningStaysDismissedAfterTheScreenStopsAndItsRunRetires() {
         val application = RuntimeEnvironment.getApplication()
         val notifications = application.getSystemService(NotificationManager::class.java)
         shadowOf(application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -149,19 +149,31 @@ class SyncConflictUiTest {
                     .newInstance(record.task.id, true)
                 publishBusy.invoke(SyncManager)
                 SyncNotifications.attention(application, record)
-            }) { _ ->
-                assertEquals(listOf("sync:$taskId"), notifications.activeNotifications.map { it.tag })
-                // Retirement publishes availability before it posts the final warning, under one lock.
-                val lock = managerField("lock").get(SyncManager)
-                synchronized(lock) {
+            }) { controller ->
+                assertTrue("The visible comparison must dismiss its warning immediately",
+                    notifications.activeNotifications.isEmpty())
+                val run = runs.getValue(taskId!!)
+                val notify = SyncManager.javaClass.getDeclaredMethod("notifyRunAttention", run.javaClass,
+                    Boolean::class.javaPrimitiveType!!).apply { isAccessible = true }
+                controller.pause().stop()
+                try {
+                    // Exercise both terminal notification calls without an active screen collector.
+                    notify.invoke(SyncManager, run, false)
                     runs.remove(taskId)
                     publishBusy.invoke(SyncManager)
-                    SyncNotifications.attention(application,
-                        SyncManager.records.value.single { it.task.id == taskId })
+                    notify.invoke(SyncManager, run, true)
+                    assertTrue("Final warning was reposted after the review screen stopped",
+                        notifications.activeNotifications.isEmpty())
+
+                    val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+                    val newer = repository.get(taskId!!)!!.copy(pendingPlanFingerprint = "new-comparison")
+                    repository.update(newer)
+                    notify.invoke(SyncManager, run, true)
+                    assertEquals("A different comparison must still notify", listOf("sync:$taskId"),
+                        notifications.activeNotifications.map { it.tag })
+                } finally {
+                    controller.start().resume()
                 }
-                shadowOf(Looper.getMainLooper()).idle()
-                assertTrue("Final warning was reposted after the review was shown",
-                    notifications.activeNotifications.isEmpty())
             }
         } finally {
             taskId?.let(runs::remove)

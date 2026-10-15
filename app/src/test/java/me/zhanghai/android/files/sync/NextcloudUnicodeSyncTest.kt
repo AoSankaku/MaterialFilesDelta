@@ -243,7 +243,7 @@ class NextcloudUnicodeSyncTest {
         }
     }
 
-    @Test fun nextcloudRejectsCanonicalCollisionsInSnapshotAndBaselineWithoutMutation() {
+    @Test fun nextcloudRejectsLiveCanonicalCollisionsButMigratesLegacyBaselineAliasesWithoutMutation() {
         val decomposedName = "ほ\u3099くら.txt"
         val composedName = Normalizer.normalize(decomposedName, Normalizer.Form.NFC)
         SyncDavTestServer().use { spellingPreservingServer ->
@@ -254,6 +254,10 @@ class NextcloudUnicodeSyncTest {
                 val collision = run(spellingPreservingServer, nextcloudServer, SyncMode.ONE_WAY, emptyMap())
 
                 assertEquals(SyncStatus.ERROR, collision.status)
+                assertEquals("ambiguous_unicode_name", collision.failure?.reason)
+                assertEquals(SyncSide.LEFT, collision.failure?.side)
+                assertTrue(collision.failure?.relativePath == decomposedName ||
+                    collision.failure?.relativePath == composedName)
                 assertFalse(nextcloudServer.requests.any { it.method in MUTATING_METHODS })
                 assertEquals(listOf(decomposedName, composedName).toSet(),
                     spellingPreservingServer.left.listFiles()!!.map { it.name }.toSet())
@@ -270,8 +274,55 @@ class NextcloudUnicodeSyncTest {
                 collisionBaseline, null, Callbacks()
             )
 
-            assertEquals(SyncStatus.ERROR, result.status)
+            assertEquals("detail=${result.detail}, failure=${result.failure}", SyncStatus.COMPLETE, result.status)
+            assertTrue(result.plan.operations.isEmpty())
+            assertTrue("Both live folders are empty, so completed history must be empty", result.baseline.isEmpty())
             assertFalse(nextcloudServer.requests.any { it.method in MUTATING_METHODS })
+        }
+    }
+
+    @Test fun conflictingDirectoryAliasesRequireReviewWithExplicitOrImplicitParentHistory() {
+        val decomposedDirectory = "ほ\u3099くら"
+        val composedDirectory = Normalizer.normalize(decomposedDirectory, Normalizer.Form.NFC)
+        for (mode in listOf(SyncMode.ONE_WAY, SyncMode.TWO_WAY)) {
+            for (includeDirectoryRows in listOf(false, true)) {
+                SyncDavTestServer().use { spellingPreservingServer ->
+                    SyncDavTestServer(nextcloudLayout = true, normalizeNfcLookup = true).use { nextcloudServer ->
+                        val leftPath = "$decomposedDirectory/a.txt"
+                        val rightPath = "$composedDirectory/b.txt"
+                        spellingPreservingServer.left.resolve(leftPath).apply {
+                            parentFile!!.mkdirs()
+                            writeText("current left")
+                        }
+                        nextcloudServer.right.resolve(rightPath).apply {
+                            parentFile!!.mkdirs()
+                            writeText("current right")
+                        }
+                        val baseline = linkedMapOf<String, SyncEntry>()
+                        if (includeDirectoryRows) {
+                            baseline[decomposedDirectory] = SyncEntry(directory = true)
+                            baseline[composedDirectory] = SyncEntry(directory = true)
+                        }
+                        baseline["$decomposedDirectory/a.txt"] = entry("previous left")
+                        baseline["$composedDirectory/b.txt"] = entry("previous right")
+
+                        val result = run(spellingPreservingServer, nextcloudServer, mode, baseline)
+
+                        assertEquals(
+                            "mode=$mode, explicitDirectoryRows=$includeDirectoryRows, " +
+                                "detail=${result.detail}, failure=${result.failure}",
+                            SyncStatus.CONFLICT, result.status
+                        )
+                        assertTrue(result.plan.conflicts.isNotEmpty())
+                        assertFalse(spellingPreservingServer.requests.any {
+                            it.method in MUTATING_METHODS
+                        })
+                        assertFalse(nextcloudServer.requests.any { it.method in MUTATING_METHODS })
+                        assertEquals("current left", spellingPreservingServer.left.resolve(leftPath).readText())
+                        assertEquals("current right", nextcloudServer.right.resolve(rightPath).readText())
+                    }
+                }
+            }
         }
     }
 

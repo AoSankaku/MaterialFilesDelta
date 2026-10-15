@@ -12,10 +12,15 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
+import android.text.Editable
+import android.text.Selection
+import android.text.Spannable
+import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import androidx.core.widget.NestedScrollView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.radiobutton.MaterialRadioButton
@@ -39,6 +44,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import java.util.UUID
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
@@ -183,6 +190,116 @@ class SyncConflictUiTest {
             assertSame(incoming, activity.intent)
         } finally {
             controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun taskDetailProgressUpdatePreservesScrolledSelectablePaths() {
+        val id = saveTask("Task with long paths")
+        val repository = taskRepository()
+        val repeatedSegments = List(24) { "long-folder-name" }.joinToString("/")
+        val leftUri = "file:///left/$repeatedSegments"
+        val rightUri = "file:///right/$repeatedSegments"
+        val initial = SyncScanProgress(
+            stage = SyncScanStage.CHECKING,
+            side = SyncSide.LEFT,
+            completedEntries = 2,
+            totalEntries = 24,
+            checkedBytes = 200,
+            totalBytes = 2400
+        )
+        repository.update(repository.get(id)!!.copy(
+            task = repository.get(id)!!.task.copy(leftUri = leftUri, rightUri = rightUri),
+            status = SyncStatus.SCANNING,
+            scanProgress = initial,
+            estimatedRemainingMillis = 60_000
+        ))
+        SyncManager.refresh()
+
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(
+            RuntimeEnvironment.getApplication(), id))
+        try {
+            controller.visible()
+            val activity = controller.get()
+            val decor = activity.window.decorView
+            val density = activity.resources.displayMetrics.density
+            val width = (360 * density).toInt()
+            val height = (480 * density).toInt()
+            decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+            decor.layout(0, 0, width, height)
+            val fragmentView = taskFragment(activity).requireView()
+            val scroll = fragmentView as NestedScrollView
+            scroll.isSmoothScrollingEnabled = false
+            val paths = activity.findViewById<TextView>(R.id.pathsText)
+            val progress = activity.findViewById<TextView>(R.id.progressText)
+            assertTrue("Selectable folder paths should receive focus", paths.requestFocus())
+            val pathText = paths.text as Spannable
+            Selection.setSelection(pathText, pathText.length - 1, pathText.length)
+
+            // Settle selection's own pre-draw scroll request before applying the user's scroll.
+            repeat(4) {
+                decor.viewTreeObserver.dispatchOnPreDraw()
+                shadowOf(Looper.getMainLooper()).idle()
+                ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+                scroll.computeScroll()
+            }
+            val child = scroll.getChildAt(0)
+            scroll.scrollTo(0, (child.measuredHeight - scroll.height).coerceAtLeast(0))
+            repeat(4) {
+                decor.viewTreeObserver.dispatchOnPreDraw()
+                shadowOf(Looper.getMainLooper()).idle()
+                ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+                scroll.computeScroll()
+            }
+            val scrollBefore = scroll.scrollY
+            val selectionBefore = paths.selectionStart to paths.selectionEnd
+            val progressBefore = progress.text.toString()
+            assertTrue("Task detail must have enough content to scroll", scrollBefore > 0)
+            assertTrue("The selected paths should be focused", paths.isFocused)
+
+            var pathTextChanges = 0
+            paths.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    pathTextChanges++
+                }
+                override fun afterTextChanged(s: Editable?) = Unit
+            })
+
+            val current = repository.get(id)!!
+            repository.update(current.copy(
+                completed = 3,
+                total = 24,
+                bytes = 300,
+                totalBytes = 2400,
+                scanProgress = initial.copy(completedEntries = 3, checkedBytes = 300),
+                estimatedRemainingMillis = 120_000
+            ))
+            SyncManager.refresh()
+            await { progress.text.toString() != progressBefore }
+            repeat(4) {
+                decor.viewTreeObserver.dispatchOnPreDraw()
+                shadowOf(Looper.getMainLooper()).idle()
+                ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+                scroll.computeScroll()
+            }
+
+            val selectionAfter = paths.selectionStart to paths.selectionEnd
+            val issues = buildList {
+                if (pathTextChanges != 0) add("static paths text changed $pathTextChanges time(s)")
+                if (selectionAfter != selectionBefore) add("selection $selectionBefore became $selectionAfter")
+                if (!paths.isFocused) add("paths lost focus")
+                if (scroll.scrollY != scrollBefore) add("scrollY $scrollBefore became ${scroll.scrollY}")
+            }
+            assertTrue(
+                "A progress-only redraw must preserve the selected, scrolled folder paths: $issues",
+                issues.isEmpty()
+            )
+            assertNotEquals("The visible progress should still update", progressBefore, progress.text.toString())
+        } finally {
+            controller.pause().stop().destroy()
+            repository.remove(id)
+            SyncManager.refresh()
         }
     }
 

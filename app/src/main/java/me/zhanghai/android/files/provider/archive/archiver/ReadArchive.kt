@@ -240,6 +240,11 @@ class ReadArchive : Closeable {
         val type = PosixFileType.fromMode(stat.stMode)
         val size = stat.stSize
         val declaredSize = size.takeIf { ArchiveEntry.sizeIsSet(entry) && it >= 0 }
+        if (declaredSize != null && declaredSize > ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE) {
+            throw ArchiveException(
+                Archive.ERRNO_FATAL, "Archive entry exceeds the maximum expanded size"
+            )
+        }
         // TODO: There's no way to know if UID/GID is unset or root.
         val owner = PosixUser(
             stat.stUid, getEntryString(
@@ -256,7 +261,7 @@ class ReadArchive : Closeable {
             getEntryString(ArchiveEntry.symlinkUtf8(entry), ArchiveEntry.symlink(entry), charset)
         return Entry(
             name, isEncrypted, lastModifiedTime, lastAccessTime, creationTime, type, size, owner,
-            group, mode, symbolicLinkTarget
+            group, mode, symbolicLinkTarget, declaredSize
         ).also {
             currentEntryGeneration++
             currentEntryName = name
@@ -279,7 +284,24 @@ class ReadArchive : Closeable {
         }
         if (currentEntryDataComplete) return 0
         val initialPosition = buffer.position()
-        Archive.readData(archive, buffer)
+        val originalLimit = buffer.limit()
+        val remainingLimit = ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE - currentEntryBytesRead
+        if (remainingLimit <= 0) {
+            val probe = ByteBuffer.allocateDirect(1)
+            Archive.readData(archive, probe)
+            if (probe.position() > 0) {
+                throw IOException("Archive entry exceeds the maximum expanded size")
+            }
+            currentEntryDataComplete = true
+            return 0
+        }
+        val allowedReadSize = minOf(buffer.remaining().toLong(), remainingLimit).toInt()
+        buffer.limit(initialPosition + allowedReadSize)
+        try {
+            Archive.readData(archive, buffer)
+        } finally {
+            buffer.limit(originalLimit)
+        }
         val bytesReadThisTime = (buffer.position() - initialPosition).toLong()
         val expectedSize = currentEntrySize
         if (expectedSize != null) {
@@ -320,7 +342,8 @@ class ReadArchive : Closeable {
         val owner: PosixUser?,
         val group: PosixGroup?,
         val mode: Set<PosixFileModeBit>,
-        val symbolicLinkTarget: String?
+        val symbolicLinkTarget: String?,
+        val declaredSize: Long? = size.takeIf { it >= 0 }
     ) {
         val isDirectory: Boolean
             get() = type == PosixFileType.DIRECTORY

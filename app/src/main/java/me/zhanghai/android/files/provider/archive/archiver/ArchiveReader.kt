@@ -41,6 +41,7 @@ object ArchiveReader {
         val entries = mutableMapOf<Path, ReadArchive.Entry>()
         val rawEntries = readEntries(file, passwords)
         for (entry in rawEntries) {
+            validateSymbolicLinkTarget(entry)
             var path = rootPath.resolve(entry.name)
             // Normalize an absolute path to prevent path traversal attack.
             if (!path.isAbsolute) {
@@ -49,6 +50,9 @@ object ArchiveReader {
             }
             if (path.nameCount > 0) {
                 path = path.normalize()
+                if (!path.startsWith(rootPath)) {
+                    throw IOException("Archive entry escapes archive root")
+                }
                 if (path.nameCount == 0) {
                     // Don't allow a path to become the root path only after normalization.
                     continue
@@ -74,8 +78,16 @@ object ArchiveReader {
                     tree.getOrPut(path) { mutableListOf() }
                 }
                 tree.getOrPut(parentPath) { mutableListOf() }.add(path)
+                if (entries[parentPath]?.isSymbolicLink == true) {
+                    throw IOException(
+                        "Archive entry $path is nested beneath symbolic link $parentPath"
+                    )
+                }
                 if (entries.containsKey(parentPath)) {
                     break
+                }
+                if (entries.size >= ArchiveLimits.MAX_INDEXED_PATH_COUNT) {
+                    throw IOException("Archive contains too many indexed paths")
                 }
                 entries[parentPath] = createDirectoryEntry(parentPath.toString())
                 path = parentPath
@@ -95,29 +107,52 @@ object ArchiveReader {
     @Throws(IOException::class)
     private fun readEntries(file: Path, passwords: List<String>): List<ReadArchive.Entry> {
         val charset = archiveFileNameCharset
+        if (isIncompleteZip(file)) {
+            return IncompleteZipArchive.readEntries(file.newInputStream(), charset)
+        }
         val (archive, closeable) = openArchive(file, passwords)
         return closeable.use {
-            buildList {
-                while (true) {
-                    this += archive.readEntry(charset) ?: break
-                }
+            val entries = ArrayList<ReadArchive.Entry>()
+            val budget = ArchiveMetadataBudget()
+            while (true) {
+                val entry = archive.readEntry(charset) ?: break
+                budget.accept(entry.name, entry.declaredSize)
+                entries += entry
             }
+            entries
         }
     }
 
     @Throws(IOException::class)
-    fun newInputStream(file: Path, passwords: List<String>, entry: ReadArchive.Entry): InputStream? {
+    internal fun newInputStream(
+        file: Path,
+        passwords: List<String>,
+        entry: ReadArchive.Entry,
+        maxExpandedSize: Long = ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE,
+        expansionBudget: ArchiveExpansionBudget = ArchiveExpansionBudget()
+    ): InputStream? {
+        require(maxExpandedSize in 0..ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE)
         val charset = archiveFileNameCharset
+        if (isIncompleteZip(file)) {
+            return IncompleteZipArchive.newInputStream(
+                file.newInputStream(), charset, entry.name, maxExpandedSize, expansionBudget
+            )
+        }
         val (archive, closeable) = openArchive(file, passwords)
         var successful = false
         return try {
+            val budget = ArchiveMetadataBudget()
             while (true) {
                 val currentEntry = archive.readEntry(charset) ?: break
+                budget.accept(currentEntry.name, currentEntry.declaredSize)
                 if (currentEntry.name != entry.name) {
                     continue
                 }
                 val inputStream = archive.newDataInputStream()
-                val closeableInputStream = CloseableInputStream(inputStream, closeable)
+                val limitedInputStream = ExpandedSizeLimitedInputStream(
+                    inputStream, maxExpandedSize, expansionBudget
+                )
+                val closeableInputStream = CloseableInputStream(limitedInputStream, closeable)
                 successful = true
                 return closeableInputStream
             }
@@ -126,6 +161,27 @@ object ArchiveReader {
             if (!successful) {
                 closeable.close()
             }
+        }
+    }
+
+    private fun isIncompleteZip(file: Path): Boolean {
+        val channel = try {
+            file.newByteChannel()
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (_: IOException) {
+            // Stream-only providers continue to use the existing archive reader.
+            return false
+        }
+        return channel.use(IncompleteZipArchive::isIncomplete)
+    }
+
+    private fun validateSymbolicLinkTarget(entry: ReadArchive.Entry) {
+        if (!entry.isSymbolicLink) return
+        val target = entry.symbolicLinkTarget
+            ?: throw IOException("Archive symbolic link ${entry.name} has no target")
+        if (target.isEmpty() || target.startsWith('/') || target.split('/').any { it == ".." }) {
+            throw IOException("Archive symbolic link ${entry.name} has an unsafe target")
         }
     }
 

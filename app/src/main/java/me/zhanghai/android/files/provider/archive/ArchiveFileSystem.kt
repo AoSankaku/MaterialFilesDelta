@@ -18,6 +18,7 @@ import java8.nio.file.PathMatcher
 import java8.nio.file.WatchService
 import java8.nio.file.attribute.UserPrincipalLookupService
 import java8.nio.file.spi.FileSystemProvider
+import me.zhanghai.android.files.provider.archive.archiver.ArchiveExpansionBudget
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveReader
 import me.zhanghai.android.files.provider.archive.archiver.ReadArchive
 import me.zhanghai.android.files.provider.common.ByteString
@@ -53,6 +54,8 @@ internal class ArchiveFileSystem(
 
     private var passwords = listOf<String>()
 
+    private var expansionBudget = ArchiveExpansionBudget()
+
     private var isRefreshNeeded = true
 
     private var entries: Map<Path, ReadArchive.Entry>? = null
@@ -81,7 +84,9 @@ internal class ArchiveFileSystem(
                 throw IsDirectoryException(file.toString())
             }
             val inputStream = try {
-                ArchiveReader.newInputStream(archiveFile, passwords, entry)
+                ArchiveReader.newInputStream(
+                    archiveFile, passwords, entry, expansionBudget = expansionBudget
+                )
             } catch (e: ArchiveException) {
                 throw e.toFileSystemOrInterruptedIOException(file)
             } ?: throw NoSuchFileException(file.toString())
@@ -125,6 +130,7 @@ internal class ArchiveFileSystem(
                 throw ClosedFileSystemException()
             }
             isRefreshNeeded = true
+            expansionBudget = ArchiveExpansionBudget()
         }
     }
 

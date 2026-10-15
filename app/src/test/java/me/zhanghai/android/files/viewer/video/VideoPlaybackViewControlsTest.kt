@@ -14,13 +14,18 @@ import com.google.android.material.slider.Slider
 import com.google.android.material.button.MaterialButton
 import java8.nio.file.Paths
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.file.asMimeType
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.ui.ErrorView
 import org.mockito.Mockito.mock
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -31,6 +36,16 @@ class VideoPlaybackViewControlsTest {
             setTheme(R.style.Theme_MaterialFiles_Immersive)
             super.onCreate(savedInstanceState)
         }
+    }
+
+    @Before
+    fun setUp() {
+        TestFileSystemProvider.install()
+        val appField = Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application")
+        appField.isAccessible = true
+        appField.set(null, RuntimeEnvironment.getApplication())
+        Settings.EXPAND_ERROR_DETAILS.putValue(false)
     }
 
     @Test
@@ -139,11 +154,45 @@ class VideoPlaybackViewControlsTest {
         }
     }
 
+    @Test
+    fun playbackFailureStaysInPlayerAndRetryClearsItsError() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val view = VideoPlaybackView(controller.get())
+            val error = IllegalStateException("decoder failed")
+            var observedError: Throwable? = null
+            view.onPlaybackError = { observedError = it }
+            try {
+                invoke(view, "showPlaybackError", error)
+
+                val errorView = field(view, "playbackErrorView") as ErrorView
+                assertEquals(View.VISIBLE, errorView.visibility)
+                assertSame(error, observedError)
+                assertFalse((field(view, "gestureSurface") as View).isEnabled)
+
+                invoke(view, "resetErrorForPlaybackAttempt")
+
+                assertEquals(View.GONE, errorView.visibility)
+                assertTrue((field(view, "gestureSurface") as View).isEnabled)
+            } finally {
+                view.clearSource()
+            }
+        }
+    }
+
     private fun field(target: Any, name: String): Any? =
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target)
 
     private fun setField(target: Any, name: String, value: Any?) {
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
+    }
+
+    private fun invoke(target: Any, name: String, vararg args: Any?) {
+        target.javaClass.declaredMethods.single {
+            it.name == name && it.parameterTypes.size == args.size
+        }.apply {
+            isAccessible = true
+            invoke(target, *args)
+        }
     }
 
     private fun descendants(view: View): List<View> = listOf(view) + if (view is ViewGroup) {

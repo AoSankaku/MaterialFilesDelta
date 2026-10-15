@@ -14,6 +14,12 @@
     android:clipToPadding="false"
     android:orientation="vertical">
 
+    <me.zhanghai.android.files.ui.ErrorDetailsView
+        android:id="@+id/errorDetailsView"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone" />
+
     <Button
         android:id="@+id/remountButton"
         android:layout_width="wrap_content"

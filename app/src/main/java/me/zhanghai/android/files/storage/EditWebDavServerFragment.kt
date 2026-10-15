@@ -27,6 +27,7 @@ import me.zhanghai.android.files.provider.webdav.client.NoneAuthentication
 import me.zhanghai.android.files.provider.webdav.client.PasswordAuthentication
 import me.zhanghai.android.files.provider.webdav.client.Protocol
 import me.zhanghai.android.files.ui.UnfilteredArrayAdapter
+import me.zhanghai.android.files.ui.showUserErrorDialog
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.args
@@ -278,7 +279,7 @@ class EditWebDavServerFragment : Fragment() {
                     showToast(R.string.storage_duplicate_webdav_account)
                 } else {
                     throwable.printStackTrace()
-                    showToast(throwable.toString())
+                    requireContext().showUserErrorDialog(throwable)
                 }
                 viewModel.finishConnecting()
             }

@@ -14,13 +14,15 @@ import kotlinx.coroutines.runInterruptible
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.filejob.FileJobService
+import me.zhanghai.android.files.ui.ErrorMessages
 
 data class TrashUiState(
     val entries: List<TrashEntry> = emptyList(),
     val selectedIds: Set<String> = emptySet(),
     val loading: Boolean = true,
     val working: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val errorDetails: Throwable? = null
 )
 
 class TrashViewModel : ViewModel() {
@@ -30,7 +32,7 @@ class TrashViewModel : ViewModel() {
 
     fun refresh() {
         refreshJob?.cancel()
-        mutableState.value = current.copy(loading = true, error = null)
+        mutableState.value = current.copy(loading = true, error = null, errorDetails = null)
         refreshJob = viewModelScope.launch {
             try {
                 val listing = runInterruptible(Dispatchers.IO) { TrashManager.listWithWarnings() }
@@ -39,11 +41,14 @@ class TrashViewModel : ViewModel() {
                 mutableState.value = current.copy(entries = entries,
                     selectedIds = current.selectedIds.intersect(ids), loading = false,
                     error = if (listing.unreadableItems > 0) application.getString(
-                        R.string.trash_unreadable_records_format, listing.unreadableItems) else null)
+                        R.string.trash_unreadable_records_format, listing.unreadableItems) else null,
+                    errorDetails = null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutableState.value = current.copy(loading = false, error = e.localizedMessage ?: e.toString())
+                mutableState.value = current.copy(
+                    loading = false, error = ErrorMessages.message(application, e), errorDetails = e
+                )
             }
         }
     }
@@ -68,7 +73,7 @@ class TrashViewModel : ViewModel() {
 
     private fun perform(ids: List<String>, delete: Boolean) {
         if (ids.isEmpty() || current.working || current.loading) return
-        mutableState.value = current.copy(working = true, error = null)
+        mutableState.value = current.copy(working = true, error = null, errorDetails = null)
         val completed = {
             mutableState.value = current.copy(working = false)
             refresh()
@@ -77,7 +82,9 @@ class TrashViewModel : ViewModel() {
             if (delete) FileJobService.deleteTrash(ids, application, completed)
             else FileJobService.restoreTrash(ids, application, completed)
         } catch (e: Exception) {
-            mutableState.value = current.copy(working = false, error = e.localizedMessage)
+            mutableState.value = current.copy(
+                working = false, error = ErrorMessages.message(application, e), errorDetails = e
+            )
         }
     }
 

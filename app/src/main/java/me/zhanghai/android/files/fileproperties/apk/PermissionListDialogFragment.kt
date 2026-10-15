@@ -14,6 +14,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.PermissionListDialogBinding
+import me.zhanghai.android.files.ui.ErrorContext
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.ParcelableArgs
@@ -67,19 +68,21 @@ class PermissionListDialogFragment : AppCompatDialogFragment() {
             is Loading -> {
                 binding.progress.fadeInUnsafe()
                 binding.errorText.fadeOutUnsafe()
+                binding.errorText.clear()
                 binding.emptyView.fadeOutUnsafe()
                 adapter.clear()
             }
             is Failure -> {
                 binding.progress.fadeOutUnsafe()
                 binding.errorText.fadeInUnsafe()
-                binding.errorText.text = stateful.throwable.toString()
+                binding.errorText.showError(stateful.throwable, ErrorContext.PROPERTIES)
                 binding.emptyView.fadeOutUnsafe()
                 adapter.clear()
             }
             is Success -> {
                 binding.progress.fadeOutUnsafe()
                 binding.errorText.fadeOutUnsafe()
+                binding.errorText.clear()
                 binding.emptyView.fadeToVisibilityUnsafe(stateful.value.isEmpty())
                 adapter.replace(stateful.value)
             }

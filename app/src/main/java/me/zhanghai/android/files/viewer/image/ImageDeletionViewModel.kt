@@ -7,11 +7,11 @@ import androidx.lifecycle.ViewModel
 import java8.nio.file.Path
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.filejob.FileJobService
-import me.zhanghai.android.files.util.showToast
 
 /** Retains job completion while the viewer's view is recreated during rotation. */
 class ImageDeletionViewModel : ViewModel() {
     val completed = MutableLiveData<List<Path>>(emptyList())
+    val failure = MutableLiveData<Throwable?>(null)
     private val pending = mutableSetOf<Path>()
 
     fun trash(path: Path) {
@@ -23,11 +23,15 @@ class ImageDeletionViewModel : ViewModel() {
             }
         } catch (e: Exception) {
             pending.remove(path)
-            application.showToast(e.toString())
+            failure.value = e
         }
     }
 
     fun acknowledge(paths: List<Path>) {
         completed.value = completed.value.orEmpty() - paths.toSet()
+    }
+
+    fun acknowledgeFailure(error: Throwable) {
+        if (failure.value === error) failure.value = null
     }
 }

@@ -17,6 +17,8 @@ import androidx.fragment.app.Fragment
 import androidx.viewbinding.ViewBinding
 import me.zhanghai.android.files.databinding.FilePropertiesTabFragmentBinding
 import me.zhanghai.android.files.databinding.FilePropertiesTabItemBinding
+import me.zhanghai.android.files.ui.ErrorContext
+import me.zhanghai.android.files.ui.showErrorSnackbar
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
@@ -52,12 +54,14 @@ abstract class FilePropertiesTabFragment : Fragment() {
         binding.errorText.fadeToVisibilityUnsafe(stateful is Failure && !hasValue)
         if (stateful is Failure) {
             stateful.throwable.printStackTrace()
-            val error = stateful.throwable.toString()
             if (hasValue) {
-                showToast(error)
+                binding.errorText.clear()
+                binding.root.showErrorSnackbar(stateful.throwable, ErrorContext.PROPERTIES)
             } else {
-                binding.errorText.text = error
+                binding.errorText.showError(stateful.throwable, ErrorContext.PROPERTIES)
             }
+        } else {
+            binding.errorText.clear()
         }
         binding.scrollView.fadeToVisibilityUnsafe(hasValue)
         if (value != null) {

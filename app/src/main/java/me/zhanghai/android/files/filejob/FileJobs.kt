@@ -94,6 +94,7 @@ import me.zhanghai.android.files.provider.common.setSeLinuxContext
 import me.zhanghai.android.files.provider.common.toByteString
 import me.zhanghai.android.files.provider.common.toModeString
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.ui.ErrorMessages
 import me.zhanghai.android.files.util.asFileName
 import me.zhanghai.android.files.util.createInstallPackageIntent
 import me.zhanghai.android.files.util.createIntent
@@ -527,7 +528,8 @@ private fun FileJob.showErrorDialog(
     showAll: Boolean,
     positiveButtonText: CharSequence?,
     negativeButtonText: CharSequence?,
-    neutralButtonText: CharSequence?
+    neutralButtonText: CharSequence?,
+    throwable: Throwable? = null
 ): ErrorResult =
     try {
         runBlocking {
@@ -536,7 +538,8 @@ private fun FileJob.showErrorDialog(
                     FileJobErrorDialogActivity::class.createIntent().putArgs(
                         FileJobErrorDialogFragment.Args(
                             title, message, readOnlyFileStore, showAll, positiveButtonText,
-                            negativeButtonText, neutralButtonText
+                            negativeButtonText, neutralButtonText,
+                            technicalDetails = throwable?.let { ErrorMessages.details(it) }
                         ) { action, isAll ->
                             continuation.resume(ErrorResult(action, isAll))
                         }
@@ -593,11 +596,12 @@ internal fun FileJob.retryBatchRename(exception: IOException): Boolean {
         val message = if (recoveryException != null) {
             getString(R.string.batch_rename_job_recovery_error, recoveryException.locations.joinToString("\n"))
         } else {
-            getString(R.string.batch_rename_job_error, exception.toString())
+            getString(R.string.batch_rename_job_error, ErrorMessages.message(service, exception))
         }
         val result = showErrorDialog(getString(R.string.batch_rename_job_error_title), message,
             null, false, getString(if (recoveryException == null) R.string.retry else android.R.string.ok),
-            if (recoveryException == null) getString(android.R.string.cancel) else null, null)
+            if (recoveryException == null) getString(android.R.string.cancel) else null, null,
+            throwable = exception)
         return recoveryException == null && result.action == FileJobErrorAction.POSITIVE
     } finally {
         if (wasInterrupted) Thread.currentThread().interrupt()
@@ -786,13 +790,14 @@ private fun FileJob.archive(
             getString(R.string.file_job_archive_error_title_format, getFileName(file)),
             getString(
                 R.string.file_job_archive_error_message_format, getFileName(archiveFile),
-                e.toString()
+                ErrorMessages.message(service, e)
             ),
             getReadOnlyFileStore(archiveFile, e),
             false,
             null,
             getString(android.R.string.cancel),
-            null
+            null,
+            throwable = e
         )
         when (result.action) {
             FileJobErrorAction.NEGATIVE, FileJobErrorAction.CANCELED ->
@@ -1013,13 +1018,15 @@ private fun FileJob.create(path: Path, createDirectory: Boolean) {
             val result = showErrorDialog(
                 getString(R.string.file_job_create_error_title),
                 getString(
-                    R.string.file_job_create_error_message_format, getFileName(path), e.toString()
+                    R.string.file_job_create_error_message_format, getFileName(path),
+                    ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(path, e),
                 false,
                 getString(R.string.retry),
                 getString(android.R.string.cancel),
-                null
+                null,
+                throwable = e
             )
             when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -1125,13 +1132,15 @@ private fun FileJob.delete(path: Path, transferInfo: TransferInfo?, actionAllInf
             val result = showErrorDialog(
                 getString(R.string.file_job_delete_error_title),
                 getString(
-                    R.string.file_job_delete_error_message_format, getFileName(path), e.toString()
+                    R.string.file_job_delete_error_message_format, getFileName(path),
+                    ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(path, e),
                 true,
                 getString(R.string.retry),
                 getString(R.string.skip),
-                getString(android.R.string.cancel)
+                getString(android.R.string.cancel),
+                throwable = e
             )
             when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -1564,13 +1573,14 @@ private fun FileJob.copyOrMove(
                         R.string.file_job_copy_error_message_format,
                         R.string.file_job_extract_error_message_format,
                         R.string.file_job_move_error_message_format
-                    ), getFileName(targetParent), e.toString()
+                    ), getFileName(targetParent), ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(target, e),
                 true,
                 getString(R.string.retry),
                 getString(R.string.skip),
-                getString(android.R.string.cancel)
+                getString(android.R.string.cancel),
+                throwable = e
             )
             return when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -1739,13 +1749,14 @@ private fun FileJob.rename(path: Path, newPath: Path) {
                 getString(R.string.file_job_rename_error_title_format, getFileName(path)),
                 getString(
                     R.string.file_job_rename_error_message_format, getFileName(newPath),
-                    e.toString()
+                    ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(path, e),
                 false,
                 getString(R.string.retry),
                 getString(android.R.string.cancel),
-                null
+                null,
+                throwable = e
             )
             when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -1840,13 +1851,14 @@ private fun FileJob.restoreSeLinuxContext(
                 getString(R.string.file_job_restore_selinux_context_error_title),
                 getString(
                     R.string.file_job_restore_selinux_context_error_message_format,
-                    getFileName(path), e.toString()
+                    getFileName(path), ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(path, e),
                 true,
                 getString(R.string.retry),
                 getString(R.string.skip),
-                getString(android.R.string.cancel)
+                getString(android.R.string.cancel),
+                throwable = e
             )
             when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -1987,13 +1999,14 @@ private fun FileJob.setGroup(
                 getString(R.string.file_job_set_group_error_title_format, getFileName(path)),
                 getString(
                     R.string.file_job_set_group_error_message_format, getPrincipalName(group),
-                    e.toString()
+                    ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(path, e),
                 true,
                 getString(R.string.retry),
                 getString(R.string.skip),
-                getString(android.R.string.cancel)
+                getString(android.R.string.cancel),
+                throwable = e
             )
             when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -2134,13 +2147,14 @@ private fun FileJob.setMode(
                 getString(R.string.file_job_set_mode_error_title_format, getFileName(path)),
                 getString(
                     R.string.file_job_set_mode_error_message_format, mode.toModeString(),
-                    e.toString()
+                    ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(path, e),
                 true,
                 getString(R.string.retry),
                 getString(R.string.skip),
-                getString(android.R.string.cancel)
+                getString(android.R.string.cancel),
+                throwable = e
             )
             when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -2255,13 +2269,14 @@ private fun FileJob.setOwner(
                 getString(R.string.file_job_set_owner_error_title_format, getFileName(path)),
                 getString(
                     R.string.file_job_set_owner_error_message_format, getPrincipalName(owner),
-                    e.toString()
+                    ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(path, e),
                 true,
                 getString(R.string.retry),
                 getString(R.string.skip),
-                getString(android.R.string.cancel)
+                getString(android.R.string.cancel),
+                throwable = e
             )
             when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -2386,13 +2401,14 @@ private fun FileJob.setSeLinuxContext(
                 ),
                 getString(
                     R.string.file_job_set_selinux_context_error_message_format, seLinuxContext,
-                    e.toString()
+                    ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(path, e),
                 true,
                 getString(R.string.retry),
                 getString(R.string.skip),
-                getString(android.R.string.cancel)
+                getString(android.R.string.cancel),
+                throwable = e
             )
             when (result.action) {
                 FileJobErrorAction.POSITIVE -> {
@@ -2480,13 +2496,15 @@ private fun FileJob.write(file: Path, content: ByteArray): Boolean {
             val result = showErrorDialog(
                 getString(R.string.file_job_write_error_title, getFileName(file)),
                 getString(
-                    R.string.file_job_write_error_message_format, getFileName(file), e.toString()
+                    R.string.file_job_write_error_message_format, getFileName(file),
+                    ErrorMessages.message(service, e)
                 ),
                 getReadOnlyFileStore(file, e),
                 false,
                 getString(R.string.retry),
                 getString(android.R.string.cancel),
-                null
+                null,
+                throwable = e
             )
             return when (result.action) {
                 FileJobErrorAction.POSITIVE -> {

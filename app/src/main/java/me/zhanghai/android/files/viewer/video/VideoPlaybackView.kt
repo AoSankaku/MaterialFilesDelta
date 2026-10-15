@@ -56,6 +56,8 @@ import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.guessFromPath
 import me.zhanghai.android.files.file.isAudio
+import me.zhanghai.android.files.ui.ErrorContext
+import me.zhanghai.android.files.ui.ErrorView
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -94,7 +96,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     private val audioTitle = TextView(context)
     private val audioSubtitle = TextView(context)
     private val gestureSurface = View(context)
-    private val message = TextView(context)
+    private val playbackErrorView = ErrorView(context)
     private val previousButton = controlButton(R.drawable.video_control_previous, R.string.video_controls_previous_video)
     private val seekBackButton = controlButton(R.drawable.video_control_back_10, R.string.video_controls_seek_back)
     private val playPauseButton = controlButton(R.drawable.video_control_play, R.string.video_preview_play, isPrimary = true)
@@ -169,8 +171,8 @@ class VideoPlaybackView @JvmOverloads constructor(
             nextButton.visibility = if (value == null) View.GONE else View.VISIBLE
         }
 
-    /** Receives a user-friendly playback failure while keeping this page open. */
-    var onPlaybackError: (() -> Unit)? = null
+    /** Observes playback failures while the view keeps its own error details visible. */
+    var onPlaybackError: ((Throwable?) -> Unit)? = null
 
     /** Reports control visibility only while this page is the foreground page. */
     var onControlsVisibilityChanged: ((Boolean) -> Unit)? = null
@@ -258,13 +260,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         audioIdentity.addView(audioSubtitle, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
-        message.apply {
-            text = context.getString(R.string.video_preview_failed)
-            gravity = Gravity.CENTER
-            setTextAppearance(androidx.appcompat.R.style.TextAppearance_AppCompat_Title)
-            visibility = View.GONE
-            isSaveEnabled = false
-        }
+        playbackErrorView.isSaveEnabled = false
         playPauseButton.setOnClickListener { togglePlayback() }
         previousButton.setOnClickListener { onPreviousVideo?.invoke() }
         nextButton.setOnClickListener { onNextVideo?.invoke() }
@@ -382,11 +378,11 @@ class VideoPlaybackView @JvmOverloads constructor(
             updateVideoTransform()
         }
         addView(gestureSurface, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        addView(message, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(controls, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setControlsVisible(false)
         updateSpeedControls()
         addView(gestureFeedback, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        addView(playbackErrorView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         zoomDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
                 beginPinch()
@@ -455,10 +451,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         cachedVideoSizeBytes = null
         updateSpeedControls()
         updateWindowSecureFlag()
-        message.visibility = View.GONE
-        message.text = context.getString(
-            if (isAudioMode) R.string.audio_preview_failed else R.string.video_preview_failed
-        )
+        playbackErrorView.clear()
         gestureSurface.isEnabled = true
         setControlsVisible(true)
         resetZoom()
@@ -508,6 +501,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         cachedVideoWidth = null
         cachedVideoHeight = null
         cachedVideoSizeBytes = null
+        playbackErrorView.clear()
         updateSpeedControls()
         setControlsVisible(false)
         onPlaybackError = null
@@ -541,6 +535,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     private fun startPlayback() {
         val path = boundPath ?: return
         if (!active || mediaPlayer != null || sourceOpenJob?.isActive == true) return
+        resetErrorForPlaybackAttempt()
         val generation = playbackGeneration
         val result = AtomicReference<PlaybackSource?>()
         sourceOpenJob = openingScope.launch {
@@ -562,13 +557,13 @@ class VideoPlaybackView @JvmOverloads constructor(
                 result.getAndSet(null)?.close()
                 if (generation == playbackGeneration && active) {
                     e.printStackTrace()
-                    showPlaybackError()
+                    showPlaybackError(e)
                 }
             } catch (e: LinkageError) {
                 result.getAndSet(null)?.close()
                 if (generation == playbackGeneration && active) {
                     e.printStackTrace()
-                    showPlaybackError()
+                    showPlaybackError(e)
                 }
             }
         }
@@ -641,12 +636,12 @@ class VideoPlaybackView @JvmOverloads constructor(
         } catch (e: Exception) {
             source.close()
             e.printStackTrace()
-            showPlaybackError()
+            showPlaybackError(e)
             releasePlayback(preservePosition = true)
         } catch (e: LinkageError) {
             source.close()
             e.printStackTrace()
-            showPlaybackError()
+            showPlaybackError(e)
             releasePlayback(preservePosition = true)
         }
     }
@@ -755,13 +750,19 @@ class VideoPlaybackView @JvmOverloads constructor(
         updatePlayPauseLabel()
     }
 
-    private fun showPlaybackError() {
-        message.visibility = View.VISIBLE
+    private fun showPlaybackError(throwable: Throwable? = null) {
         gestureSurface.isEnabled = false
         setControlsVisible(false)
         main.removeCallbacks(hideControls)
         brightnessSession.deactivate(this)
-        onPlaybackError?.invoke()
+        playbackErrorView.showError(throwable, ErrorContext.VIDEO)
+        val errorCallback = onPlaybackError
+        errorCallback?.invoke(throwable)
+    }
+
+    private fun resetErrorForPlaybackAttempt() {
+        playbackErrorView.clear()
+        gestureSurface.isEnabled = true
     }
 
     private fun updatePlayPauseLabel() {

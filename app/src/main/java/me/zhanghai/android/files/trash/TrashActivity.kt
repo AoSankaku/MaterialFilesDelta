@@ -19,6 +19,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.AppActivity
+import me.zhanghai.android.files.ui.showUserErrorDialog
 import java.util.Date
 
 class TrashActivity : AppActivity() {
@@ -97,13 +98,20 @@ class TrashActivity : AppActivity() {
     private fun render(state: TrashUiState) {
         val busy = state.loading || state.working
         findViewById<View>(R.id.progress).visibility = if (busy) View.VISIBLE else View.GONE
-        findViewById<TextView>(R.id.status).text = when {
+        val status = findViewById<TextView>(R.id.status)
+        val statusText = when {
             state.error != null -> state.error
             state.working -> getString(R.string.trash_working)
             state.loading -> getString(R.string.trash_loading)
             state.entries.isEmpty() -> getString(R.string.trash_empty)
             else -> getString(R.string.trash_selected_format, state.selectedIds.size)
         }
+        status.text = statusText
+        val detailsButton = findViewById<MaterialButton>(R.id.errorDetails)
+        detailsButton.visibility = if (state.errorDetails != null) View.VISIBLE else View.GONE
+        detailsButton.setOnClickListener(state.errorDetails?.let { error ->
+            View.OnClickListener { showUserErrorDialog(error) }
+        })
         findViewById<MaterialButton>(R.id.restore).isEnabled = !busy && state.selectedIds.isNotEmpty()
         findViewById<MaterialButton>(R.id.delete).isEnabled = !busy && state.selectedIds.isNotEmpty()
         adapter.update(state.entries, state.selectedIds, !busy)

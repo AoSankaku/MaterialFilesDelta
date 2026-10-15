@@ -13,10 +13,16 @@ import androidx.annotation.WorkerThread
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.app.BackgroundActivityStarter
 import me.zhanghai.android.files.compat.mainExecutorCompat
+import me.zhanghai.android.files.filejob.FileJobErrorDialogActivity
+import me.zhanghai.android.files.filejob.FileJobErrorDialogFragment
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.ui.ErrorMessages
 import me.zhanghai.android.files.util.WakeWifiLock
-import me.zhanghai.android.files.util.showToast
+import me.zhanghai.android.files.util.createIntent
+import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.util.valueCompat
 import java.util.concurrent.Executors
 
@@ -66,10 +72,26 @@ class FtpServerService : Service() {
 
     private fun onStartError(exception: Exception) {
         state = State.STOPPED
-        showToast(exception.toString())
-        notification.stopForeground()
-        wakeWifiLock.isAcquired = false
-        stopSelf()
+        try {
+            showErrorDialog(exception)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            notification.stopForeground()
+            wakeWifiLock.isAcquired = false
+            stopSelf()
+        }
+    }
+
+    private fun showErrorDialog(error: Throwable) {
+        val title = getString(R.string.user_error_title_operation)
+        val message = ErrorMessages.message(this, error)
+        val args = FileJobErrorDialogFragment.Args(
+            title, message, null, false, getString(android.R.string.ok), null, null,
+            technicalDetails = ErrorMessages.details(error)
+        ) { _, _ -> }
+        val intent = FileJobErrorDialogActivity::class.createIntent().putArgs(args)
+        BackgroundActivityStarter.startActivity(intent, title, message, this)
     }
 
     private fun executeStop() {

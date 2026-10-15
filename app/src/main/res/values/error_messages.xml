@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="user_error_title_image">Could not display the image</string>
+    <string name="user_error_title_video">Could not play this file</string>
+    <string name="user_error_title_text">Could not open the text</string>
+    <string name="user_error_title_directory">Could not load the folder</string>
+    <string name="user_error_title_properties">Could not load the file information</string>
+    <string name="user_error_title_operation">Could not complete the operation</string>
+    <string name="user_error_permission">Access to this file or location was denied. Check the app’s storage permission and your access to the file, then try again.</string>
+    <string name="user_error_not_found">The file or folder is no longer available. It may have been moved or deleted. Refresh the list and check its location.</string>
+    <string name="user_error_timeout">The connection took too long to respond. Check your network and the server, then try again.</string>
+    <string name="user_error_connection">Could not connect to the server. Check your network connection and the saved server address.</string>
+    <string name="user_error_secure_connection">The server’s identity or secure connection could not be verified. Check its certificate or host key and your device’s date and time.</string>
+    <string name="user_error_authentication">A password or sign-in is required. Check the saved account or archive password, then open the file again.</string>
+    <string name="user_error_incomplete">The file data ended before it could be fully read. Wait for the download to finish, or obtain the file again and retry.</string>
+    <string name="user_error_corrupt">The file data did not pass an integrity check. It may be damaged. Download or copy it again from the original source.</string>
+    <string name="user_error_unsupported">This format or operation is not supported. Try an app that supports it, or use a different format or location.</string>
+    <string name="user_error_memory">There is not enough memory to read this file. Close other apps, or try a smaller file.</string>
+    <string name="user_error_no_space">There is not enough free storage space. Free up space on the destination and try again.</string>
+    <string name="user_error_read_only">This location is read-only. Choose a writable destination, or check the storage and server settings.</string>
+    <string name="user_error_limit">The file size or number of archive entries exceeds the safe reading limit. Use a smaller file or split the archive into smaller parts.</string>
+    <string name="user_error_already_exists">A file with this name already exists. Choose a different name or check the existing file before replacing it.</string>
+    <string name="user_error_not_empty">The folder still contains files. Check its contents before trying to remove it.</string>
+    <string name="user_error_invalid_name">This name cannot be used at the selected location. Change the name and try again.</string>
+    <string name="user_error_invalid_location">The selected item is not the required type of file or folder. Refresh the list and choose the correct location.</string>
+    <string name="user_error_storage_unavailable">The storage is disconnected or unavailable. Check the SD card, USB device or server connection, then open it again.</string>
+    <string name="user_error_encoding">The text could not be read with this character encoding. Choose another encoding from the menu and try again.</string>
+    <string name="user_error_interrupted">Reading was interrupted. Check the connection or storage and try again.</string>
+    <string name="user_error_unknown_media">The file could not be read as media. Check that it is fully saved and accessible, or try opening it in another app. Technical details are available below.</string>
+    <string name="user_error_unknown">The exact cause could not be identified. Check the file and its location, then try again. If the problem continues, copy the details below when asking for help.</string>
+</resources>

@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.TextEditorFragmentBinding
+import me.zhanghai.android.files.ui.ErrorContext
 import me.zhanghai.android.files.ui.ThemedFastScroller
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.DataState
@@ -195,12 +196,12 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         when (state) {
             is DataState.Loading -> {
                 binding.progress.fadeInUnsafe()
-                binding.errorText.fadeOutUnsafe()
+                binding.errorText.clear()
                 binding.textEdit.fadeOutUnsafe()
             }
             is DataState.Success -> {
                 binding.progress.fadeOutUnsafe()
-                binding.errorText.fadeOutUnsafe()
+                binding.errorText.clear()
                 binding.textEdit.fadeInUnsafe()
                 if (!viewModel.isTextChanged.value) {
                     setText(state.data)
@@ -209,8 +210,7 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
             is DataState.Error -> {
                 state.throwable.printStackTrace()
                 binding.progress.fadeOutUnsafe()
-                binding.errorText.fadeInUnsafe()
-                binding.errorText.text = state.throwable.toString()
+                binding.errorText.showError(state.throwable, ErrorContext.TEXT)
                 binding.textEdit.fadeOutUnsafe()
             }
         }

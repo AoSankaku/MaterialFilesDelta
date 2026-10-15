@@ -238,6 +238,11 @@ object Settings {
         R.bool.pref_default_value_media_viewer_include_videos
     )
 
+    val EXPAND_ERROR_DETAILS: SettingLiveData<Boolean> = BooleanSettingLiveData(
+        R.string.pref_key_expand_error_details,
+        R.bool.pref_default_value_expand_error_details
+    )
+
     private fun isFileSortOptions(value: Any?): Boolean =
         value is FileSortOptions
             && value.by in FileSortOptions.By.values()

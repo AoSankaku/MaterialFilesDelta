@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="user_error_title_image">画像を表示できませんでした</string>
+    <string name="user_error_title_video">このファイルを再生できませんでした</string>
+    <string name="user_error_title_text">テキストを開けませんでした</string>
+    <string name="user_error_title_directory">フォルダーを読み込めませんでした</string>
+    <string name="user_error_title_properties">ファイルの情報を取得できませんでした</string>
+    <string name="user_error_title_operation">操作を完了できませんでした</string>
+    <string name="user_error_permission">このファイルや保存場所へのアクセスが許可されていません。アプリのストレージ権限や、ファイルのアクセス権を確認してから、もう一度お試しください。</string>
+    <string name="user_error_not_found">ファイルやフォルダーが見つかりません。移動または削除された可能性があります。一覧を更新し、保存場所を確認してください。</string>
+    <string name="user_error_timeout">接続先からの応答に時間がかかりすぎました。ネットワークとサーバーの状態を確認してから、もう一度お試しください。</string>
+    <string name="user_error_connection">サーバーに接続できませんでした。ネットワークの接続状態と、登録したサーバーのアドレスを確認してください。</string>
+    <string name="user_error_secure_connection">接続先の安全性を確認できませんでした。サーバーの証明書やホスト鍵、端末の日付と時刻を確認してください。</string>
+    <string name="user_error_authentication">パスワードまたはログインが必要です。登録したアカウントや圧縮ファイルのパスワードを確認して、開き直してください。</string>
+    <string name="user_error_incomplete">ファイルのデータを最後まで読み込めませんでした。ダウンロードの完了を待つか、ファイルを取得し直してから、もう一度お試しください。</string>
+    <string name="user_error_corrupt">ファイルのデータが整合性の確認に失敗しました。破損している可能性があります。元の保存場所からダウンロードまたはコピーし直してください。</string>
+    <string name="user_error_unsupported">この形式または操作には対応していません。対応する別のアプリを使うか、形式や保存場所を変更してください。</string>
+    <string name="user_error_memory">ファイルの読み込みに必要なメモリーが不足しています。他のアプリを閉じるか、サイズの小さいファイルでお試しください。</string>
+    <string name="user_error_no_space">保存先の空き容量が不足しています。不要なファイルを整理して空きを確保してから、もう一度お試しください。</string>
+    <string name="user_error_read_only">この保存場所は読み取り専用です。書き込み可能な保存先を選ぶか、ストレージやサーバーの設定を確認してください。</string>
+    <string name="user_error_limit">ファイルのサイズや圧縮ファイル内の項目数が、安全に読み込める上限を超えています。サイズを小さくするか、圧縮ファイルを分けてお試しください。</string>
+    <string name="user_error_already_exists">同じ名前のファイルがすでにあります。別の名前を使うか、置き換える前に既存のファイルを確認してください。</string>
+    <string name="user_error_not_empty">フォルダーの中にファイルが残っています。削除する前に、中身を確認してください。</string>
+    <string name="user_error_invalid_name">この保存場所では使えない名前です。名前を変更して、もう一度お試しください。</string>
+    <string name="user_error_invalid_location">選択した項目が、操作に必要なファイルやフォルダーではありません。一覧を更新して、正しい保存場所を選んでください。</string>
+    <string name="user_error_storage_unavailable">ストレージが切断されているか、利用できない状態です。SDカードやUSB機器、サーバーとの接続を確認してから、開き直してください。</string>
+    <string name="user_error_encoding">選択した文字コードではテキストを読み込めませんでした。メニューから別の文字コードを選んでお試しください。</string>
+    <string name="user_error_interrupted">読み込みが中断されました。接続先やストレージの状態を確認してから、もう一度お試しください。</string>
+    <string name="user_error_unknown_media">メディアとして読み込めませんでした。ファイルが完全に保存され、アクセスできる状態か確認するか、別のアプリで開いてみてください。詳しい情報は下の「詳細」で確認できます。</string>
+    <string name="user_error_unknown">詳しい原因を特定できませんでした。ファイルや保存場所の状態を確認してから、もう一度お試しください。解決しない場合は、下の詳細をコピーしてお問い合わせに添えてください。</string>
+</resources>

@@ -7,7 +7,6 @@ package me.zhanghai.android.files.filejob
 
 import android.app.PendingIntent
 import android.util.Log
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -15,11 +14,14 @@ import java8.nio.file.LinkOption
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.app.BackgroundActivityStarter
 import me.zhanghai.android.files.compat.mainExecutorCompat
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.trash.TrashSafeMoveUnavailableException
 import me.zhanghai.android.files.trash.TrashManager
-import me.zhanghai.android.files.util.showToast
+import me.zhanghai.android.files.ui.ErrorMessages
+import me.zhanghai.android.files.util.createIntent
+import me.zhanghai.android.files.util.putArgs
 
 class TrashFileJob(
     private val paths: List<Path>,
@@ -27,6 +29,7 @@ class TrashFileJob(
 ) : FileJob() {
     override fun run() {
         val trashedPaths = mutableListOf<Path>()
+        val failures = TrashFailureCollector()
         try {
             if (paths.isEmpty() || !confirmRawVaultMutation(paths)) return
             postTrashJobNotification(R.string.trash_move, paths.size, 0)
@@ -54,12 +57,13 @@ class TrashFileJob(
                 } catch (exception: InterruptedIOException) {
                     throw exception
                 } catch (exception: Exception) {
-                    reportTrashFailure(path.toString(), exception)
+                    failures.record(path.toString(), exception)
                 }
                 processed++
                 postTrashJobNotification(R.string.trash_move, uniquePaths.size, processed)
             }
         } finally {
+            failures.report(this)
             service.mainExecutorCompat.execute { listener?.invoke(trashedPaths) }
         }
     }
@@ -70,12 +74,13 @@ class RestoreTrashFileJob(
     private val listener: (() -> Unit)? = null
 ) : FileJob() {
     override fun run() {
+        val failures = TrashFailureCollector()
         try {
             if (ids.isEmpty()) return
             val entries = try {
                 TrashManager.list().associateBy { it.id }
             } catch (exception: Exception) {
-                ids.distinct().forEach { reportTrashFailure(it, exception) }
+                ids.distinct().forEach { failures.record(it, exception) }
                 return
             }
             val records = ids.distinct().mapNotNull(entries::get)
@@ -97,12 +102,13 @@ class RestoreTrashFileJob(
                 } catch (exception: InterruptedIOException) {
                     throw exception
                 } catch (exception: Exception) {
-                    reportTrashFailure(entries[id]?.originalPath?.toString() ?: id, exception)
+                    failures.record(entries[id]?.originalPath?.toString() ?: id, exception)
                 }
                 processed++
                 postTrashJobNotification(R.string.trash_restore, orderedIds.size, processed)
             }
         } finally {
+            failures.report(this)
             service.mainExecutorCompat.execute { listener?.invoke() }
         }
     }
@@ -113,12 +119,13 @@ class DeleteTrashFileJob(
     private val listener: (() -> Unit)? = null
 ) : FileJob() {
     override fun run() {
+        val failures = TrashFailureCollector()
         try {
             if (ids.isEmpty()) return
             val entries = try {
                 TrashManager.list().associateBy { it.id }
             } catch (exception: Exception) {
-                ids.distinct().forEach { reportTrashFailure(it, exception) }
+                ids.distinct().forEach { failures.record(it, exception) }
                 return
             }
             val records = ids.distinct().mapNotNull(entries::get)
@@ -140,12 +147,13 @@ class DeleteTrashFileJob(
                 } catch (exception: InterruptedIOException) {
                     throw exception
                 } catch (exception: Exception) {
-                    reportTrashFailure(entries[id]?.originalPath?.toString() ?: id, exception)
+                    failures.record(entries[id]?.originalPath?.toString() ?: id, exception)
                 }
                 processed++
                 postTrashJobNotification(R.string.trash_delete_permanently, uniqueIds.size, processed)
             }
         } finally {
+            failures.report(this)
             service.mainExecutorCompat.execute { listener?.invoke() }
         }
     }
@@ -172,15 +180,50 @@ private fun FileJob.postTrashJobNotification(titleRes: Int, total: Int, complete
     service.notificationManager.notify(id, notification)
 }
 
-private fun FileJob.reportTrashFailure(item: String, exception: Exception) {
-    Log.e(TAG, "Trash operation failed for $item", exception)
-    val reason = if (exception is TrashSafeMoveUnavailableException) {
-        getString(R.string.trash_safe_move_unavailable)
-    } else {
-        exception.toString()
+private class TrashFailureCollector {
+    private var count = 0
+    private var firstFailure: Pair<String, Exception>? = null
+
+    fun record(item: String, exception: Exception) {
+        Log.e(TAG, "Trash operation failed for $item", exception)
+        if (firstFailure == null) firstFailure = item to exception
+        count++
     }
-    val message = getString(R.string.trash_operation_failed_format, item, reason)
-    service.mainExecutorCompat.execute { service.showToast(message, Toast.LENGTH_LONG) }
+
+    fun report(job: FileJob) {
+        val (item, exception) = firstFailure ?: return
+        job.reportTrashFailures(count, item, exception)
+    }
+}
+
+private fun FileJob.reportTrashFailures(count: Int, item: String, exception: Exception) {
+    try {
+        val reason = if (exception is TrashSafeMoveUnavailableException) {
+            getString(R.string.trash_safe_move_unavailable)
+        } else {
+            ErrorMessages.message(service, exception)
+        }
+        val title = getString(R.string.user_error_title_operation)
+        val message = if (count == 1) {
+            getString(R.string.trash_operation_failed_format, item, reason)
+        } else {
+            getString(R.string.trash_operation_failed_multiple_format, count, item, reason)
+        }
+        val args = FileJobErrorDialogFragment.Args(
+            title, message, null, false, getString(android.R.string.ok), null, null,
+            technicalDetails = ErrorMessages.details(exception)
+        ) { _, _ -> }
+        val intent = FileJobErrorDialogActivity::class.createIntent().putArgs(args)
+        service.mainExecutorCompat.execute {
+            try {
+                BackgroundActivityStarter.startActivity(intent, title, message, service)
+            } catch (reportException: Exception) {
+                Log.e(TAG, "Could not show trash operation failure for $item", reportException)
+            }
+        }
+    } catch (reportException: Exception) {
+        Log.e(TAG, "Could not prepare trash operation failure for $item", reportException)
+    }
 }
 
 private fun FileJob.throwIfTrashJobInterrupted() {

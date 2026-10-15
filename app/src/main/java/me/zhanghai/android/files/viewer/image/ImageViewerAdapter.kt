@@ -42,11 +42,11 @@ import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.guessFromPath
 import me.zhanghai.android.files.file.isImage
 import me.zhanghai.android.files.file.isVideo
-import me.zhanghai.android.files.R
 import me.zhanghai.android.files.provider.common.AndroidFileTypeDetector
 import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.settings.ImageZoomSettings
+import me.zhanghai.android.files.ui.ErrorContext
 import me.zhanghai.android.files.ui.SimpleAdapter
 import me.zhanghai.android.files.util.fadeInUnsafe
 import me.zhanghai.android.files.util.fadeOutUnsafe
@@ -91,7 +91,7 @@ internal class ImageViewerAdapter(
         binding.image.setOnPhotoTapListener { view, _, _ -> listener(view) }
         binding.largeImage.setOnClickListener(listener)
         if (path.isCryptomatorContentPath && !path.isCryptomatorPath) {
-            showError(binding, IllegalStateException(contextMessage(binding, R.string.cryptomator_preview_failed)))
+            showError(binding, null, ErrorContext.IMAGE)
             return
         }
         boundHolders += holder
@@ -187,12 +187,6 @@ internal class ImageViewerAdapter(
                 onVideoControlsVisibilityChanged(visible)
             }
         }
-        player.onPlaybackError = {
-            if (holder.isBoundTo(generation)) {
-                binding.errorText.text = binding.root.context.getString(R.string.video_preview_failed)
-                binding.errorText.isVisible = true
-            }
-        }
         holder.videoPlayer = player
         binding.videoContainer.addView(
             player, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -206,7 +200,7 @@ internal class ImageViewerAdapter(
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 e.printStackTrace()
-                if (holder.isBoundTo(generation)) showError(binding, e)
+                if (holder.isBoundTo(generation)) showError(binding, e, ErrorContext.VIDEO)
                 return@launch
             }
             if (holder.isBoundTo(generation)) player.open(resolvedPath, mimeType)
@@ -245,7 +239,7 @@ internal class ImageViewerAdapter(
                 val activity = holder.binding.root.context as Activity
                 val preview = SecureImagePreview(activity, image, path.fileName.toString()) {
                     if (holder.isBoundTo(generation)) {
-                        showError(holder.binding, IllegalStateException(activity.getString(R.string.cryptomator_preview_failed)))
+                        showError(holder.binding, null, ErrorContext.IMAGE)
                     }
                 }
                 pendingRead.set(null)
@@ -257,6 +251,7 @@ internal class ImageViewerAdapter(
                 )
                 holder.binding.secureImageContainer.isVisible = true
                 holder.binding.progress.isVisible = false
+                holder.binding.errorText.clear()
             } catch (e: Exception) {
                 e.printStackTrace()
                 pendingRead.getAndSet(null)?.close() ?: image.close()
@@ -284,9 +279,6 @@ internal class ImageViewerAdapter(
         holder.videoPlayer = null
     }
 
-    private fun contextMessage(binding: ImageViewerItemBinding, id: Int): String =
-        binding.root.context.getString(id)
-
     private fun resetImageViews(binding: ImageViewerItemBinding, isLoading: Boolean) {
         binding.image.dispose()
         binding.image.setImageDrawable(null)
@@ -296,9 +288,8 @@ internal class ImageViewerAdapter(
         binding.errorText.animate().cancel()
         binding.progress.isVisible = isLoading
         binding.progress.alpha = 1f
-        binding.errorText.isVisible = false
         binding.errorText.alpha = 1f
-        binding.errorText.text = null
+        binding.errorText.clear()
         binding.image.isVisible = false
         binding.largeImage.isVisible = false
         binding.videoContainer.isVisible = false
@@ -363,6 +354,7 @@ internal class ImageViewerAdapter(
                     listener(
                         onSuccess = { _, _ ->
                             if (holder.isBoundTo(generation)) {
+                                binding.errorText.clear()
                                 binding.progress.fadeOutUnsafe()
                             }
                         },
@@ -384,6 +376,7 @@ internal class ImageViewerAdapter(
                 setOnImageEventListener(object : DefaultOnImageEventListener() {
                     override fun onReady() {
                         if (holder.isBoundTo(generation)) {
+                            binding.errorText.clear()
                             val maximumScale = minScale * ImageZoomSettings.maximumScale()
                             maxScale = maximumScale
                             setDoubleTapZoomScale(binding.largeImage.cropScale.coerceAtMost(maximumScale))
@@ -419,10 +412,13 @@ internal class ImageViewerAdapter(
             return max(viewWidth.toFloat() / imageWidth, viewHeight.toFloat() / imageHeight)
         }
 
-    private fun showError(binding: ImageViewerItemBinding, throwable: Throwable) {
+    private fun showError(
+        binding: ImageViewerItemBinding,
+        throwable: Throwable?,
+        errorContext: ErrorContext = ErrorContext.IMAGE
+    ) {
         binding.progress.fadeOutUnsafe()
-        binding.errorText.text = throwable.toString()
-        binding.errorText.fadeInUnsafe(true)
+        binding.errorText.showError(throwable, errorContext)
         binding.image.isVisible = false
         binding.largeImage.isVisible = false
         binding.videoContainer.isVisible = false

@@ -24,6 +24,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.EditSmbServerFragmentBinding
 import me.zhanghai.android.files.provider.smb.client.Authority
 import me.zhanghai.android.files.ui.UnfilteredArrayAdapter
+import me.zhanghai.android.files.ui.showUserErrorDialog
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.args
@@ -243,7 +244,7 @@ class EditSmbServerFragment : Fragment() {
             is ActionState.Error -> {
                 val throwable = state.throwable
                 throwable.printStackTrace()
-                showToast(throwable.toString())
+                requireContext().showUserErrorDialog(throwable)
                 viewModel.finishConnecting()
             }
         }

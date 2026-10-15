@@ -24,6 +24,8 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.compat.requireViewByIdCompat
 import me.zhanghai.android.files.databinding.FileJobErrorDialogViewBinding
 import me.zhanghai.android.files.provider.common.PosixFileStore
+import me.zhanghai.android.files.ui.ErrorContext
+import me.zhanghai.android.files.ui.showUserErrorDialog
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
@@ -39,7 +41,6 @@ import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.util.putState
 import me.zhanghai.android.files.util.readParcelable
-import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.viewModels
 
 class FileJobErrorDialogFragment : AppCompatDialogFragment() {
@@ -63,6 +64,8 @@ class FileJobErrorDialogFragment : AppCompatDialogFragment() {
             .setMessage(args.message)
             .apply {
                 binding = FileJobErrorDialogViewBinding.inflate(context.layoutInflater)
+                args.technicalDetails?.let(binding.errorDetailsView::showDetails)
+                    ?: binding.errorDetailsView.clear()
                 val hasReadOnlyFileStore = args.readOnlyFileStore != null
                 binding.remountButton.isVisible = hasReadOnlyFileStore
                 if (hasReadOnlyFileStore) {
@@ -101,7 +104,7 @@ class FileJobErrorDialogFragment : AppCompatDialogFragment() {
             is ActionState.Error -> {
                 val throwable = state.throwable
                 throwable.printStackTrace()
-                showToast(throwable.toString())
+                requireContext().showUserErrorDialog(throwable, ErrorContext.FILE_OPERATION)
                 viewModel.finishRemounting()
             }
         }
@@ -166,6 +169,7 @@ class FileJobErrorDialogFragment : AppCompatDialogFragment() {
         val positiveButtonText: CharSequence?,
         val negativeButtonText: CharSequence?,
         val neutralButtonText: CharSequence?,
+        val technicalDetails: String? = null,
         val listener: @WriteWith<ListenerParceler>() (FileJobErrorAction, Boolean) -> Unit
     ) : ParcelableArgs {
         object ListenerParceler : Parceler<(FileJobErrorAction, Boolean) -> Unit> {

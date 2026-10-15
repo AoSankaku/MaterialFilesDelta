@@ -28,6 +28,7 @@ import me.zhanghai.android.files.provider.sftp.client.Authority
 import me.zhanghai.android.files.provider.sftp.client.PasswordAuthentication
 import me.zhanghai.android.files.provider.sftp.client.PublicKeyAuthentication
 import me.zhanghai.android.files.ui.UnfilteredArrayAdapter
+import me.zhanghai.android.files.ui.showUserErrorDialog
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.args
@@ -229,7 +230,7 @@ class EditSftpServerFragment : Fragment() {
             is ActionState.Error -> {
                 val throwable = state.throwable
                 throwable.printStackTrace()
-                showToast(throwable.toString())
+                requireContext().showUserErrorDialog(throwable)
                 viewModel.finishReadingPrivateKeyFile()
             }
         }
@@ -265,7 +266,7 @@ class EditSftpServerFragment : Fragment() {
             is ActionState.Error -> {
                 val throwable = state.throwable
                 throwable.printStackTrace()
-                showToast(throwable.toString())
+                requireContext().showUserErrorDialog(throwable)
                 viewModel.finishConnecting()
             }
         }

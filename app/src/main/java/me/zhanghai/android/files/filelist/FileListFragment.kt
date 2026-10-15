@@ -118,6 +118,9 @@ import me.zhanghai.android.files.ui.AppBarLayoutExpandHackListener
 import me.zhanghai.android.files.ui.CoordinatorAppBarLayout
 import me.zhanghai.android.files.ui.DrawerLayoutOnBackPressedCallback
 import me.zhanghai.android.files.ui.DoubleBackToExitOnBackPressedCallback
+import me.zhanghai.android.files.ui.ErrorContext
+import me.zhanghai.android.files.ui.ErrorView
+import me.zhanghai.android.files.ui.showErrorSnackbar
 import me.zhanghai.android.files.ui.FilePaneGestureLayout
 import me.zhanghai.android.files.ui.FixQueryChangeSearchView
 import me.zhanghai.android.files.ui.OverlayToolbarActionMode
@@ -957,8 +960,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val throwable = (stateful as? Failure)?.throwable
         if (throwable != null) {
             throwable.printStackTrace()
-            val error = throwable.toString()
-            if (hasFiles) showToast(error) else binding.errorText.text = error
+            if (hasFiles) {
+                binding.errorText.clear()
+                binding.root.showErrorSnackbar(throwable, ErrorContext.DIRECTORY)
+            } else {
+                binding.errorText.showError(throwable, ErrorContext.DIRECTORY)
+            }
+        } else {
+            binding.errorText.clear()
         }
     }
 
@@ -2516,7 +2525,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val breadcrumbLayout: BreadcrumbLayout,
         val contentLayout: ViewGroup,
         val progress: ProgressBar,
-        val errorText: TextView,
+        val errorText: ErrorView,
         val emptyView: View,
         val swipeRefreshLayout: SwipeRefreshLayout,
         val recyclerView: RecyclerView,

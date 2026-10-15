@@ -5,10 +5,15 @@
 
 package me.zhanghai.android.files.filejob
 
-import me.zhanghai.android.files.util.showToast
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.Random
+import java.util.concurrent.CancellationException
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.app.BackgroundActivityStarter
+import me.zhanghai.android.files.ui.ErrorMessages
+import me.zhanghai.android.files.util.createIntent
+import me.zhanghai.android.files.util.putArgs
 
 abstract class FileJob {
     val id = Random().nextInt()
@@ -26,7 +31,16 @@ abstract class FileJob {
             e.printStackTrace()
         } catch (e: Exception) {
             e.printStackTrace()
-            service.showToast(e.toString())
+            if (e !is InterruptedException && e !is CancellationException &&
+                !Thread.currentThread().isInterrupted) {
+                try {
+                    showErrorDialog(e)
+                } catch (presentationError: Exception) {
+                    // Reporting can fail too (for example, when notifications are denied).
+                    // Let the service remove the completed job and release its wake lock.
+                    presentationError.printStackTrace()
+                }
+            }
         } finally {
             removeMoveProgress()
             service.notificationManager.cancel(id)
@@ -37,6 +51,18 @@ abstract class FileJob {
         if (this is MoveFileJob) {
             FileJobProgress.remove(id)
         }
+    }
+
+    private fun showErrorDialog(error: Throwable) {
+        val context = service
+        val title = context.getString(R.string.user_error_title_operation)
+        val message = ErrorMessages.message(context, error)
+        val args = FileJobErrorDialogFragment.Args(
+            title, message, null, false, context.getString(android.R.string.ok), null, null,
+            technicalDetails = ErrorMessages.details(error)
+        ) { _, _ -> }
+        val intent = FileJobErrorDialogActivity::class.createIntent().putArgs(args)
+        BackgroundActivityStarter.startActivity(intent, title, message, context)
     }
 
     @Throws(IOException::class)

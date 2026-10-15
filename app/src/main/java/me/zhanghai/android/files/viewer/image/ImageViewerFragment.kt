@@ -47,6 +47,8 @@ import me.zhanghai.android.files.file.isVideo
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.delete
 import me.zhanghai.android.files.provider.common.readAttributes
+import me.zhanghai.android.files.ui.ErrorContext
+import me.zhanghai.android.files.ui.showUserErrorDialog
 import me.zhanghai.android.files.ui.DepthPageTransformer
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableListParceler
@@ -60,7 +62,6 @@ import me.zhanghai.android.files.util.finish
 import me.zhanghai.android.files.util.getState
 import me.zhanghai.android.files.util.mediumAnimTime
 import me.zhanghai.android.files.util.putState
-import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.startActivitySafe
 import me.zhanghai.android.files.util.withChooser
 import me.zhanghai.android.systemuihelper.SystemUiHelper
@@ -213,6 +214,11 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             completed.filter { it in paths }.forEach(::removeDeletedImage)
             deletionModel.acknowledge(completed)
         }
+        deletionModel.failure.observe(viewLifecycleOwner) { error ->
+            if (error == null) return@observe
+            requireContext().showUserErrorDialog(error, ErrorContext.FILE_OPERATION)
+            deletionModel.acknowledgeFailure(error)
+        }
     }
 
     override fun onViewStateRestored(savedInstanceState: Bundle?) {
@@ -321,7 +327,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             path.delete()
         } catch (e: IOException) {
             e.printStackTrace()
-            showToast(e.toString())
+            requireContext().showUserErrorDialog(e, ErrorContext.FILE_OPERATION)
             return
         }
         removeDeletedImage(path)
@@ -449,7 +455,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
                 throw e
             } catch (e: Exception) {
                 e.printStackTrace()
-                showToast(e.toString())
+                requireContext().showUserErrorDialog(e, ErrorContext.FILE_OPERATION)
                 return@launch
             }
             val mimeType = mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())

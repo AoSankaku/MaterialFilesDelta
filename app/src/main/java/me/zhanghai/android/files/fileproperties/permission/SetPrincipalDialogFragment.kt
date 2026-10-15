@@ -20,6 +20,7 @@ import me.zhanghai.android.files.databinding.SetPrincipalDialogBinding
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.provider.common.PosixFileAttributes
 import me.zhanghai.android.files.provider.common.PosixPrincipal
+import me.zhanghai.android.files.ui.ErrorContext
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.ParcelableArgs
@@ -84,19 +85,21 @@ abstract class SetPrincipalDialogFragment : AppCompatDialogFragment() {
             is Loading -> {
                 binding.progress.fadeInUnsafe()
                 binding.errorText.fadeOutUnsafe()
+                binding.errorText.clear()
                 binding.emptyView.fadeOutUnsafe()
                 adapter.clear()
             }
             is Failure -> {
                 binding.progress.fadeOutUnsafe()
                 binding.errorText.fadeInUnsafe()
-                binding.errorText.text = stateful.throwable.toString()
+                binding.errorText.showError(stateful.throwable, ErrorContext.PROPERTIES)
                 binding.emptyView.fadeOutUnsafe()
                 adapter.clear()
             }
             is Success -> {
                 binding.progress.fadeOutUnsafe()
                 binding.errorText.fadeOutUnsafe()
+                binding.errorText.clear()
                 binding.emptyView.fadeToVisibilityUnsafe(stateful.value.isEmpty())
                 adapter.replace(stateful.value)
                 pendingScrollToId?.let {

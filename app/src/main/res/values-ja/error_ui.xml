@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_expand_error_details_title">エラーの詳細を最初から表示</string>
+    <string name="settings_expand_error_details_summary">エラー発生時に技術的な詳細を自動で開きます。必要に応じて折りたためます。</string>
+
+    <string name="error_details_show">詳細</string>
+    <string name="error_details_hide">詳細を隠す</string>
+    <string name="error_details_copy">詳細をコピー</string>
+    <string name="error_details_copied">エラーの詳細をコピーしました</string>
+    <string name="error_details_unavailable">このエラーの技術的な詳細はありません。</string>
+    <string name="error_details_state_expanded">展開中</string>
+    <string name="error_details_state_collapsed">折りたたみ中</string>
+    <string name="trash_operation_failed_multiple_format">ゴミ箱の%1$d件の処理に失敗しました。例: %2$s: %3$s\n\n以下の技術的な詳細は、最初の失敗に関するものです。</string>
+</resources>

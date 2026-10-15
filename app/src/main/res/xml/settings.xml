@@ -89,6 +89,12 @@
             android:summary="@string/settings_file_list_refresh_on_pane_switch_summary"
             android:defaultValue="@bool/pref_default_value_file_list_refresh_on_pane_switch" />
 
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_expand_error_details"
+            android:title="@string/settings_expand_error_details_title"
+            android:summary="@string/settings_expand_error_details_summary"
+            android:defaultValue="@bool/pref_default_value_expand_error_details" />
+
         <me.zhanghai.android.files.settings.CryptomatorAutoLockPreference
             android:key="cryptomator_auto_lock"
             android:title="@string/cryptomator_auto_lock_title" />

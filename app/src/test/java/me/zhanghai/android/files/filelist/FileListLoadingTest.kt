@@ -34,6 +34,7 @@ import me.zhanghai.android.files.util.Success
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,6 +65,8 @@ import java.util.concurrent.atomic.AtomicInteger
 @Config(application = Application::class, sdk = [28])
 @LooperMode(LooperMode.Mode.PAUSED)
 class FileListLoadingTest {
+    private lateinit var previousSortOptions: FileSortOptions
+
     @Before
     fun setUp() {
         TestFileSystemProvider.install()
@@ -73,8 +76,17 @@ class FileListLoadingTest {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
             "me.zhanghai.android.files.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         )
+        previousSortOptions = Settings.FILE_LIST_SORT_OPTIONS.valueCompat
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(
+            previousSortOptions.copy(isDirectoriesFirst = false)
+        )
         Settings.STORAGES.putValue(listOf(FileSystemRoot(null, true)))
         Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(false)
+    }
+
+    @After
+    fun tearDown() {
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(previousSortOptions)
     }
 
     @Test
@@ -267,6 +279,51 @@ class FileListLoadingTest {
             worker?.join(5000)
             executor.shutdownNow()
             Settings.FILE_LIST_SORT_OPTIONS.putValue(previousSortOptions)
+        }
+    }
+
+    @Test
+    fun nativeDirectoriesFirstWaitsForEnumerationAndPublishesFoldersFirst() {
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(
+            FileSortOptions(FileSortOptions.By.NAME, FileSortOptions.Order.ASCENDING, true)
+        )
+        val fixture = Fixture()
+        val (paths, folderPath) = fixture.childPathsWithFolder(fileCount = 16)
+        val enteredBlock = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        fixture.directoryAction = {
+            blockingDirectoryStream(paths, 16, enteredBlock, interrupted, releaseBlock)
+        }
+        val executor = QueuedExecutor()
+        val liveData = FileListLiveData(fixture.path, null, executor)
+        var worker: Thread? = null
+        try {
+            worker = executor.startNext()
+            assertTrue(enteredBlock.await(5, TimeUnit.SECONDS))
+            idleMainLooper()
+
+            val loading = liveData.value as Loading<List<FileItem>>
+            assertTrue(
+                "Directories-first loading must not publish files before enumeration finishes",
+                loading.value.isNullOrEmpty()
+            )
+
+            releaseBlock.countDown()
+            worker.join(5000)
+            assertFalse(worker.isAlive)
+            idleMainLooper()
+
+            val complete = liveData.value as Success<List<FileItem>>
+            assertEquals(folderPath, complete.value.first().path)
+            assertTrue(complete.value.first().attributes.isDirectory)
+            assertTrue(complete.value.drop(1).all { !it.attributes.isDirectory })
+            assertEquals(paths.toSet(), complete.value.map { it.path }.toSet())
+        } finally {
+            releaseBlock.countDown()
+            liveData.close()
+            worker?.join(5000)
+            executor.shutdownNow()
         }
     }
 
@@ -1038,6 +1095,16 @@ class FileListLoadingTest {
             newChildPath("item-$index.txt", childAttributes)
         }
 
+        fun childPathsWithFolder(fileCount: Int): Pair<List<Path>, Path> {
+            val files = childPaths(fileCount)
+            val folderAttributes = Mockito.mock(BasicFileAttributes::class.java).apply {
+                Mockito.`when`(this.isSymbolicLink).thenReturn(false)
+                Mockito.`when`(this.isDirectory).thenReturn(true)
+            }
+            val folder = newChildPath("z-folder", folderAttributes)
+            return (files + listOf(folder)) to folder
+        }
+
         fun childPathsWithSizes(sizes: List<Long>): List<Path> = sizes.mapIndexed { index, size ->
             val attributes = Mockito.mock(BasicFileAttributes::class.java)
             Mockito.`when`(attributes.isSymbolicLink).thenReturn(false)
@@ -1051,6 +1118,9 @@ class FileListLoadingTest {
                 Mockito.`when`(child.fileSystem).thenReturn(fileSystem)
                 Mockito.`when`(child.fileName).thenReturn(child)
                 Mockito.`when`(child.toString()).thenReturn(name)
+                val resolvedPath = Mockito.mock(Path::class.java)
+                Mockito.`when`(resolvedPath.fileSystem).thenReturn(fileSystem)
+                Mockito.`when`(child.resolve(anyString())).thenReturn(resolvedPath)
                 childPaths.add(child)
                 childAttributesByPath[child] = attributes
             }

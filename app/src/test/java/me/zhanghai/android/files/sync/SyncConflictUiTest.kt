@@ -4,6 +4,8 @@ package me.zhanghai.android.files.sync
 
 import android.app.Application
 import android.app.NotificationManager
+import android.Manifest
+import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import android.view.View
@@ -34,6 +36,7 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.android.controller.ActivityController
 import java.util.UUID
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
 
@@ -96,6 +99,128 @@ class SyncConflictUiTest {
             await { org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true }
             assertNull(shadowOf(RuntimeEnvironment.getApplication()).nextStartedService)
             assertEquals(SyncStatus.CONFLICT, SyncManager.records.value.single { it.task.id == activity.intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID) }.status)
+        }
+    }
+
+    @Test fun folderResolutionApprovalReachesManualRunAndCopiesThenNextRunIsNoOp() {
+        val application = RuntimeEnvironment.getApplication()
+        shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        assertTrue(SyncManager.notificationsAllowed(application))
+        val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+        val id = UUID.randomUUID().toString()
+        val names = listOf("03 Survey Ship.mp3", "07 Persona Robot.mp3")
+        val relativePaths = names.map { "Music/$it" }.toSet()
+        val mutatingMethods = setOf("PUT", "MOVE", "MKCOL", "DELETE", "PROPPATCH")
+        SyncDavTestServer().use { fixture ->
+            val leftContents = names.mapIndexed { index, name ->
+                name to ByteArray(256) { (65 + index * 2).toByte() }
+            }.toMap()
+            val rightContents = names.mapIndexed { index, name ->
+                name to ByteArray(256) { (66 + index * 2).toByte() }
+            }.toMap()
+            for (name in names) {
+                val left = fixture.left.resolve("Music/$name").apply { parentFile!!.mkdirs() }
+                val right = fixture.right.resolve("Music/$name").apply { parentFile!!.mkdirs() }
+                left.writeBytes(leftContents.getValue(name))
+                right.writeBytes(rightContents.getValue(name))
+                assertEquals(left.length(), right.length())
+                assertFalse(leftContents.getValue(name).contentEquals(rightContents.getValue(name)))
+            }
+            val task = SyncTask(id, "Music conflict", fixture.leftPath.toUri().toString(),
+                fixture.rightPath.toUri().toString(), SyncMode.TWO_WAY, blockMobileTwoWayOverride = false)
+            val captured = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY, emptyMap(), null, UiSyncCallbacks()
+            )
+            assertEquals("detail=${captured.detail}, failure=${captured.failure}",
+                SyncStatus.CONFLICT, captured.status)
+            val comparison = captured.comparison!!
+            assertEquals(relativePaths, comparison.conflicts.toSet())
+            for (name in names) {
+                val path = "Music/$name"
+                assertEquals(comparison.left.getValue(path).size, comparison.right.getValue(path).size)
+                assertNotEquals(comparison.left.getValue(path).digest, comparison.right.getValue(path).digest)
+            }
+            repository.insert(SyncRecord(task, status = SyncStatus.CONFLICT,
+                pendingPlanFingerprint = comparison.originalPlanFingerprint, conflicts = comparison.conflicts))
+            repository.checkpoint(id, emptyMap(), comparison.baseline)
+            repository.saveComparison(id, comparison)
+            SyncManager.refresh()
+
+            var controller: ActivityController<SyncConflictActivity>? = null
+            try {
+                while (shadowOf(application).nextStartedService != null) { }
+                controller = Robolectric.buildActivity(SyncConflictActivity::class.java,
+                    SyncConflictActivity.createIntent(application, id)).setup().visible()
+                val activity = controller.get()
+                activity.supportFragmentManager.executePendingTransactions()
+                await {
+                    layout(activity.window.decorView)
+                    activity.findViewById<View>(R.id.comparisonList)?.visibility == View.VISIBLE &&
+                        activity.findViewById<View>(R.id.individualRadio) != null
+                }
+
+                val useLeftForFolder = descendants(activity.findViewById<View>(R.id.comparisonList))
+                    .filterIsInstance<MaterialButton>().first {
+                        it.text.toString() == activity.getString(R.string.sync_resolution_group_left)
+                    }
+                useLeftForFolder.performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+                val review = activity.findViewById<MaterialButton>(R.id.reviewButton)
+                assertTrue(review.isEnabled)
+                review.performClick()
+                await { org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true }
+                val previewDialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+                previewDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+
+                var serviceIntent: Intent? = null
+                await(failureDescription = { "Apply did not start the sync service" }) {
+                    serviceIntent = shadowOf(application).nextStartedService
+                    serviceIntent != null
+                }
+                val intent = serviceIntent!!
+                assertEquals(SyncForegroundService::class.java.name, intent.component?.className)
+                assertEquals(id, intent.getStringExtra(SyncForegroundService.EXTRA_ID))
+                val approval = requireNotNull(intent.getStringExtra(SyncForegroundService.EXTRA_APPROVAL))
+                val approvedRecord = repository.get(id)!!
+                assertEquals(approval, approvedRecord.pendingPlanFingerprint)
+                val pendingResolution = requireNotNull(approvedRecord.pendingResolution)
+                assertEquals(comparison.originalPlanFingerprint, pendingResolution.comparisonFingerprint)
+                assertEquals(relativePaths, pendingResolution.choices.keys)
+                assertTrue(pendingResolution.choices.values.all { it == SyncSide.LEFT })
+
+                val applied = CountDownLatch(1)
+                assertTrue("Approved foreground intent was not accepted by the manual runner",
+                    SyncManager.runManual(id, approval) { applied.countDown() })
+                await(failureDescription = { "Approved manual run did not finish" }) { applied.count == 0L }
+                val appliedRecord = repository.get(id)!!
+                assertEquals(SyncStatus.COMPLETE, appliedRecord.status)
+                assertNull(appliedRecord.pendingResolution)
+                assertNull(SyncManager.comparison(id))
+                for (name in names) {
+                    assertEquals(leftContents.getValue(name).toList(),
+                        fixture.left.resolve("Music/$name").readBytes().toList())
+                    assertEquals(leftContents.getValue(name).toList(),
+                        fixture.right.resolve("Music/$name").readBytes().toList())
+                }
+                assertTrue(fixture.requests.any { it.method == "PUT" })
+
+                fixture.requests.clear()
+                val nextFinished = CountDownLatch(1)
+                assertTrue(SyncManager.runManual(id, null) { nextFinished.countDown() })
+                await(failureDescription = { "The next synchronization run did not finish" }) {
+                    nextFinished.count == 0L
+                }
+                val nextRecord = repository.get(id)!!
+                assertEquals(SyncStatus.COMPLETE, nextRecord.status)
+                assertEquals(appliedRecord.baseline, nextRecord.baseline)
+                assertFalse("An unchanged resolved folder should be a no-op",
+                    fixture.requests.any { it.method in mutatingMethods })
+            } finally {
+                controller?.pause()?.stop()?.destroy()
+                SyncManager.cancelManual()
+                repository.remove(id)
+                SyncManager.refresh()
+            }
         }
     }
 
@@ -694,6 +819,14 @@ class SyncConflictUiTest {
     }
 
     private fun managerField(name: String) = SyncManager.javaClass.getDeclaredField(name).apply { isAccessible = true }
+
+    private class UiSyncCallbacks : SyncCallbacks {
+        override val loggingEnabled = false
+        override fun checkCancelled() = Unit
+        override fun onProgress(status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long) = Unit
+        override fun onOperation(operation: SyncOperation) = Unit
+        override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
+    }
 
     private fun invokeRecoveryConfirmation(
         fragment: SyncRecoveryFragment,

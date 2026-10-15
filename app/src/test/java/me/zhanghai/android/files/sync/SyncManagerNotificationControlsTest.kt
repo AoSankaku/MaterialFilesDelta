@@ -744,6 +744,41 @@ class SyncManagerNotificationControlsTest {
         }
     }
 
+    @Test fun approvedResolutionKeepsStrongTagCacheForUnrelatedFiles() {
+        SyncDavTestServer(emitEntityTags = true, nextcloudLayout = true).use { dav ->
+            dav.left.resolve("shared.mp3").writeText("left")
+            dav.right.resolve("shared.mp3").writeText("rght")
+            val unchanged = ByteArray(128 * 1024) { (it % 251).toByte() }
+            dav.left.resolve("unchanged.mp3").writeBytes(unchanged)
+            dav.right.resolve("unchanged.mp3").writeBytes(unchanged)
+            val remoteTask = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), mode = SyncMode.TWO_WAY,
+                blockMobileTwoWayOverride = false)
+            updateRecord(record().copy(task = remoteTask, status = SyncStatus.IDLE))
+            val scanned = CountDownLatch(1)
+            assertTrue(SyncManager.runManual(task.id, null) { scanned.countDown() })
+            assertTrue(awaitMainCallback(scanned))
+            assertEquals(SyncStatus.CONFLICT, record().status)
+            val comparison = SyncManager.comparison(task.id)!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("shared.mp3" to SyncSide.LEFT))
+            val preview = SyncManager.prepareResolution(task.id, resolution)!!
+            assertTrue(SyncManager.approveResolution(task.id, resolution, preview.fingerprint))
+
+            dav.requests.clear()
+            val applied = CountDownLatch(1)
+            assertTrue(SyncManager.runManual(task.id, preview.fingerprint) { applied.countDown() })
+            assertTrue(awaitMainCallback(applied))
+
+            assertEquals(SyncStatus.COMPLETE, record().status)
+            assertEquals("left", dav.right.resolve("shared.mp3").readText())
+            assertFalse("Unchanged strong-ETag files were downloaded again",
+                dav.requests.any { it.method == "GET" && it.path.endsWith("/unchanged.mp3") })
+            assertTrue(dav.requests.any { it.method == "GET" && it.path.endsWith("/left/shared.mp3") })
+            assertTrue(dav.requests.any { it.method == "GET" && it.path.endsWith("/right/shared.mp3") })
+        }
+    }
+
     @Test fun acceptedManualRunClearsItsOldWarningBeforeTheWorkerStarts() {
         SyncDavTestServer().use { dav ->
             val remoteTask = task.copy(leftUri = dav.leftPath.toUri().toString(),

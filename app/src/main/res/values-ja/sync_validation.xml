@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_log_reason_entry_appeared">予定になかったファイルまたはフォルダーが存在します</string>
+    <string name="sync_log_reason_entry_disappeared">予定していたファイルまたはフォルダーが見つかりません</string>
+    <string name="sync_log_reason_entry_type">ファイルまたはフォルダーの種類が変わりました</string>
+    <string name="sync_log_reason_entry_size">ファイルのサイズが変わりました</string>
+    <string name="sync_log_reason_entry_content">ファイルの内容が変わりました</string>
+</resources>

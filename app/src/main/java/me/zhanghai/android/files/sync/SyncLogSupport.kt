@@ -64,6 +64,7 @@ data class SyncFailureDiagnostic(
                 if (actualPath.isBlank()) actualPath = root.relativePath
                 root = root.cause ?: break
             }
+            (root as? StaleSyncPlanException)?.side?.let { actualSide = it }
             val chain = generateSequence(error as Throwable?) { it.cause }.take(4).toList()
             val names = chain.map { it.javaClass.simpleName.take(64).ifBlank { "Exception" } }
             val status = chain.firstNotNullOfOrNull(::httpStatus)
@@ -82,7 +83,9 @@ data class SyncFailureDiagnostic(
         private fun classify(chain: List<Throwable>, status: Int?): String {
             val names = chain.map { it.javaClass.simpleName }
             if (names.any { it == "SyncRecoveryException" }) return "recovery_required"
-            if (names.any { it == "StaleSyncPlanException" }) return "changed_during_sync"
+            chain.filterIsInstance<StaleSyncPlanException>().firstOrNull()?.let {
+                return it.change?.reason ?: "changed_during_sync"
+            }
             if (status != null) {
                 return when (status) {
                     401, 403 -> "permission_denied"
@@ -461,6 +464,11 @@ internal object SyncLogFormatter {
         "unsupported_root" -> me.zhanghai.android.files.R.string.sync_log_reason_unsupported_root
         "tree_limit" -> me.zhanghai.android.files.R.string.sync_log_reason_tree_limit
         "changed_during_sync" -> me.zhanghai.android.files.R.string.sync_log_reason_changed
+        "entry_appeared" -> me.zhanghai.android.files.R.string.sync_log_reason_entry_appeared
+        "entry_disappeared" -> me.zhanghai.android.files.R.string.sync_log_reason_entry_disappeared
+        "entry_type_changed" -> me.zhanghai.android.files.R.string.sync_log_reason_entry_type
+        "entry_size_changed" -> me.zhanghai.android.files.R.string.sync_log_reason_entry_size
+        "entry_content_changed" -> me.zhanghai.android.files.R.string.sync_log_reason_entry_content
         "recovery_required" -> me.zhanghai.android.files.R.string.sync_log_reason_recovery
         "remote_unavailable" -> me.zhanghai.android.files.R.string.sync_log_reason_remote_unavailable
         "http_error" -> me.zhanghai.android.files.R.string.sync_log_reason_http

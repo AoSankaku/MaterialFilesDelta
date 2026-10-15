@@ -39,7 +39,18 @@ import me.zhanghai.android.files.util.toHexString
 /** Indicates reserved sync staging data needs manual recovery before another run. */
 class SyncRecoveryException(cause: Throwable? = null) : IOException("Sync recovery required", cause)
 
-internal class StaleSyncPlanException : IOException("Sync plan changed")
+internal enum class SyncEntryChange(val reason: String) {
+    APPEARED("entry_appeared"),
+    DISAPPEARED("entry_disappeared"),
+    TYPE("entry_type_changed"),
+    SIZE("entry_size_changed"),
+    CONTENT("entry_content_changed")
+}
+
+internal class StaleSyncPlanException(
+    val side: SyncSide? = null,
+    val change: SyncEntryChange? = null
+) : IOException("Sync plan changed")
 internal class SyncCallbackFailure(cause: Exception) : IOException("Sync callback failed", cause)
 
 private class GuardedSyncCallbacks(
@@ -120,8 +131,8 @@ object SyncRunner {
         val target = SyncScanner.pathFor(targetRoot, targetRelativePath)
         validateStableRoot(sourceRoot)
         validateStableRoot(targetRoot)
-        revalidate(sourceRoot, source, expectedSource, callbacks)
-        revalidate(targetRoot, target, expectedTarget, callbacks)
+        revalidate(sourceRoot, source, expectedSource, callbacks, sourceSide)
+        revalidate(targetRoot, target, expectedTarget, callbacks, side)
         copyWithBackup(
             sourceRoot, source, targetRoot, target, expectedSource, expectedTarget,
             callbacks, expectedSource.size, 0, 0, { it }, side, sourceSide,
@@ -515,7 +526,7 @@ object SyncRunner {
         validateStableRoot(targetRoot)
         val target = SyncScanner.pathFor(targetRoot, operation.relativePath)
         val expectedTarget = operation.expectedTarget
-        revalidate(targetRoot, target, expectedTarget, callbacks)
+        revalidate(targetRoot, target, expectedTarget, callbacks, operation.side)
 
         when (operation.kind) {
             SyncOperationKind.DELETE -> deleteVerified(
@@ -529,8 +540,8 @@ object SyncRunner {
                 val source = sourceRoot ?: throw StaleSyncPlanException()
                 validateStableRoot(source)
                 val sourcePath = SyncScanner.pathFor(source, operation.relativePath)
-                revalidate(source, sourcePath, operation.expectedSource, callbacks)
-                revalidate(targetRoot, target, null, callbacks)
+                revalidate(source, sourcePath, operation.expectedSource, callbacks, operation.sourceSide)
+                revalidate(targetRoot, target, null, callbacks, operation.side)
                 val parent = target.parent ?: throw StaleSyncPlanException()
                 SyncScanner.validateAncestors(targetRoot, parent, includeLeaf = true)
                 Files.createDirectory(target)
@@ -542,7 +553,7 @@ object SyncRunner {
                 validateStableRoot(source)
                 val sourcePath = SyncScanner.pathFor(source, operation.relativePath)
                 val expectedSource = operation.expectedSource ?: throw StaleSyncPlanException()
-                revalidate(source, sourcePath, expectedSource, callbacks)
+                revalidate(source, sourcePath, expectedSource, callbacks, operation.sourceSide)
                 copyWithBackup(
                     source, sourcePath, targetRoot, target, expectedSource, expectedTarget,
                     callbacks, totalBytes, completedOperations, totalOperations, bytesCopied,
@@ -1032,11 +1043,27 @@ object SyncRunner {
         }
     }
 
-    private fun revalidate(root: Path, path: Path, expected: SyncEntry?, callbacks: SyncCallbacks) {
-        val includeLeaf = expected != null
-        SyncScanner.validateAncestors(root, path, includeLeaf)
+    private fun revalidate(
+        root: Path,
+        path: Path,
+        expected: SyncEntry?,
+        callbacks: SyncCallbacks,
+        side: SyncSide? = null
+    ) {
+        // readEntry performs the no-follow leaf checks. Validate parents separately so a
+        // missing leaf is reported as a changed plan rather than an unattributed I/O error.
+        SyncScanner.validateAncestors(root, path, includeLeaf = false)
         val current = readEntryIfMissing(path, callbacks)
-        if (current != expected) throw StaleSyncPlanException()
+        if (current != expected) {
+            val change = when {
+                expected == null -> SyncEntryChange.APPEARED
+                current == null -> SyncEntryChange.DISAPPEARED
+                current.directory != expected.directory -> SyncEntryChange.TYPE
+                current.size != expected.size -> SyncEntryChange.SIZE
+                else -> SyncEntryChange.CONTENT
+            }
+            throw StaleSyncPlanException(side, change)
+        }
     }
 
     private fun verifyEntry(path: Path, expected: SyncEntry, callbacks: SyncCallbacks) {

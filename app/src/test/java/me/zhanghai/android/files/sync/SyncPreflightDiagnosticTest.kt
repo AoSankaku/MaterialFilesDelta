@@ -60,6 +60,23 @@ class SyncPreflightDiagnosticTest {
         }
     }
 
+    @Test fun disappearedSourceReportsMissingOnSourceWithoutWriting() {
+        SyncDavTestServer().use { fixture ->
+            fixture.left.resolve("song.mp3").writeText("source")
+            val result = runAfterPlanning(fixture) {
+                fixture.delete(fixture.leftPath.resolve("song.mp3"))
+            }
+
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("plan_changed", result.detail)
+            assertEquals(SyncSide.LEFT, result.failure?.side)
+            assertEquals("entry_disappeared", result.failure?.reason)
+            assertFalse(fixture.right.resolve("song.mp3").exists())
+            assertNoSyncWrites(fixture)
+            assertLocalizedReason(result, "The expected file or folder is missing", "予定していたファイルまたはフォルダーが見つかりません")
+        }
+    }
+
     private fun runAfterPlanning(fixture: SyncDavTestServer, change: () -> Unit): SyncRunResult {
         var changed = false
         val callbacks = object : SyncCallbacks {

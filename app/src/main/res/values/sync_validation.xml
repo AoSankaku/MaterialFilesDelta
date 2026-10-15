@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_log_reason_entry_appeared">An unexpected file or folder exists</string>
+    <string name="sync_log_reason_entry_disappeared">The expected file or folder is missing</string>
+    <string name="sync_log_reason_entry_type">The file or folder type changed</string>
+    <string name="sync_log_reason_entry_size">File size changed</string>
+    <string name="sync_log_reason_entry_content">File contents changed</string>
+</resources>

@@ -90,6 +90,18 @@ class NextcloudUploadHashEligibilityTest {
         ))
     }
 
+    @Test fun selectedAccountUnderSavedDavAncestorEnablesNamesAndUploadHashes() {
+        val authority = Authority(Protocol.DAV, "dav.example", 8080, "account")
+        val fileSystem = WebDavFileSystemProvider.getOrNewFileSystem(authority)
+        val savedRoot = WebDavServer(null, null, authority, NoneAuthentication, "install/remote.php/dav")
+        val account = fileSystem.getPath("/install/remote.php/dav/files/user")
+
+        assertTrue(isNextcloudPath(account, listOf(savedRoot)))
+        assertTrue(isNextcloudUploadHashEligible(account.resolve(".stage"), listOf(savedRoot)))
+        assertFalse(isNextcloudPath(fileSystem.getPath("/other/remote.php/dav/files/user"), listOf(savedRoot)))
+        assertFalse(isNextcloudPath(fileSystem.getPath("/install/remote.php/dav/calendars/user"), listOf(savedRoot)))
+    }
+
     @Test fun genericRootsAndDifferentAuthoritiesDoNotEnableHashRequest() {
         val authority = Authority(Protocol.DAV, "dav.example", 8080, "account")
         val otherAuthority = authority.copy(host = "dav.example.attacker.invalid")

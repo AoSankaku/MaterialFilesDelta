@@ -11,7 +11,7 @@ import me.zhanghai.android.files.storage.WebDavServer
 import me.zhanghai.android.files.util.valueCompat
 
 internal fun isNextcloudUploadHashEligible(stage: Path): Boolean =
-    isNextcloudPath(stage)
+    isNextcloudUploadHashEligible(stage, Settings.STORAGES.valueCompat)
 
 internal fun isNextcloudPath(path: Path): Boolean = isNextcloudPath(path, Settings.STORAGES.valueCompat)
 
@@ -22,15 +22,18 @@ internal fun isNextcloudPath(path: Path, storages: List<Storage>): Boolean {
         when (storage) {
             is NextcloudServer -> storage.authority == webDavPath.authority &&
                 isWithin(normalizedPath, storage.path)
+            // A saved bookmark may be above the account route; inspect the selected path.
             is WebDavServer -> storage.authority == webDavPath.authority &&
-                isWithin(normalizedPath, storage.path) && hasNextcloudDavRoot(storage.path.normalize())
+                isWithin(normalizedPath, storage.path) && hasNextcloudDavRoot(normalizedPath)
             else -> false
         }
     }
 }
 
 internal fun isNextcloudUploadHashEligible(stage: Path, storages: List<Storage>): Boolean {
-    return isNextcloudPath(stage, storages)
+    // Inspect the containing directory so the stage filename cannot be mistaken for the
+    // account segment of an incomplete /remote.php/dav/files bookmark.
+    return stage.parent?.let { isNextcloudPath(it, storages) } == true
 }
 
 private fun isWithin(stage: Path, savedRoot: Path): Boolean = stage.startsWith(savedRoot.normalize())

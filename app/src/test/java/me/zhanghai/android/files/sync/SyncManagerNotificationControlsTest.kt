@@ -40,6 +40,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import java.io.File
+import java.lang.reflect.InvocationTargetException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -637,6 +638,115 @@ class SyncManagerNotificationControlsTest {
         assertEquals(listOf(firstTask.id), dueTaskIds())
     }
 
+    @Test fun taskIntervalChangePreservesActiveScheduledRunAndRelatedState() {
+        val now = System.currentTimeMillis()
+        val baseline = mapOf("tracked.txt" to recoveryEntry("tracked baseline"))
+        val initial = record().copy(
+            task = task.copy(intervalMinutes = 15, backgroundEnabledOverride = true),
+            status = SyncStatus.SYNCING,
+            completed = 3,
+            total = 8,
+            bytes = 300,
+            totalBytes = 800,
+            lastRunMillis = now - 45 * 60_000L,
+            pendingDeletes = listOf("deleted.txt"),
+            pendingPlanFingerprint = "interval-approval",
+            initialized = true,
+            conflicts = listOf("conflict.txt"),
+            pendingResolution = SyncResolution(
+                "interval-comparison", choices = mapOf("conflict.txt" to SyncSide.LEFT)
+            ),
+            estimatedRemainingMillis = 120_000
+        )
+        updateRecord(initial)
+        repository().checkpoint(task.id, emptyMap(), baseline)
+
+        val secondTask = task.copy(
+            id = "${task.id}-other",
+            name = "Other scheduled task",
+            leftUri = File(root, "other-left").toURI().toString(),
+            rightUri = File(root, "other-right").toURI().toString(),
+            intervalMinutes = 15,
+            backgroundEnabledOverride = true
+        )
+        repository().insert(SyncRecord(secondTask, status = SyncStatus.IDLE))
+        SyncManager.refresh()
+        assertTrue(SyncManager.reschedule(application))
+        val before = repository().get(task.id)!!
+        val otherBefore = repository().get(secondTask.id)!!
+        val scheduledRun = newRun(task.id, manual = false)
+        activeRuns()[task.id] = scheduledRun
+        try {
+            assertEquals(listOf(secondTask.id), dueTaskIds())
+            val scheduledJobsBefore = scheduledJobCount()
+
+            assertTrue(setTaskIntervalMinutesReflectively(task.id, 60))
+
+            assertEquals(before.copy(task = before.task.copy(intervalMinutes = 60)),
+                repository().get(task.id))
+            assertEquals(otherBefore, repository().get(secondTask.id))
+            assertTrue("Changing an interval must not replace the scheduled Run",
+                activeRuns()[task.id] === scheduledRun)
+            assertFalse("Changing an interval must not cancel the scheduled Run", isCancelled(scheduledRun))
+            assertEquals(scheduledJobsBefore, scheduledJobCount())
+            assertEquals(listOf(secondTask.id), dueTaskIds())
+
+            val futureDueRecord = repository().get(task.id)!!.copy(status = SyncStatus.COMPLETE)
+            val fifteenMinuteRecord = futureDueRecord.copy(
+                task = futureDueRecord.task.copy(intervalMinutes = 15)
+            )
+            assertTrue(SyncSchedulePolicy.dueTasks(listOf(fifteenMinuteRecord), now,
+                backgroundEnabled = false).any { it.task.id == task.id })
+            assertFalse(SyncSchedulePolicy.dueTasks(listOf(futureDueRecord), now,
+                backgroundEnabled = false).any { it.task.id == task.id })
+        } finally {
+            activeRuns().remove(task.id)
+        }
+    }
+
+    @Test fun taskIntervalChangePersistsAcrossRepositoryReopenAndChangesDueTime() {
+        val now = System.currentTimeMillis()
+        updateRecord(record().copy(
+            task = task.copy(intervalMinutes = 15, backgroundEnabledOverride = true),
+            status = SyncStatus.COMPLETE,
+            lastRunMillis = now - 45 * 60_000L
+        ))
+
+        assertTrue(setTaskIntervalMinutesReflectively(task.id, 60))
+
+        val reopened = SyncRepository(application)
+        try {
+            val persisted = reopened.get(task.id)!!
+            assertEquals(60, persisted.task.intervalMinutes)
+            assertTrue(SyncSchedulePolicy.dueTasks(listOf(persisted), now,
+                backgroundEnabled = false).none { it.task.id == task.id })
+            val oldInterval = persisted.copy(task = persisted.task.copy(intervalMinutes = 15))
+            assertTrue(SyncSchedulePolicy.dueTasks(listOf(oldInterval), now,
+                backgroundEnabled = false).any { it.task.id == task.id })
+        } finally {
+            val databaseField = SyncRepository::class.java.getDeclaredField("database")
+                .apply { isAccessible = true }
+            (databaseField.get(reopened) as SQLiteDatabase).close()
+        }
+    }
+
+    @Test fun taskIntervalRejectsOutOfRangeValuesAndReturnsFalseForMissingTask() {
+        val before = repository().get(task.id)!!
+        val invalidFailures = listOf(14, 1441).map { interval ->
+            runCatching { setTaskIntervalMinutesReflectively(task.id, interval) }.exceptionOrNull()
+        }
+
+        assertTrue("Intervals outside 15..1440 minutes must be rejected: $invalidFailures",
+            invalidFailures.all { it is IllegalArgumentException })
+        assertEquals(before, repository().get(task.id))
+        assertFalse(setTaskIntervalMinutesReflectively("missing-sync-task", 60))
+        assertEquals(before, repository().get(task.id))
+        assertTrue(setTaskIntervalMinutesReflectively(task.id, 15))
+        assertEquals(15, repository().get(task.id)!!.task.intervalMinutes)
+        assertTrue(setTaskIntervalMinutesReflectively(task.id, 1440))
+        assertEquals(1440, repository().get(task.id)!!.task.intervalMinutes)
+    }
+
     @Test fun disablingAndReenablingPreservesAttentionAndRecoveryState() {
         val pendingDeletes = listOf("deleted.txt")
         val pendingPlanFingerprint = "approved-plan"
@@ -1024,6 +1134,17 @@ class SyncManagerNotificationControlsTest {
         val constructor = runClass.getDeclaredConstructor(String::class.java, Boolean::class.javaPrimitiveType!!)
             .apply { isAccessible = true }
         return constructor.newInstance(id, manual)
+    }
+
+    private fun setTaskIntervalMinutesReflectively(id: String, minutes: Int): Boolean {
+        val method = SyncManager::class.java.getDeclaredMethod(
+            "setTaskIntervalMinutes", String::class.java, Int::class.javaPrimitiveType!!
+        ).apply { isAccessible = true }
+        return try {
+            method.invoke(SyncManager, id, minutes) as Boolean
+        } catch (exception: InvocationTargetException) {
+            throw exception.targetException
+        }
     }
 
     private fun isCancelled(run: Any): Boolean =

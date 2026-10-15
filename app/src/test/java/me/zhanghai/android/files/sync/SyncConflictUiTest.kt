@@ -299,6 +299,99 @@ class SyncConflictUiTest {
         }
     }
 
+    @Test fun taskDetailIntervalCanChangeWhileScanningAndSyncing() {
+        val id = saveTask("Editable task")
+        val otherId = saveTask("Other task")
+        val repository = taskRepository()
+        val other = repository.get(otherId)!!
+        for (status in listOf(SyncStatus.SCANNING, SyncStatus.SYNCING)) {
+            val initial = repository.get(id)!!.copy(
+                task = repository.get(id)!!.task.copy(intervalMinutes = 30),
+                status = status, completed = 2, total = 10, bytes = 20, totalBytes = 100,
+                lastRunMillis = 1234,
+                scanProgress = if (status == SyncStatus.SCANNING)
+                    SyncScanProgress(SyncScanStage.CHECKING, SyncSide.LEFT,
+                        completedEntries = 2, totalEntries = 10) else null
+            )
+            repository.update(initial)
+            SyncManager.refresh()
+            val controller = launchTaskActivity(SyncTaskActivity.createIntent(
+                RuntimeEnvironment.getApplication(), id))
+            var dialog: AlertDialog? = null
+            try {
+                val activity = controller.get()
+                val button = intervalButton(activity)
+                assertTrue("Interval editing should remain available during $status", button.isEnabled)
+                button.performClick()
+                dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+                assertEquals(7, dialog.listView.count)
+                assertEquals("The current interval should be selected", 1,
+                    dialog.listView.checkedItemPosition)
+
+                val progressed = initial.copy(completed = 3, bytes = 30,
+                    scanProgress = initial.scanProgress?.copy(completedEntries = 3))
+                repository.update(progressed)
+                SyncManager.refresh()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue("Progress updates must leave the interval dialog open", dialog.isShowing)
+                val choices = dialog.listView
+                choices.performItemClick(choices.adapter.getView(3, null, choices), 3,
+                    choices.adapter.getItemId(3))
+                await { button.text.contains(activity.getString(R.string.sync_interval_2_hours)) }
+
+                assertEquals(progressed.copy(task = progressed.task.copy(intervalMinutes = 120)),
+                    repository.get(id))
+                assertEquals("Changing one task must not change another", other, repository.get(otherId))
+                assertFalse(dialog.isShowing)
+                assertTrue(activity.findViewById<TextView>(R.id.modeText).text
+                    .contains(activity.getString(R.string.sync_interval_2_hours)))
+                button.performClick()
+                dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+                assertEquals(3, dialog.listView.checkedItemPosition)
+            } finally {
+                dialog?.dismiss()
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test fun taskDetailIntervalCancelKeepsCurrentSetting() {
+        val id = saveTask("Disabled scheduled task")
+        val repository = taskRepository()
+        val original = repository.get(id)!!.let {
+            it.copy(task = it.task.copy(enabled = false, intervalMinutes = 360))
+        }
+        repository.update(original)
+        SyncManager.refresh()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(
+            RuntimeEnvironment.getApplication(), id))
+        var dialog: AlertDialog? = null
+        try {
+            val activity = controller.get()
+            val button = intervalButton(activity)
+            assertTrue("A task need not be enabled to edit its interval", button.isEnabled)
+            button.performClick()
+            dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals(4, dialog.listView.checkedItemPosition)
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(dialog.isShowing)
+            assertEquals(original, repository.get(id))
+            assertEquals(original, SyncManager.records.value.single { it.task.id == id })
+        } finally {
+            dialog?.dismiss()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private fun intervalButton(activity: SyncTaskActivity): MaterialButton {
+        val title = activity.getString(R.string.sync_interval_title)
+        val button = descendants(taskFragment(activity).requireView())
+            .filterIsInstance<MaterialButton>().firstOrNull { it.text.startsWith(title) }
+        assertNotNull("An existing task must expose its interval editor", button)
+        return button!!
+    }
+
     @Test fun sameTaskIntentKeepsTheOpenRemoveConfirmation() {
         val id = saveTask("Task with open confirmation")
         val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))

@@ -193,7 +193,9 @@ class SyncConflictUiTest {
         }
     }
 
-    @Test fun taskDetailProgressUpdatePreservesScrolledSelectablePaths() {
+    @Test
+    @Config(qualifiers = "w360dp-h480dp-mdpi")
+    fun taskDetailProgressUpdatePreservesScrolledSelectablePaths() {
         val id = saveTask("Task with long paths")
         val repository = taskRepository()
         val repeatedSegments = List(24) { "long-folder-name" }.joinToString("/")
@@ -224,12 +226,21 @@ class SyncConflictUiTest {
             val density = activity.resources.displayMetrics.density
             val width = (360 * density).toInt()
             val height = (480 * density).toInt()
-            decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-            decor.layout(0, 0, width, height)
             val fragmentView = taskFragment(activity).requireView()
             val scroll = fragmentView as NestedScrollView
             scroll.isSmoothScrollingEnabled = false
+            fun settleFrames() {
+                repeat(40) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    decor.layout(0, 0, width, height)
+                    decor.viewTreeObserver.dispatchOnPreDraw()
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+                    scroll.computeScroll()
+                }
+            }
+            settleFrames()
             val paths = activity.findViewById<TextView>(R.id.pathsText)
             val progress = activity.findViewById<TextView>(R.id.progressText)
             assertTrue("Selectable folder paths should receive focus", paths.requestFocus())
@@ -237,20 +248,10 @@ class SyncConflictUiTest {
             Selection.setSelection(pathText, pathText.length - 1, pathText.length)
 
             // Settle selection's own pre-draw scroll request before applying the user's scroll.
-            repeat(4) {
-                decor.viewTreeObserver.dispatchOnPreDraw()
-                shadowOf(Looper.getMainLooper()).idle()
-                ShadowSystemClock.advanceBy(Duration.ofMillis(16))
-                scroll.computeScroll()
-            }
+            settleFrames()
             val child = scroll.getChildAt(0)
             scroll.scrollTo(0, (child.measuredHeight - scroll.height).coerceAtLeast(0))
-            repeat(4) {
-                decor.viewTreeObserver.dispatchOnPreDraw()
-                shadowOf(Looper.getMainLooper()).idle()
-                ShadowSystemClock.advanceBy(Duration.ofMillis(16))
-                scroll.computeScroll()
-            }
+            settleFrames()
             val scrollBefore = scroll.scrollY
             val selectionBefore = paths.selectionStart to paths.selectionEnd
             val progressBefore = progress.text.toString()
@@ -277,12 +278,7 @@ class SyncConflictUiTest {
             ))
             SyncManager.refresh()
             await { progress.text.toString() != progressBefore }
-            repeat(4) {
-                decor.viewTreeObserver.dispatchOnPreDraw()
-                shadowOf(Looper.getMainLooper()).idle()
-                ShadowSystemClock.advanceBy(Duration.ofMillis(16))
-                scroll.computeScroll()
-            }
+            settleFrames()
 
             val selectionAfter = paths.selectionStart to paths.selectionEnd
             val issues = buildList {

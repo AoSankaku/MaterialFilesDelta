@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.TextUtils
 import android.text.format.DateFormat
 import android.view.LayoutInflater
 import android.view.View
@@ -169,9 +170,11 @@ class SyncTaskDetailFragment : Fragment() {
         val task = current.task
         (requireActivity() as AppCompatActivity).title =
             task.name.ifBlank { getString(R.string.sync_title) }
-        binding.pathsText.text = getString(
+        val paths = getString(
             R.string.sync_task_paths, displayPath(task.leftUri), displayPath(task.rightUri)
         )
+        // Replacing selectable text resets its selection and scrolls the focused view into sight.
+        if (!TextUtils.equals(binding.pathsText.text, paths)) binding.pathsText.text = paths
         binding.modeText.text = getString(
             if (task.mode == SyncMode.ONE_WAY) R.string.sync_task_mode_interval_one_way
             else R.string.sync_task_mode_interval_two_way,

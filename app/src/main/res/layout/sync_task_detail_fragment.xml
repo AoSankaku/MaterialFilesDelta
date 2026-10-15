@@ -111,7 +111,7 @@
                 android:text="@string/sync_task_folders_heading"
                 android:textAppearance="?textAppearanceTitleMedium" />
 
-            <TextView
+            <me.zhanghai.android.files.sync.SyncTaskPathsTextView
                 android:id="@+id/pathsText"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

@@ -223,6 +223,16 @@ object SyncManager {
         return true
     }
 
+    fun setTaskIntervalMinutes(id: String, minutes: Int): Boolean = synchronized(lock) {
+        require(minutes in 15..1440)
+        val record = currentRecordLocked(id) ?: return@synchronized false
+        if (record.task.intervalMinutes == minutes) return@synchronized true
+        // The shared scheduler reads each task's interval on its next check. Keep active runs
+        // and the shared job intact, and update the latest record rather than a UI snapshot.
+        mutateLocked(id) { it.copy(task = it.task.copy(intervalMinutes = minutes)) }
+        true
+    }
+
     fun setLogging(id: String, enabled: Boolean) {
         synchronized(lock) {
             mutateLocked(id) { it.copy(task = it.task.copy(logEnabled = enabled)) }

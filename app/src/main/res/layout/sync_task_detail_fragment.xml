@@ -140,6 +140,23 @@
                 android:minHeight="48dp"
                 android:text="@string/sync_task_enabled" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/intervalButton"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/sync_interval_title" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/sync_task_interval_help"
+                android:textAppearance="?textAppearanceBodySmall" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

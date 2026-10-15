@@ -106,6 +106,7 @@ class SyncTaskDetailFragment : Fragment() {
         binding.loggingSwitch.setOnCheckedChangeListener { _, enabled ->
             if (!isChangingLogging) SyncManager.setLogging(taskId, enabled)
         }
+        binding.intervalButton.setOnClickListener { showIntervalChoices() }
         binding.backgroundOverrideButton.setOnClickListener { showBackgroundOverrideChoices() }
         binding.mobileOverrideButton.setOnClickListener { showMobileOverrideChoices() }
         binding.syncNowButton.setOnClickListener { onStartNow() }
@@ -179,6 +180,9 @@ class SyncTaskDetailFragment : Fragment() {
             if (task.mode == SyncMode.ONE_WAY) R.string.sync_task_mode_interval_one_way
             else R.string.sync_task_mode_interval_two_way,
             intervalLabel(task.intervalMinutes)
+        )
+        binding.intervalButton.text = getString(
+            R.string.sync_task_interval_summary, intervalLabel(task.intervalMinutes)
         )
         binding.statusText.text = statusText(current)
         binding.statusText.contentDescription = getString(
@@ -290,6 +294,21 @@ class SyncTaskDetailFragment : Fragment() {
     private fun settingValue(value: Boolean): String = getString(
         if (value) R.string.sync_override_value_on else R.string.sync_override_value_off
     )
+
+    private fun showIntervalChoices() {
+        val task = record?.task ?: return
+        val selected = INTERVAL_MINUTES.indexOf(task.intervalMinutes).coerceAtLeast(0)
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sync_interval_title)
+            .setSingleChoiceItems(R.array.sync_interval_entries, selected) { dialog, which ->
+                dialog.dismiss()
+                if (!SyncManager.setTaskIntervalMinutes(taskId, INTERVAL_MINUTES[which])) {
+                    showToast(R.string.sync_task_setting_save_failed)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .showWithLifecycle(viewLifecycleOwner)
+    }
 
     private fun showBackgroundOverrideChoices() {
         val current = record?.task ?: return
@@ -730,6 +749,7 @@ class SyncTaskDetailFragment : Fragment() {
     }
 
     companion object {
+        private val INTERVAL_MINUTES = listOf(15, 30, 60, 120, 360, 720, 1440)
         private const val MAX_LOG_COPY_CHARACTERS = 100_000
         private const val ARG_TASK_ID = "sync.taskId"
         private const val STATE_HAS_PENDING_BACKGROUND_OVERRIDE = "sync.pendingBackgroundOverrideSet"

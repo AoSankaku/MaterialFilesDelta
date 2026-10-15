@@ -233,7 +233,7 @@ class SyncConflictFragment : Fragment() {
                 }
             }
         }
-        dialog.show()
+        dialog.showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun requestStart() {
@@ -251,7 +251,7 @@ class SyncConflictFragment : Fragment() {
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun startPending() {

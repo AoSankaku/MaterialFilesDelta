@@ -709,7 +709,7 @@ class SyncRecoveryFragment : Fragment() {
                 else promptForFilename(item)
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun promptForFilename(item: SyncRecoveryItem) {
@@ -732,7 +732,7 @@ class SyncRecoveryFragment : Fragment() {
                 model.mapTarget(taskId, item.id, name, path)
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun isSingleFilename(value: String): Boolean =
@@ -765,7 +765,7 @@ class SyncRecoveryFragment : Fragment() {
                 settingsLauncher.launch(intent)
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun confirmAction(
@@ -879,7 +879,7 @@ class SyncRecoveryFragment : Fragment() {
             .setNegativeButton(android.R.string.cancel, null)
             .setNeutralButton(R.string.sync_recovery_confirm_details, null)
             .create()
-        dialog.show()
+        dialog.showWithLifecycle(viewLifecycleOwner)
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
             if (isAdded) showConfirmationDetails(fullDetails)
         }
@@ -895,7 +895,7 @@ class SyncRecoveryFragment : Fragment() {
         dialog.setOnShowListener {
             dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
         }
-        dialog.show()
+        dialog.showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun distinctRemovalVersions(
@@ -944,7 +944,7 @@ class SyncRecoveryFragment : Fragment() {
                     preview(version, displayPath, mimeType)
                 }
                 .setNegativeButton(android.R.string.cancel, null)
-                .show()
+                .showWithLifecycle(viewLifecycleOwner)
             return
         }
         preview(version, displayPath, inferredMimeType)
@@ -1052,7 +1052,7 @@ class SyncRecoveryFragment : Fragment() {
         MaterialAlertDialogBuilder(host)
             .setMessage(message())
             .setPositiveButton(android.R.string.ok, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun showTextPreview(
@@ -1078,7 +1078,7 @@ class SyncRecoveryFragment : Fragment() {
         dialog.setOnShowListener {
             dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
         }
-        dialog.show()
+        dialog.showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun sideName(side: SyncSide) =

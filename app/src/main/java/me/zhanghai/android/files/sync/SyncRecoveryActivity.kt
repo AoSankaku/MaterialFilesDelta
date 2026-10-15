@@ -51,5 +51,6 @@ class SyncRecoveryActivity : AppActivity() {
         fun createIntent(context: Context, taskId: String): Intent =
             Intent(context, SyncRecoveryActivity::class.java)
                 .putExtra(SyncTaskActivity.EXTRA_TASK_ID, taskId)
+                .reuseSyncActivity()
     }
 }

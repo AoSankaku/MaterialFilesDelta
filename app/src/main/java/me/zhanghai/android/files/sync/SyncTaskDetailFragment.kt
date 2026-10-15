@@ -311,7 +311,7 @@ class SyncTaskDetailFragment : Fragment() {
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun changeBackgroundOverride(value: Boolean?) {
@@ -378,7 +378,7 @@ class SyncTaskDetailFragment : Fragment() {
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun onStartNow() {
@@ -452,7 +452,7 @@ class SyncTaskDetailFragment : Fragment() {
                 startManualSync(fingerprint)
             }
         }
-        dialog.show()
+        dialog.showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun showConflictReview(current: SyncRecord) {
@@ -498,7 +498,7 @@ class SyncTaskDetailFragment : Fragment() {
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun showLogs() {
@@ -537,7 +537,7 @@ class SyncTaskDetailFragment : Fragment() {
                         dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_NEUTRAL)
                             .setOnClickListener { confirmClearLogs(dialog) }
                     }
-                    dialog.show()
+                    dialog.showWithLifecycle(viewLifecycleOwner)
                 }
         }
     }
@@ -553,7 +553,7 @@ class SyncTaskDetailFragment : Fragment() {
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun copyLogs(text: String) {
@@ -610,7 +610,7 @@ class SyncTaskDetailFragment : Fragment() {
             .setNegativeButton(android.R.string.cancel) { _, _ ->
                 if (backgroundOptIn) clearPendingBackgroundOverride()
             }
-            .show()
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun openNotificationSettings(backgroundOptIn: Boolean) {

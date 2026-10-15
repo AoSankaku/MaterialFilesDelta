@@ -80,7 +80,7 @@ class SyncFragment : Fragment() {
         activity.title = getString(R.string.sync_title)
 
         binding.addTaskButton.setOnClickListener {
-            startActivity(Intent(requireContext(), SyncTaskActivity::class.java))
+            startActivity(SyncTaskActivity.createIntent(requireContext()))
         }
         binding.backgroundSwitch.setOnCheckedChangeListener { _, checked ->
             if (!isChangingBackgroundSetting) onBackgroundSettingChanged(checked)

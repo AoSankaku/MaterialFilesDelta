@@ -383,7 +383,7 @@ private val menuItems: List<NavigationItem>
     get() = listOf(
         IntentMenuItem(
             R.drawable.sync_icon_white_24dp, R.string.sync_title,
-            SyncActivity::class.createIntent()
+            SyncActivity.createIntent()
         ),
         IntentMenuItem(
             R.drawable.delete_icon_control_normal_24dp, R.string.trash_title,

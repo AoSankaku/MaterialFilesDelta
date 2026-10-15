@@ -70,6 +70,8 @@ class SyncConflictUiTest {
     @Test fun syncNavigationFactoriesAndProgressNotificationUseReusableSingleTopRoutes() {
         val application = RuntimeEnvironment.getApplication()
         val routedIntents = listOf(
+            SyncActivity.createIntent(application),
+            SyncTaskActivity.createIntent(application),
             SyncTaskActivity.createIntent(application, "task"),
             SyncConflictActivity.createIntent(application, "task"),
             SyncRecoveryActivity.createIntent(application, "task")

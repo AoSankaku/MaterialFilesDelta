@@ -27,9 +27,25 @@ class SyncConflictActivity : AppActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (isRecoveryRedirected) return
+        val oldTaskId = getIntent().getStringExtra(SyncTaskActivity.EXTRA_TASK_ID)
+        setIntent(intent)
+        val taskId = intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID) ?: run {
+            finish()
+            return
+        }
+        if (taskId == oldTaskId) return
+        supportFragmentManager.commit {
+            replace(R.id.syncTaskContent, SyncConflictFragment.newInstance(taskId))
+        }
+    }
+
     companion object {
         fun createIntent(context: Context, taskId: String): Intent =
             Intent(context, SyncConflictActivity::class.java)
                 .putExtra(SyncTaskActivity.EXTRA_TASK_ID, taskId)
+                .reuseSyncActivity()
     }
 }

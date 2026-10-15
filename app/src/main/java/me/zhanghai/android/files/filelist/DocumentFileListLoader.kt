@@ -80,6 +80,9 @@ internal class DocumentFileListLoader(private val sortOptions: FileSortOptions) 
                     cancellationSignal.throwIfCanceled()
                     val child = iterator.next()
                     checkActive()
+                    // Loading snapshots can still discover an earlier folder. Consume their
+                    // rows for the resolver cache, but wait for a complete ordering to show them.
+                    if (sortOptions.isDirectoriesFirst && !isComplete) continue
                     try {
                         val signature = child.toSignature()
                         val cachedItem = loadedDocumentsById[child.documentId]
@@ -100,8 +103,11 @@ internal class DocumentFileListLoader(private val sortOptions: FileSortOptions) 
                         e.printStackTrace()
                     }
                     val now = SystemClock.uptimeMillis()
-                    if (batch.size >= BATCH_SIZE || batch.isNotEmpty() &&
-                        now - batchStartedAt >= INITIAL_BATCH_DELAY_MILLIS
+                    // A provider may ignore the sort hint. Sort the whole lightweight snapshot
+                    // before classifying and publishing a stable directories-first prefix.
+                    if (!sortOptions.isDirectoriesFirst &&
+                        (batch.size >= BATCH_SIZE || batch.isNotEmpty() &&
+                            now - batchStartedAt >= INITIAL_BATCH_DELAY_MILLIS)
                     ) {
                         processBatch()
                     }

@@ -206,10 +206,11 @@ internal class FileListLiveData(
                                 }
 
                                 checkRequestActive(cancellation, cancellationSignal)
-                                if (metadataBatch.size >= INITIAL_PROGRESS_ITEM_COUNT ||
-                                    metadataBatch.isNotEmpty() &&
-                                    SystemClock.uptimeMillis() - batchStartedAt >=
-                                    INITIAL_PROGRESS_DELAY_MILLIS
+                                if (!sortOptions.isDirectoriesFirst &&
+                                    (metadataBatch.size >= INITIAL_PROGRESS_ITEM_COUNT ||
+                                        metadataBatch.isNotEmpty() &&
+                                        SystemClock.uptimeMillis() - batchStartedAt >=
+                                        INITIAL_PROGRESS_DELAY_MILLIS)
                                 ) {
                                     processBatch()
                                 }

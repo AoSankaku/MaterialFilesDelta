@@ -184,6 +184,64 @@ class SyncConflictUiTest {
         }
     }
 
+    @Test fun sameTaskIntentKeepsTheOpenRemoveConfirmation() {
+        val id = saveTask("Task with open confirmation")
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        var dialog: AlertDialog? = null
+        try {
+            val activity = controller.get()
+            val fragment = taskFragment(activity)
+            SyncTaskDetailFragment::class.java.getDeclaredMethod("confirmRemoveTask")
+                .apply { isAccessible = true }.invoke(fragment)
+            dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            assertTrue(dialog.isShowing)
+
+            val incoming = SyncTaskActivity.createIntent(activity, id)
+            deliverNewIntent(activity, incoming)
+            activity.supportFragmentManager.executePendingTransactions()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertSame(fragment, taskFragment(activity))
+            assertTrue("A same-task navigation must leave its confirmation open", dialog.isShowing)
+            assertSame(incoming, activity.intent)
+            assertNotNull(taskRepository().get(id))
+            assertFalse(activity.isFinishing)
+        } finally {
+            dialog?.dismiss()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun changingTasksDismissesTheOldRemoveConfirmationWithoutDeletingEitherTask() {
+        val firstId = saveTask("First task")
+        val secondId = saveTask("Second task")
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(
+            RuntimeEnvironment.getApplication(), firstId))
+        var dialog: AlertDialog? = null
+        try {
+            val activity = controller.get()
+            SyncTaskDetailFragment::class.java.getDeclaredMethod("confirmRemoveTask")
+                .apply { isAccessible = true }.invoke(taskFragment(activity))
+            dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            assertTrue(dialog.isShowing)
+
+            val incoming = SyncTaskActivity.createIntent(activity, secondId)
+            deliverNewIntent(activity, incoming)
+            activity.supportFragmentManager.executePendingTransactions()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse("The previous task's confirmation must close on task replacement", dialog.isShowing)
+            assertEquals(secondId, activity.intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID))
+            assertEquals(secondId, taskFragment(activity).arguments?.getString("sync.taskId"))
+            assertNotNull(taskRepository().get(firstId))
+            assertNotNull(taskRepository().get(secondId))
+            assertFalse(activity.isFinishing)
+        } finally {
+            dialog?.dismiss()
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun sameConflictIntentKeepsFragmentViewModelAndSelectedChoice() {
         exerciseScreen { controller ->
             val activity = controller.get()
@@ -958,7 +1016,7 @@ class SyncConflictUiTest {
 
     private fun saveTask(name: String): String {
         val id = UUID.randomUUID().toString()
-        val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+        val repository = taskRepository()
         repository.insert(SyncRecord(SyncTask(id, name, "file:///left", "file:///right", SyncMode.TWO_WAY)))
         SyncManager.refresh()
         return id
@@ -972,7 +1030,7 @@ class SyncConflictUiTest {
         val right = mapOf(fileName to SyncEntry(false, 4, digest("right-$name")))
         val plan = SyncPlanner.plan(SyncMode.TWO_WAY, left, right, baseline, "roots-$id")
         val task = SyncTask(id, name, "file:///left", "file:///right", SyncMode.TWO_WAY)
-        val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+        val repository = taskRepository()
         repository.insert(SyncRecord(task, status = SyncStatus.CONFLICT,
             pendingPlanFingerprint = plan.fingerprint, conflicts = plan.conflicts))
         repository.checkpoint(id, emptyMap(), baseline)
@@ -981,6 +1039,9 @@ class SyncConflictUiTest {
         SyncManager.refresh()
         return id
     }
+
+    private fun taskRepository(): SyncRepository =
+        (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
 
     private fun launchTaskActivity(intent: Intent): ActivityController<SyncTaskActivity> {
         val controller = Robolectric.buildActivity(SyncTaskActivity::class.java, intent).create().start()

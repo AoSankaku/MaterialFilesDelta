@@ -4,14 +4,17 @@ package me.zhanghai.android.files.sync
 
 import android.app.Application
 import android.content.Intent
+import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.RecoveryStore
 import me.zhanghai.android.files.app.StartupRecovery
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,6 +80,34 @@ class SyncRecoveryActivityTest {
         assertEquals(activity.getString(R.string.sync_recovery_title), activity.title)
     }
 
+    @Test fun sameTaskNotificationIntentKeepsPersistentMessageDialogOpen() {
+        val taskId = UUID.randomUUID().toString()
+        launch(taskId)
+        val fragment = recoveryFragment()
+        val dialog = showPersistentMessage(fragment)
+
+        deliverNewIntent(SyncRecoveryActivity.createIntent(activity, taskId))
+
+        assertSame(fragment, recoveryFragment())
+        assertTrue(dialog.isShowing)
+    }
+
+    @Test fun differentTaskNotificationIntentDismissesOldPersistentMessageDialog() {
+        val firstTaskId = UUID.randomUUID().toString()
+        val nextTaskId = UUID.randomUUID().toString()
+        launch(firstTaskId)
+        val oldFragment = recoveryFragment()
+        val dialog = showPersistentMessage(oldFragment)
+
+        deliverNewIntent(SyncRecoveryActivity.createIntent(activity, nextTaskId))
+        activity.supportFragmentManager.executePendingTransactions()
+
+        assertFalse("A dialog owned by the replaced recovery screen must be dismissed", dialog.isShowing)
+        assertNotSame(oldFragment, recoveryFragment())
+        assertEquals(nextTaskId,
+            recoveryFragment().arguments?.getString(SyncTaskActivity.EXTRA_TASK_ID))
+    }
+
     private fun launch(taskId: String) {
         controller = Robolectric.buildActivity(
             SyncRecoveryActivity::class.java,
@@ -88,6 +119,15 @@ class SyncRecoveryActivityTest {
 
     private fun recoveryFragment(): Fragment =
         activity.supportFragmentManager.findFragmentById(R.id.syncTaskContent)!!
+
+    private fun showPersistentMessage(fragment: Fragment): AlertDialog {
+        val method = SyncRecoveryFragment::class.java.getDeclaredMethod(
+            "showPersistentMessage", kotlin.Function0::class.java
+        ).apply { isAccessible = true }
+        val message: () -> CharSequence = { "Message from the old recovery task" }
+        method.invoke(fragment, message)
+        return org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+    }
 
     private fun deliverNewIntent(intent: Intent) {
         val method = generateSequence(activity.javaClass as Class<*>?) { it.superclass }

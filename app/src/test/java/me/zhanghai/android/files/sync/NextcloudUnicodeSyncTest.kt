@@ -6,6 +6,10 @@ import android.app.Application
 import java.security.MessageDigest
 import java.text.Normalizer
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.provider.webdav.client.NoneAuthentication
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.storage.WebDavServer
+import me.zhanghai.android.files.util.valueCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,6 +48,100 @@ class NextcloudUnicodeSyncTest {
                 assertTrue(result.plan.operations.isEmpty())
                 assertEquals("same content", nextcloudServer.right.resolve(composedName).readText())
                 assertFalse(nextcloudServer.requests.any { it.method in MUTATING_METHODS })
+            }
+        }
+    }
+
+    @Test fun decomposedLocalAndComposedNextcloudConflictCanResolveLeftAndBecomeNoOp() {
+        val decomposedName = "ほ\u3099くら.txt"
+        val composedName = Normalizer.normalize(decomposedName, Normalizer.Form.NFC)
+        SyncDavTestServer().use { spellingPreservingServer ->
+            SyncDavTestServer(nextcloudLayout = true, normalizeNfcLookup = true).use { nextcloudServer ->
+                spellingPreservingServer.left.resolve(decomposedName).writeText("local version")
+                nextcloudServer.right.resolve(composedName).writeText("remote version")
+
+                val conflict = run(spellingPreservingServer, nextcloudServer, SyncMode.TWO_WAY, emptyMap())
+                assertEquals("detail=${conflict.detail}, failure=${conflict.failure}",
+                    SyncStatus.CONFLICT, conflict.status)
+                assertTrue(conflict.plan.conflicts.contains(decomposedName))
+                assertEquals("local version", spellingPreservingServer.left.resolve(decomposedName).readText())
+                assertEquals("remote version", nextcloudServer.right.resolve(composedName).readText())
+
+                val comparison = conflict.comparison!!
+                val resolution = SyncResolution(
+                    comparison.originalPlanFingerprint,
+                    choices = mapOf(decomposedName to SyncSide.LEFT)
+                )
+                val preview = SyncPlanner.resolve(
+                    SyncMode.TWO_WAY, comparison.left, comparison.right, comparison.baseline,
+                    resolution, comparison.identity
+                )
+                val approved = SyncRunner.run(
+                    spellingPreservingServer.leftPath, nextcloudServer.rightPath,
+                    SyncMode.TWO_WAY, emptyMap(), preview.fingerprint, Callbacks(), resolution = resolution
+                )
+
+                assertEquals("detail=${approved.detail}, failure=${approved.failure}",
+                    SyncStatus.COMPLETE, approved.status)
+                assertEquals("local version", nextcloudServer.right.resolve(composedName).readText())
+                assertEquals(setOf(decomposedName), approved.baseline.keys)
+
+                spellingPreservingServer.requests.clear()
+                nextcloudServer.requests.clear()
+                val next = SyncRunner.run(
+                    spellingPreservingServer.leftPath, nextcloudServer.rightPath,
+                    SyncMode.TWO_WAY, approved.baseline, null, Callbacks()
+                )
+
+                assertEquals("detail=${next.detail}, failure=${next.failure}", SyncStatus.COMPLETE, next.status)
+                assertTrue(next.plan.operations.isEmpty())
+                assertEquals("local version", nextcloudServer.right.resolve(composedName).readText())
+                assertFalse(spellingPreservingServer.requests.any { it.method in MUTATING_METHODS })
+                assertFalse(nextcloudServer.requests.any { it.method in MUTATING_METHODS })
+            }
+        }
+    }
+
+    @Test fun nextcloudSavedRouteAncestorStillIdentifiesSelectedRootAndKeepsUnicodeNoOp() {
+        val decomposedName = "ほ\u3099くら.txt"
+        val composedName = Normalizer.normalize(decomposedName, Normalizer.Form.NFC)
+        SyncDavTestServer().use { spellingPreservingServer ->
+            SyncDavTestServer(nextcloudLayout = true, normalizeNfcLookup = true).use { nextcloudServer ->
+                val previousStorages = Settings.STORAGES.valueCompat
+                try {
+                    Settings.STORAGES.putValue(
+                        listOf(
+                            WebDavServer(null, null, spellingPreservingServer.authority,
+                                NoneAuthentication, "left"),
+                            WebDavServer(null, null, spellingPreservingServer.authority,
+                                NoneAuthentication, "right"),
+                            WebDavServer(null, null, nextcloudServer.authority,
+                                NoneAuthentication, "remote.php/dav")
+                        )
+                    )
+                    spellingPreservingServer.left.resolve(decomposedName).writeText("same content")
+                    nextcloudServer.right.resolve(composedName).writeText("same content")
+                    val baseline = mapOf(composedName to entry("same content"))
+
+                    val result = SyncRunner.run(
+                        spellingPreservingServer.leftPath, nextcloudServer.rightPath,
+                        SyncMode.TWO_WAY, baseline, null, Callbacks()
+                    )
+
+                    assertEquals("detail=${result.detail}, failure=${result.failure}",
+                        SyncStatus.COMPLETE, result.status)
+                    assertTrue(result.plan.operations.isEmpty())
+                    assertTrue(isNextcloudPath(nextcloudServer.rightPath))
+                    assertFalse(spellingPreservingServer.requests.any { it.method in MUTATING_METHODS })
+                    assertFalse(nextcloudServer.requests.any { it.method in MUTATING_METHODS })
+                    // Root validation probes this marker above the selected folder; the fixture's
+                    // 404 for missing markers must be accepted as "no vault boundary here".
+                    assertTrue(nextcloudServer.requests.any {
+                        it.path == "/remote.php/dav/vault.cryptomator"
+                    })
+                } finally {
+                    Settings.STORAGES.putValue(previousStorages)
+                }
             }
         }
     }

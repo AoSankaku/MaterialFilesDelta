@@ -15,6 +15,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.Executors
 import java8.nio.file.Files as ProviderFiles
@@ -35,7 +36,8 @@ import me.zhanghai.android.files.util.valueCompat
 internal class SyncDavTestServer(
     val emitEntityTags: Boolean = false,
     val computeUploadSha256: Boolean = false,
-    val nextcloudLayout: Boolean = false
+    val nextcloudLayout: Boolean = false,
+    val normalizeNfcLookup: Boolean = false
 ) : AutoCloseable {
     private val parent = Files.createTempDirectory("material-files-sync-dav-test").toFile()
     val left: File = File(parent, "left").apply { mkdir() }
@@ -243,7 +245,12 @@ internal class SyncDavTestServer(
             "right" -> right
             else -> return null
         }
-        return segments.drop(1).fold(root) { current, segment -> File(current, segment) }
+        return segments.drop(1).fold(root) { current, segment ->
+            val resolvedSegment = if (normalizeNfcLookup) {
+                Normalizer.normalize(segment, Normalizer.Form.NFC)
+            } else segment
+            File(current, resolvedSegment)
+        }
     }
 
     fun entityTag(path: String, file: File): String? {

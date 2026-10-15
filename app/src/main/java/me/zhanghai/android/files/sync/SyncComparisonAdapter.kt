@@ -356,6 +356,7 @@ internal class SyncComparisonAdapter(
             else -> R.string.sync_resolution_content_differs
         }
         internal fun changeLabel(entry: SyncEntry?, previous: SyncEntry?): Int = when {
+            previous?.isUnknownHistory == true -> R.string.sync_history_needs_review
             previous == null && entry == null -> R.string.sync_resolution_no_baseline
             previous == null -> R.string.sync_resolution_added
             entry == null -> R.string.sync_resolution_deleted

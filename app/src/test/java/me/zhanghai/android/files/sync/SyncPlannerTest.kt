@@ -145,6 +145,50 @@ class SyncPlannerTest {
     }
 
     @Test
+    fun unknownHistoryConflictsWhenSidesDifferAndNeverBecomesAnOperationProof() {
+        val unknown = SyncEntry.UNKNOWN_HISTORY
+        val left = mapOf("legacy.txt" to file("left"))
+        val right = mapOf("legacy.txt" to file("right"))
+        val baseline = mapOf("legacy.txt" to unknown)
+
+        for (mode in SyncMode.entries) {
+            val plan = SyncPlanner.plan(mode, left, right, baseline)
+            assertEquals(listOf("legacy.txt"), plan.conflicts)
+            assertTrue(plan.operations.isEmpty())
+
+            val resolution = SyncResolution(plan.fingerprint, mapOf("legacy.txt" to SyncSide.LEFT))
+            val resolved = SyncPlanner.resolve(mode, left, right, baseline, resolution)
+            assertTrue(resolved.operations.isNotEmpty())
+            assertTrue(resolved.operations.none { operation ->
+                operation.expectedSource?.isUnknownHistory == true ||
+                    operation.expectedTarget?.isUnknownHistory == true
+            })
+        }
+
+        val same = mapOf("legacy.txt" to file("same"))
+        val agreed = SyncPlanner.plan(SyncMode.TWO_WAY, same, same, baseline)
+        assertTrue(agreed.conflicts.isEmpty())
+        assertTrue(agreed.operations.isEmpty())
+    }
+
+    @Test
+    fun unknownHistoryOnlyChangesFingerprintsWhenUnknownPathsExist() {
+        val left = mapOf("same.txt" to file("same"))
+        val baseline = mapOf("same.txt" to file("same"))
+        val ordinary = SyncPlanner.plan(SyncMode.TWO_WAY, left, left, baseline, "roots")
+        // Golden value from the existing v2 wire format, before unknown-history support.
+        assertEquals("3d98bfa6bec4f18871cbfd637e65f9d7b226d7012f64d9d18e634deb1a906aac",
+            ordinary.fingerprint)
+
+        val uncertain = SyncPlanner.plan(SyncMode.TWO_WAY, left, left,
+            mapOf("same.txt" to SyncEntry.UNKNOWN_HISTORY), "roots")
+        assertNotEquals(ordinary.fingerprint, uncertain.fingerprint)
+        val flaglessMarker = SyncPlanner.plan(SyncMode.TWO_WAY, left, left,
+            mapOf("same.txt" to SyncEntry.UNKNOWN_HISTORY.copy(historyUncertain = false)), "roots")
+        assertEquals(uncertain.fingerprint, flaglessMarker.fingerprint)
+    }
+
+    @Test
     fun emptyDeletionPlansAndSuppressedDirectoryDeletesDoNotRequestApproval() {
         val oldFile = file("old")
         val bothDeleted = SyncPlanner.plan(

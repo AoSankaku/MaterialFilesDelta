@@ -66,6 +66,10 @@ data class SyncFailureDiagnostic(
             }
             (root as? StaleSyncPlanException)?.side?.let { actualSide = it }
             val chain = generateSequence(error as Throwable?) { it.cause }.take(4).toList()
+            chain.filterIsInstance<AmbiguousSyncPathException>().firstOrNull()?.let {
+                it.side?.let { collisionSide -> actualSide = collisionSide }
+                if (actualPath.isBlank()) actualPath = it.relativePath
+            }
             val names = chain.map { it.javaClass.simpleName.take(64).ifBlank { "Exception" } }
             val status = chain.firstNotNullOfOrNull(::httpStatus)
             return SyncFailureDiagnostic(
@@ -83,6 +87,7 @@ data class SyncFailureDiagnostic(
         private fun classify(chain: List<Throwable>, status: Int?): String {
             val names = chain.map { it.javaClass.simpleName }
             if (names.any { it == "SyncRecoveryException" }) return "recovery_required"
+            if (chain.any { it is AmbiguousSyncPathException }) return "ambiguous_unicode_name"
             chain.filterIsInstance<StaleSyncPlanException>().firstOrNull()?.let {
                 return it.change?.reason ?: "changed_during_sync"
             }
@@ -462,6 +467,7 @@ internal object SyncLogFormatter {
         "timeout" -> me.zhanghai.android.files.R.string.sync_log_reason_timeout
         "tls" -> me.zhanghai.android.files.R.string.sync_log_reason_tls
         "unsupported_root" -> me.zhanghai.android.files.R.string.sync_log_reason_unsupported_root
+        "ambiguous_unicode_name" -> me.zhanghai.android.files.R.string.sync_log_reason_ambiguous_unicode_name
         "tree_limit" -> me.zhanghai.android.files.R.string.sync_log_reason_tree_limit
         "changed_during_sync" -> me.zhanghai.android.files.R.string.sync_log_reason_changed
         "entry_appeared" -> me.zhanghai.android.files.R.string.sync_log_reason_entry_appeared

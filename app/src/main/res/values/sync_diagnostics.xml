@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_log_reason_ambiguous_unicode_name">Multiple filenames become the same name on Nextcloud. Keep both files by renaming one before syncing.</string>
+</resources>

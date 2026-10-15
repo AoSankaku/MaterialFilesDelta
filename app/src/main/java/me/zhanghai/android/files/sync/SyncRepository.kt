@@ -90,13 +90,20 @@ internal class SyncRepository(context: Context) {
         val conflicts = database.rawQuery(
             "SELECT path FROM comparison_conflicts WHERE task_id=? ORDER BY path", arrayOf(id)
         ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
-        return SyncComparison(
+        val comparison = SyncComparison(
             snapshots.getValue("LEFT").toMap(), snapshots.getValue("RIGHT").toMap(),
             snapshots.getValue("BASELINE").toMap(), metadata.first, metadata.second, conflicts
         )
+        SyncPlanner.validateSnapshot(comparison.left)
+        SyncPlanner.validateSnapshot(comparison.right)
+        SyncPlanner.validateSnapshot(comparison.baseline, allowHistoryUncertain = true)
+        return comparison
     }
 
     @Synchronized fun saveComparison(id: String, comparison: SyncComparison) {
+        SyncPlanner.validateSnapshot(comparison.left)
+        SyncPlanner.validateSnapshot(comparison.right)
+        SyncPlanner.validateSnapshot(comparison.baseline, allowHistoryUncertain = true)
         database.beginTransaction()
         try {
             val exists = database.rawQuery("SELECT 1 FROM tasks WHERE id=?", arrayOf(id)).use { it.moveToFirst() }
@@ -160,6 +167,7 @@ internal class SyncRepository(context: Context) {
     }
 
     @Synchronized fun checkpoint(id: String, before: Map<String, SyncEntry>, after: Map<String, SyncEntry>) {
+        SyncPlanner.validateSnapshot(after, allowHistoryUncertain = true)
         database.beginTransaction()
         try {
             for (path in before.keys - after.keys) {
@@ -375,6 +383,7 @@ internal class SyncRepository(context: Context) {
     /** Mandatory synchronous persistence used before any recovery-sensitive filesystem change. */
     @Synchronized fun saveRecoveryJournal(taskId: String, journal: SyncRecoveryJournal) {
         require(taskId.isNotBlank() && journal.id.isNotBlank())
+        validateRecoveryJournal(journal)
         database.beginTransaction()
         try {
             val inserted = database.insertWithOnConflict(
@@ -641,7 +650,9 @@ internal class SyncRepository(context: Context) {
     )
 
     private fun encodeEntry(entry: SyncEntry) = JSONObject().apply {
-        put("directory", entry.directory); put("size", entry.size); put("digest", entry.digest)
+        val value = if (entry.isUnknownHistory) SyncEntry.UNKNOWN_HISTORY else entry
+        put("directory", value.directory); put("size", value.size); put("digest", value.digest)
+        if (value.historyUncertain) put("historyUncertain", true)
     }
 
     private fun encodeRecoveryJournal(journal: SyncRecoveryJournal) = JSONObject().apply {
@@ -706,6 +717,7 @@ internal class SyncRepository(context: Context) {
         cleanupRequiresMissingTarget = json.optBoolean("cleanupRequiresMissingTarget", false),
         phase = SyncRecoveryPhase.valueOf(json.getString("phase"))
     ).also { journal ->
+        validateRecoveryJournal(journal)
         require(journal.id.isNotBlank() && journal.sourceRootUri.isNotBlank() && journal.targetRootUri.isNotBlank())
         SyncPlanner.validateRelativePath(journal.relativePath)
         journal.sourceRelativePath?.let(SyncPlanner::validateRelativePath)
@@ -716,9 +728,29 @@ internal class SyncRepository(context: Context) {
         journal.cleanupKeeperRelativePath?.let(SyncPlanner::validateRelativePath)
     }
 
-    private fun decodeEntry(json: JSONObject) = SyncEntry(
-        json.getBoolean("directory"), json.getLong("size"), json.getString("digest")
-    )
+    private fun decodeEntry(json: JSONObject): SyncEntry {
+        val directory = json.getBoolean("directory")
+        val size = json.getLong("size")
+        val digest = json.getString("digest")
+        val historyUncertain = json.optBoolean("historyUncertain", false) ||
+            digest == SyncEntry.UNKNOWN_HISTORY_DIGEST
+        if (historyUncertain) {
+            require(directory && size == 0L && digest == SyncEntry.UNKNOWN_HISTORY_DIGEST) {
+                "Invalid unknown-history marker"
+            }
+            return SyncEntry.UNKNOWN_HISTORY
+        }
+        return SyncEntry(directory, size, digest)
+    }
+
+    private fun validateRecoveryJournal(journal: SyncRecoveryJournal) {
+        require(listOf(
+            journal.expectedSource, journal.expectedTarget, journal.cleanupExpectedEntry,
+            journal.cleanupKeeperEntry
+        ).none { it?.isUnknownHistory == true }) {
+            "Unknown history cannot be used as a recovery proof"
+        }
+    }
 
     private fun JSONObject.optNullableBoolean(name: String): Boolean? =
         if (!has(name) || isNull(name)) null else getBoolean(name)

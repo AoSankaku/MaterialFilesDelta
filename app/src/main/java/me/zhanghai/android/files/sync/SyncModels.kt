@@ -18,7 +18,24 @@ data class SyncScanProgress(
 )
 
 /** Equality deliberately uses content hashes instead of provider clocks. */
-data class SyncEntry(val directory: Boolean, val size: Long = 0, val digest: String = "")
+data class SyncEntry(
+    val directory: Boolean,
+    val size: Long = 0,
+    val digest: String = "",
+    val historyUncertain: Boolean = false
+) {
+    val isUnknownHistory: Boolean get() = historyUncertain || digest == UNKNOWN_HISTORY_DIGEST
+
+    companion object {
+        const val UNKNOWN_HISTORY_DIGEST = "materialfiles:unknown-history:v1"
+        val UNKNOWN_HISTORY = SyncEntry(
+            directory = true,
+            size = 0,
+            digest = UNKNOWN_HISTORY_DIGEST,
+            historyUncertain = true
+        )
+    }
+}
 
 data class SyncOperation(
     val kind: SyncOperationKind,

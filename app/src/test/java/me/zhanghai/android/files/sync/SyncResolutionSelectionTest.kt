@@ -63,6 +63,8 @@ class SyncResolutionSelectionTest {
         assertEquals(R.string.sync_resolution_same_size_differs, SyncComparisonAdapter.differenceLabel(changed, old))
         assertEquals(R.string.sync_resolution_changed, SyncComparisonAdapter.changeLabel(changed, old))
         assertEquals(R.string.sync_resolution_deleted, SyncComparisonAdapter.changeLabel(null, old))
+        assertEquals(R.string.sync_history_needs_review,
+            SyncComparisonAdapter.changeLabel(changed, SyncEntry.UNKNOWN_HISTORY))
     }
 
     private fun comparison(conflicts: List<String>) = SyncComparison(emptyMap(), emptyMap(), emptyMap(),

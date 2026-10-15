@@ -16,6 +16,36 @@ import java.util.Locale
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SyncLogSupportTest {
+    @Test fun unicodeCollisionReportsTheCollidingSideAndRelativeNameWithoutRawMessages() {
+        val rawSecret = "https://user:secret@example.invalid/dav?token=secret"
+        val failure = SyncFailureDiagnostic.from(
+            java.io.IOException(rawSecret, AmbiguousSyncPathException("album/ほ\u3099くら.mp3", SyncSide.LEFT)),
+            "scan_right", SyncSide.RIGHT, ""
+        )
+
+        assertEquals(SyncSide.LEFT, failure.side)
+        assertEquals("album/ほ\u3099くら.mp3", failure.relativePath)
+        assertEquals("ambiguous_unicode_name", failure.reason)
+        assertFalse(failure.toJson().contains("secret"))
+    }
+
+    @Test fun unicodeCollisionReasonExplainsTheProblemInJapaneseAndEnglish() {
+        val failure = SyncFailureDiagnostic.from(
+            AmbiguousSyncPathException("album/ほ\u3099くら.mp3", SyncSide.LEFT),
+            "scan_right", SyncSide.RIGHT, ""
+        )
+        for ((language, expected) in listOf("en" to "Multiple filenames", "ja" to "同じ名前になるファイル")) {
+            val context = RuntimeEnvironment.getApplication().createConfigurationContext(
+                Configuration().apply { setLocales(LocaleList(Locale.forLanguageTag(language))) }
+            )
+            val text = SyncLogFormatter.formatAll(context,
+                listOf(SyncLog(1L, "FAILURE", failure.relativePath, failure.toJson())))
+
+            assertTrue("language=$language, text=$text", text.contains(expected))
+            assertTrue(text.contains("album/ほ\u3099くら.mp3"))
+        }
+    }
+
     @Test fun operationLimitIsLazyAndKeepsGenerationTimes() {
         val buffer = SyncLogBuffer("run-id", 100L)
         val stored = mutableListOf<SyncLog>()

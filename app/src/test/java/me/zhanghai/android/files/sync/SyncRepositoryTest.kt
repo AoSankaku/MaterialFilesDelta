@@ -200,6 +200,89 @@ class SyncRepositoryTest {
         assertNull(repository.comparison(task.id))
     }
 
+    @Test fun unknownHistoryPersistsAndFlaglessSentinelSurvivesLegacyRewrite() {
+        repository.insert(SyncRecord(task))
+        val known = SyncEntry(false, 4, "known-digest")
+        val uncertain = SyncEntry.UNKNOWN_HISTORY
+        val baseline = mapOf("known.txt" to known, "uncertain" to uncertain,
+            "uncertain/child.txt" to uncertain)
+        repository.checkpoint(task.id, emptyMap(), baseline)
+        val comparison = SyncComparison(
+            left = mapOf("known.txt" to known),
+            right = mapOf("known.txt" to known),
+            baseline = baseline,
+            originalPlanFingerprint = "unknown-fingerprint",
+            identity = "left-root\u0000right-root",
+            conflicts = listOf("uncertain")
+        )
+        repository.saveComparison(task.id, comparison)
+        repository.close()
+
+        val databaseFile = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db")
+        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { database ->
+            val baselineData = database.rawQuery(
+                "SELECT data FROM baseline WHERE task_id=? AND path=?", arrayOf(task.id, "uncertain")
+            ).use { cursor -> assertTrue(cursor.moveToFirst()); JSONObject(cursor.getString(0)) }
+            assertTrue(baselineData.getBoolean("historyUncertain"))
+            baselineData.remove("historyUncertain")
+            database.execSQL("UPDATE baseline SET data=? WHERE task_id=? AND path=?",
+                arrayOf(baselineData.toString(), task.id, "uncertain"))
+
+            val comparisonData = database.rawQuery(
+                "SELECT data FROM comparison_entries WHERE task_id=? AND snapshot='BASELINE' AND path=?",
+                arrayOf(task.id, "uncertain")
+            ).use { cursor -> assertTrue(cursor.moveToFirst()); JSONObject(cursor.getString(0)) }
+            comparisonData.remove("historyUncertain")
+            database.execSQL(
+                "UPDATE comparison_entries SET data=? WHERE task_id=? AND snapshot='BASELINE' AND path=?",
+                arrayOf(comparisonData.toString(), task.id, "uncertain"))
+        }
+
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        val restored = repository.get(task.id)!!.baseline
+        assertFalse(restored.getValue("known.txt").isUnknownHistory)
+        assertEquals(uncertain, restored.getValue("uncertain"))
+        assertEquals(uncertain, restored.getValue("uncertain/child.txt"))
+        assertEquals(baseline, repository.comparison(task.id)!!.baseline)
+    }
+
+    @Test fun recoveryJournalRejectsUnknownHistoryAsProofWhenSavingOrLoading() {
+        repository.insert(SyncRecord(task))
+        val journal = SyncRecoveryJournal(
+            id = "history-proof",
+            kind = SyncRecoveryKind.COPY,
+            side = SyncSide.RIGHT,
+            relativePath = "item.txt",
+            sourceSide = SyncSide.LEFT,
+            sourceRelativePath = "item.txt",
+            sourceRootUri = "file:///left",
+            targetRootUri = "file:///right",
+            expectedSource = SyncEntry(false, 1, "a".repeat(64)),
+            expectedSourceSha256 = "a".repeat(64)
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            repository.saveRecoveryJournal(task.id, journal.copy(expectedSource = SyncEntry.UNKNOWN_HISTORY))
+        }
+        repository.saveRecoveryJournal(task.id, journal)
+        repository.close()
+
+        val databaseFile = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db")
+        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { database ->
+            val data = database.rawQuery(
+                "SELECT data FROM recovery_journal WHERE task_id=? AND id=?", arrayOf(task.id, journal.id)
+            ).use { cursor -> assertTrue(cursor.moveToFirst()); JSONObject(cursor.getString(0)) }
+            data.put("expectedSource", JSONObject()
+                .put("directory", true)
+                .put("size", 0)
+                .put("digest", SyncEntry.UNKNOWN_HISTORY_DIGEST))
+            database.execSQL("UPDATE recovery_journal SET data=? WHERE task_id=? AND id=?",
+                arrayOf(data.toString(), task.id, journal.id))
+        }
+
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertThrows(IllegalArgumentException::class.java) { repository.getRecoveryJournals(task.id) }
+    }
+
     @Test fun legacyTaskStateWithoutPendingResolutionStillLoads() {
         repository.insert(SyncRecord(task, status = SyncStatus.CONFLICT, conflicts = listOf("both.txt")))
         repository.close()

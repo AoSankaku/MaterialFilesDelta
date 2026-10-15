@@ -192,7 +192,7 @@ object SyncRunner {
         digestCaches: Map<SyncSide, SyncDigestCacheState>? = null,
         resolution: SyncResolution? = null
     ): SyncRunResult {
-        var workingBaseline = baseline.toMutableMap()
+        var workingBaseline = baseline.toSortedMap()
         var plan = EMPTY_PLAN
         var stage = "validation"
         var side: SyncSide? = SyncSide.LEFT
@@ -297,6 +297,7 @@ object SyncRunner {
             side = SyncSide.RIGHT
             val rightRoot = SyncScanner.validateRoot(right)
             if (overlap(leftRoot, rightRoot)) throw IOException("Sync roots overlap")
+            side = null
             val runPathNames = SyncPathNames.forRoots(leftRoot, rightRoot)
             pathNames = runPathNames
             runPathNames.validateBaseline(baseline)
@@ -323,7 +324,7 @@ object SyncRunner {
             val leftSnapshot = alignedSnapshots.left
             val rightSnapshot = alignedSnapshots.right
             val effectiveBaseline = alignedSnapshots.baseline
-            workingBaseline = effectiveBaseline.toMutableMap()
+            workingBaseline = effectiveBaseline.toSortedMap()
 
             safeCallbacks.checkCancelled()
             stage = "planning"
@@ -410,6 +411,12 @@ object SyncRunner {
                     SyncOperationKind.COPY, SyncOperationKind.CREATE_DIRECTORY -> {
                         operation.expectedSource?.let { entry ->
                             workingBaseline[operation.relativePath] = entry
+                            if (!entry.directory) {
+                                val prefix = "${operation.relativePath}/"
+                                workingBaseline.tailMap(prefix).keys
+                                    .takeWhile { it.startsWith(prefix) }.toList()
+                                    .forEach(workingBaseline::remove)
+                            }
                             snapshotFor(operation.side, expectedLeft, expectedRight)[operation.relativePath] = entry
                         }
                     }
@@ -434,8 +441,8 @@ object SyncRunner {
             stage = "recheck_left"
             side = SyncSide.LEFT
             val (rawFinalLeft, rawFinalRight) = scanBoth(leftRoot, rightRoot, finalCheck = true)
-            val finalLeft = runPathNames.mapSnapshot(rawFinalLeft)
-            val finalRight = runPathNames.mapSnapshot(rawFinalRight)
+            val finalLeft = runPathNames.mapSnapshot(rawFinalLeft, SyncSide.LEFT)
+            val finalRight = runPathNames.mapSnapshot(rawFinalRight, SyncSide.RIGHT)
             val leftChanged = finalLeft != expectedLeft
             val rightChanged = finalRight != expectedRight
             if (leftChanged || rightChanged) {

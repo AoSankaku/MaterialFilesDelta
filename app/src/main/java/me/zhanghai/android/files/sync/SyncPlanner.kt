@@ -20,7 +20,7 @@ object SyncPlanner {
     ): SyncPlan {
         validateSnapshot(left)
         validateSnapshot(right)
-        validateSnapshot(baseline)
+        validateSnapshot(baseline, allowHistoryUncertain = true)
 
         val operations = mutableListOf<SyncOperation>()
         val conflicts = sortedSetOf<String>()
@@ -29,7 +29,7 @@ object SyncPlanner {
         // A removed tracked directory cannot race with edits/additions below it. In two-way
         // mode that would otherwise produce a parent delete and child create in one plan.
         for ((directory, previous) in baseline) {
-            if (!previous.directory) continue
+            if (!previous.directory || previous.isUnknownHistory) continue
             val leftDirectory = left[directory]
             val rightDirectory = right[directory]
             if ((leftDirectory == null || !leftDirectory.directory) ||
@@ -62,6 +62,11 @@ object SyncPlanner {
 
             if (leftEntry != null && rightEntry != null && leftEntry.directory != rightEntry.directory) {
                 conflicts += path
+                continue
+            }
+
+            if (hasUnknownHistoryAncestor(baseline, path)) {
+                if (leftEntry != rightEntry) conflicts += path
                 continue
             }
 
@@ -318,7 +323,7 @@ object SyncPlanner {
         return baseline.isNotEmpty() && (left.isEmpty() || right.isEmpty())
     }
 
-    private fun validateSnapshot(snapshot: Map<String, SyncEntry>) {
+    internal fun validateSnapshot(snapshot: Map<String, SyncEntry>, allowHistoryUncertain: Boolean = false) {
         snapshot.keys.forEach(::validateRelativePath)
         for ((path, entry) in snapshot) {
             var parent = parentPath(path)
@@ -329,9 +334,28 @@ object SyncPlanner {
                 }
                 parent = parentPath(parent)
             }
-            require(entry.directory || entry.digest.isNotEmpty()) { "File entries require a digest" }
-            require(entry.size >= 0) { "Entry size cannot be negative" }
+            require(!entry.isUnknownHistory || allowHistoryUncertain) {
+                "Unknown history entries are not valid in a live snapshot"
+            }
+            if (entry.isUnknownHistory) {
+                require(entry.directory && entry.size == 0L &&
+                    entry.digest == SyncEntry.UNKNOWN_HISTORY_DIGEST) {
+                    "Unknown history entries must use the reserved marker"
+                }
+            } else {
+                require(entry.directory || entry.digest.isNotEmpty()) { "File entries require a digest" }
+                require(entry.size >= 0) { "Entry size cannot be negative" }
+            }
         }
+    }
+
+    private fun hasUnknownHistoryAncestor(baseline: Map<String, SyncEntry>, path: String): Boolean {
+        var candidate: String? = path
+        while (candidate != null) {
+            if (baseline[candidate]?.isUnknownHistory == true) return true
+            candidate = parentPath(candidate)
+        }
+        return false
     }
 
     internal fun validateRelativePath(path: String) {
@@ -403,6 +427,12 @@ object SyncPlanner {
                     string(path)
                     string(choice.name)
                 }
+            }
+            val uncertainPaths = baseline.filterValues(SyncEntry::isUnknownHistory).keys.sorted()
+            if (uncertainPaths.isNotEmpty()) {
+                string("material-files-sync-unknown-history-v1")
+                output.writeInt(uncertainPaths.size)
+                uncertainPaths.forEach(::string)
             }
         }
         return digest.digest().toHexString().lowercase(Locale.ROOT)

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sync_log_reason_ambiguous_unicode_name">Nextcloudでは同じ名前になるファイルが複数あります。両方を保持するには、片方を別名にしてから同期してください。</string>
+</resources>

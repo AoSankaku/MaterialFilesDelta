@@ -303,13 +303,19 @@ object SyncRunner {
             side = null
             phase("validation", state = "complete")
 
-            // A comparison choice must be checked against fresh content hashes; cached metadata
-            // can otherwise hide a same-size edit with a preserved timestamp.
-            digestCacheBySide = digestCaches?.takeIf { resolution == null }?.let { initialStates ->
-                mapOf(
-                    SyncSide.LEFT to SyncDigestCache(leftRoot, initialStates[SyncSide.LEFT]),
-                    SyncSide.RIGHT to SyncDigestCache(rightRoot, initialStates[SyncSide.RIGHT])
-                )
+            // Reviewed roots always need fresh hashes. Elsewhere, a strong entity tag can
+            // prove that cached content is unchanged; clocks alone cannot do this during review.
+            // The policy also applies to newly remembered entries and the final scan.
+            digestCacheBySide = digestCaches?.takeIf { resolution?.mirrorSide == null }?.let { initialStates ->
+                resolution?.choices?.keys?.forEach(SyncPlanner::validateRelativePath)
+                SyncSide.entries.associateWith { cacheSide ->
+                    val root = if (cacheSide == SyncSide.LEFT) leftRoot else rightRoot
+                    val excludedPaths = resolution?.choices?.keys.orEmpty().map {
+                        runPathNames.physicalRelativePath(cacheSide, it)
+                    }.toSet()
+                    SyncDigestCache(root, initialStates[cacheSide],
+                        requireStrongEntityTag = resolution != null, excludedPaths = excludedPaths)
+                }
             }
 
             val (rawLeftSnapshot, rawRightSnapshot) = scanBoth(leftRoot, rightRoot, finalCheck = false)

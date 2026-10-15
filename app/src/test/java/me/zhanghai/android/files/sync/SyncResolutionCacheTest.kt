@@ -108,6 +108,58 @@ class SyncResolutionCacheTest {
         }
     }
 
+    @Test fun decomposedChoiceExcludesComposedNextcloudTargetFromCache() {
+        val decomposed = "ほ\u3099くら.mp3"
+        val composed = java.text.Normalizer.normalize(decomposed, java.text.Normalizer.Form.NFC)
+        SyncDavTestServer(emitEntityTags = true).use { local ->
+            SyncDavTestServer(emitEntityTags = true, nextcloudLayout = true, normalizeNfcLookup = true).use { cloud ->
+                cloud.entityTagOverride = { _, _ -> "\"stable-test-etag\"" }
+                local.left.resolve(decomposed).writeText("left")
+                cloud.right.resolve(composed).writeText("rght")
+                val warmed = Callbacks()
+                val comparison = SyncRunner.run(local.leftPath, cloud.rightPath, SyncMode.TWO_WAY,
+                    emptyMap(), null, warmed, emptyMap()).comparison!!
+                val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                    mapOf(decomposed to SyncSide.LEFT))
+                val preview = SyncPlanner.resolve(SyncMode.TWO_WAY, comparison.left,
+                    comparison.right, comparison.baseline, resolution, comparison.identity)
+                val target = cloud.right.resolve(composed)
+                val modified = target.lastModified()
+                target.writeText("edit")
+                assertTrue(target.setLastModified(modified))
+                cloud.refresh(cloud.rightPath.resolve(composed))
+                cloud.requests.clear()
+
+                val result = SyncRunner.run(local.leftPath, cloud.rightPath, SyncMode.TWO_WAY,
+                    emptyMap(), preview.fingerprint, Callbacks(), warmed.states, resolution)
+
+                assertEquals(SyncStatus.CONFLICT, result.status)
+                assertEquals("resolution_stale", result.detail)
+                assertEquals("edit", target.readText())
+                assertNoWrites(cloud)
+            }
+        }
+    }
+
+    @Test fun mirrorResolutionStillReadsAllContentsWithStrongTags() {
+        SyncDavTestServer(emitEntityTags = true).use { fixture ->
+            createFiles(fixture)
+            val warmed = Callbacks()
+            val comparison = scan(fixture, warmed).comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint, mirrorSide = SyncSide.LEFT)
+            val preview = SyncPlanner.resolve(SyncMode.TWO_WAY, comparison.left,
+                comparison.right, comparison.baseline, resolution, comparison.identity)
+            fixture.requests.clear()
+
+            val result = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                emptyMap(), preview.fingerprint, Callbacks(), warmed.states, resolution)
+
+            assertEquals(SyncStatus.COMPLETE, result.status)
+            assertTrue(fixture.requests.any { it.method == "GET" && it.path == "/left/other.mp3" })
+            assertTrue(fixture.requests.any { it.method == "GET" && it.path == "/right/other.mp3" })
+        }
+    }
+
     private fun createFiles(fixture: SyncDavTestServer) {
         fixture.left.resolve("song.mp3").writeText("left")
         fixture.right.resolve("song.mp3").writeText("rght")

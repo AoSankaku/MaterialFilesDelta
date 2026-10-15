@@ -728,7 +728,7 @@ object SyncManager {
             val run = Run(id, manual)
             runs[id] = run
             publishBusyTaskIdsLocked()
-            if (resolution != null) repository.clearDigestCache(id)
+            if (resolution?.mirrorSide != null) repository.clearDigestCache(id)
             SyncNotifications.clearAttention(application, id)
             SyncNotifications.clearPaused(application, id)
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,

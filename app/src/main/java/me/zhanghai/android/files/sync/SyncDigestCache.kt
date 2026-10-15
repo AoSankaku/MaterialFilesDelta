@@ -68,16 +68,27 @@ data class SyncDigestCacheState(
 )
 
 /** Mutable per-run cache; only completed scans produce snapshots for persistence. */
-internal class SyncDigestCache(root: Path, initialState: SyncDigestCacheState?) {
+internal class SyncDigestCache(
+    root: Path,
+    initialState: SyncDigestCacheState?,
+    private val requireStrongEntityTag: Boolean = false,
+    excludedPaths: Set<String> = emptySet()
+) {
     private val rootUri = root.toUri().toString()
+    private val excludedPaths = excludedPaths.toSet()
     private val files = TreeMap<String, SyncCachedDigest>().apply {
         initialState?.takeIf { it.rootUri == rootUri }?.files
-            ?.filterValues(SyncCachedDigest::isValid)?.let { putAll(it) }
+            ?.filter { (path, cached) -> cached.isValid() && isReusable(path, cached.strongEntityTag) }
+            ?.let { putAll(it) }
     }
 
     fun find(relativePath: String, attributes: BasicFileAttributes): String? {
         val modifiedTime = attributes.lastModifiedTime()
         val strongEntityTag = attributes.strongEntityTag?.rawValue
+        if (!isReusable(relativePath, strongEntityTag)) {
+            files.remove(relativePath)
+            return null
+        }
         if (modifiedTime.toMillis() <= 0 && strongEntityTag == null) {
             files.remove(relativePath)
             return null
@@ -95,7 +106,7 @@ internal class SyncDigestCache(root: Path, initialState: SyncDigestCacheState?) 
 
     fun remember(relativePath: String, attributes: BasicFileAttributes, digest: String): Boolean {
         val cached = SyncCachedDigest.create(attributes, digest)
-        if (cached == null) {
+        if (cached == null || !isReusable(relativePath, cached.strongEntityTag)) {
             files.remove(relativePath)
             return false
         }
@@ -123,4 +134,8 @@ internal class SyncDigestCache(root: Path, initialState: SyncDigestCacheState?) 
     }
 
     fun snapshot(): SyncDigestCacheState = SyncDigestCacheState(rootUri, files.toMap())
+
+    private fun isReusable(relativePath: String, strongEntityTag: String?): Boolean =
+        (!requireStrongEntityTag || strongEntityTag != null) &&
+            excludedPaths.none { relativePath == it || relativePath.startsWith("$it/") }
 }

@@ -247,7 +247,7 @@ class SyncRunnerTest {
             assertNotEquals(comparison.originalPlanFingerprint, result.comparison?.originalPlanFingerprint)
             assertEquals("edit", left.readText())
             assertEquals("right", right.readText())
-            assertTrue(callbacks.cacheStates.isEmpty())
+            assertTrue(callbacks.cacheStates.values.all { it.files.isEmpty() })
         } finally {
             fixture.close()
         }

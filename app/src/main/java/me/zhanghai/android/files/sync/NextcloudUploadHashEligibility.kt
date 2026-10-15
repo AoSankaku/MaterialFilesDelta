@@ -11,20 +11,26 @@ import me.zhanghai.android.files.storage.WebDavServer
 import me.zhanghai.android.files.util.valueCompat
 
 internal fun isNextcloudUploadHashEligible(stage: Path): Boolean =
-    isNextcloudUploadHashEligible(stage, Settings.STORAGES.valueCompat)
+    isNextcloudPath(stage)
 
-internal fun isNextcloudUploadHashEligible(stage: Path, storages: List<Storage>): Boolean {
-    val webDavStage = stage as? WebDavPath ?: return false
-    val normalizedStage = webDavStage.normalize()
+internal fun isNextcloudPath(path: Path): Boolean = isNextcloudPath(path, Settings.STORAGES.valueCompat)
+
+internal fun isNextcloudPath(path: Path, storages: List<Storage>): Boolean {
+    val webDavPath = path as? WebDavPath ?: return false
+    val normalizedPath = webDavPath.normalize()
     return storages.any { storage ->
         when (storage) {
-            is NextcloudServer -> storage.authority == webDavStage.authority &&
-                isWithin(normalizedStage, storage.path)
-            is WebDavServer -> storage.authority == webDavStage.authority &&
-                isWithin(normalizedStage, storage.path) && hasNextcloudDavRoot(storage.path.normalize())
+            is NextcloudServer -> storage.authority == webDavPath.authority &&
+                isWithin(normalizedPath, storage.path)
+            is WebDavServer -> storage.authority == webDavPath.authority &&
+                isWithin(normalizedPath, storage.path) && hasNextcloudDavRoot(storage.path.normalize())
             else -> false
         }
     }
+}
+
+internal fun isNextcloudUploadHashEligible(stage: Path, storages: List<Storage>): Boolean {
+    return isNextcloudPath(stage, storages)
 }
 
 private fun isWithin(stage: Path, savedRoot: Path): Boolean = stage.startsWith(savedRoot.normalize())

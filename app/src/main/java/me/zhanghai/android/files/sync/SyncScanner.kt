@@ -590,13 +590,17 @@ object SyncScanner {
     internal fun pathFor(root: Path, relativePath: String): Path {
         SyncPlanner.validateRelativePath(relativePath)
         var result = root
+        val normalizeUnicodeNames = isNextcloudPath(root)
         for (segment in relativePath.split('/')) {
+            val physicalSegment = if (normalizeUnicodeNames) {
+                SyncPathNames.normalizeRelativePath(segment)
+            } else segment
             val name = try {
-                root.fileSystem.getPath(segment)
+                root.fileSystem.getPath(physicalSegment)
             } catch (_: Exception) {
                 throw IOException("Invalid sync path")
             }
-            if (name.isAbsolute || name.nameCount != 1 || name.toString() != segment) {
+            if (name.isAbsolute || name.nameCount != 1 || name.toString() != physicalSegment) {
                 throw IOException("Invalid sync path")
             }
             result = result.resolve(name)

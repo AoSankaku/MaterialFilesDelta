@@ -6,6 +6,7 @@ import android.app.Application
 import java.io.IOException
 import java.net.UnknownHostException
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import java8.nio.file.spi.FileSystemProvider
@@ -38,6 +39,148 @@ class SyncRecoveryEngineTest {
         Class.forName("me.zhanghai.android.files.app.AppProviderKt")
             .getDeclaredField("application").apply { isAccessible = true }
             .set(null, RuntimeEnvironment.getApplication())
+    }
+
+    @Test
+    fun oldDecomposedNextcloudJournalMatchesComposedArtifactAndPreservesSourceSpelling() {
+        val local = SyncDavTestServer()
+        val nextcloud = SyncDavTestServer(nextcloudLayout = true, normalizeNfcLookup = true)
+        try {
+            val decomposedDirectory = "ほ\u3099くら"
+            val composedDirectory = Normalizer.normalize(decomposedDirectory, Normalizer.Form.NFC)
+            val relativePath = "$decomposedDirectory/file.txt"
+            val physicalRelativePath = "$composedDirectory/file.txt"
+            val sourceContent = "recovered unicode source"
+            local.left.resolve(relativePath).apply {
+                parentFile!!.mkdirs()
+                writeText(sourceContent)
+            }
+            val id = UUID.randomUUID().toString()
+            val stageRelativePath = "$decomposedDirectory/.materialfiles-sync-$id.stage"
+            val physicalStageRelativePath = "$composedDirectory/.materialfiles-sync-$id.stage"
+            nextcloud.right.resolve(physicalStageRelativePath).apply {
+                parentFile!!.mkdirs()
+                writeText(sourceContent)
+            }
+            val task = SyncTask(
+                id = "unicode-recovery-test",
+                name = "Unicode recovery",
+                leftUri = local.leftPath.toUri().toString(),
+                rightUri = nextcloud.rightPath.toUri().toString(),
+                mode = SyncMode.TWO_WAY
+            )
+            val sourceEntry = fileEntry(sourceContent)
+            // Simulate an older journal written with the user's decomposed path spelling.
+            val journal = SyncRecoveryJournal(
+                id = id,
+                kind = SyncRecoveryKind.COPY,
+                side = SyncSide.RIGHT,
+                relativePath = relativePath,
+                sourceSide = SyncSide.LEFT,
+                sourceRelativePath = relativePath,
+                sourceRootUri = local.leftPath.toUri().toString(),
+                targetRootUri = nextcloud.rightPath.toUri().toString(),
+                stageRelativePath = stageRelativePath,
+                expectedSource = sourceEntry,
+                expectedSourceSha256 = sourceEntry.digest
+            )
+
+            val item = SyncRecoveryEngine.discover(task, listOf(journal)).single()
+            assertEquals(physicalRelativePath, item.targetRelativePath)
+            assertEquals(physicalStageRelativePath, item.stageRelativePath)
+            val comparison = SyncRecoveryEngine.compare(task, item)
+            assertEquals(relativePath, comparison.versions.single { it.role == SyncRecoveryRole.SOURCE }.relativePath)
+            assertEquals(physicalStageRelativePath,
+                comparison.versions.single { it.role == SyncRecoveryRole.STAGE }.relativePath)
+            assertTrue(comparison.availableActions.contains(SyncRecoveryAction.CONTINUE))
+
+            val updatedJournals = mutableListOf<SyncRecoveryJournal>()
+            val finished = mutableListOf<String>()
+            SyncRecoveryEngine.apply(task, comparison, SyncRecoveryAction.CONTINUE,
+                callbacks(onJournal = { updatedJournals += it }, onFinished = { finished += it }))
+
+            assertEquals(sourceContent, nextcloud.right.resolve(physicalRelativePath).readText())
+            assertFalse(nextcloud.right.resolve(physicalStageRelativePath).exists())
+            assertTrue(finished.contains(id))
+            val oldJournalUpdates = updatedJournals.filter { it.id == id }
+            assertTrue(updatedJournals.toString(), oldJournalUpdates.isNotEmpty())
+            assertTrue(updatedJournals.toString(), oldJournalUpdates.all {
+                it.relativePath == physicalRelativePath && it.stageRelativePath == physicalStageRelativePath &&
+                    it.sourceRelativePath == relativePath
+            })
+            assertTrue(updatedJournals.toString(), updatedJournals.all {
+                it.relativePath == Normalizer.normalize(it.relativePath, Normalizer.Form.NFC) &&
+                    listOfNotNull(it.stageRelativePath, it.backupRelativePath, it.cleanupRelativePath,
+                        it.cleanupCaptureRelativePath).all { path ->
+                        path == Normalizer.normalize(path, Normalizer.Form.NFC)
+                    }
+            })
+        } finally {
+            local.close()
+            nextcloud.close()
+        }
+    }
+
+    @Test
+    fun manualDecomposedRecoveryTargetKeepsSourceSpellingOnNonNextcloudSide() {
+        val local = SyncDavTestServer()
+        val nextcloud = SyncDavTestServer(nextcloudLayout = true, normalizeNfcLookup = true)
+        try {
+            val decomposedDirectory = "ほ\u3099くら"
+            val composedDirectory = Normalizer.normalize(decomposedDirectory, Normalizer.Form.NFC)
+            val sourceRelativePath = "$decomposedDirectory/file.txt"
+            val physicalRelativePath = "$composedDirectory/file.txt"
+            val id = UUID.randomUUID().toString()
+            val stageRelativePath = "$decomposedDirectory/.materialfiles-sync-$id.stage"
+            val physicalStageRelativePath = "$composedDirectory/.materialfiles-sync-$id.stage"
+            local.left.resolve(sourceRelativePath).apply {
+                parentFile!!.mkdirs()
+                writeText("source")
+            }
+            nextcloud.right.resolve(physicalStageRelativePath).apply {
+                parentFile!!.mkdirs()
+                writeText("stage")
+            }
+            val task = SyncTask(
+                id = "unicode-manual-recovery-test",
+                name = "Unicode manual recovery",
+                leftUri = local.leftPath.toUri().toString(),
+                rightUri = nextcloud.rightPath.toUri().toString(),
+                mode = SyncMode.TWO_WAY
+            )
+            val discovered = SyncRecoveryEngine.discover(task, emptyList()).single()
+            val item = discovered.copy(
+                parentRelativePath = decomposedDirectory,
+                stageRelativePath = stageRelativePath,
+                candidateTargetPaths = listOf(sourceRelativePath)
+            )
+
+            val refreshed = SyncRecoveryEngine.refreshItem(
+                task, item, emptyList(), emptyMap(), targetRelativePath = sourceRelativePath
+            )
+            val comparison = SyncRecoveryEngine.compare(task, refreshed, sourceRelativePath)
+
+            val source = comparison.versions.single { it.role == SyncRecoveryRole.SOURCE }
+            val stage = comparison.versions.single { it.role == SyncRecoveryRole.STAGE }
+            assertEquals(sourceRelativePath, source.relativePath)
+            assertEquals(SyncRecoveryVersionState.PRESENT, source.state)
+            assertEquals(physicalStageRelativePath, stage.relativePath)
+            assertEquals(SyncRecoveryVersionState.PRESENT, stage.state)
+            assertEquals(sourceRelativePath, comparison.targetRelativePath)
+
+            val journals = mutableListOf<SyncRecoveryJournal>()
+            SyncRecoveryEngine.apply(
+                task, comparison, SyncRecoveryAction.RESTORE_STAGE,
+                callbacks(onJournal = { journals += it })
+            )
+            assertEquals("stage", nextcloud.right.resolve(physicalRelativePath).readText())
+            assertFalse(nextcloud.right.resolve(physicalStageRelativePath).exists())
+            assertTrue(journals.isNotEmpty())
+            assertTrue(journals.all { it.relativePath == physicalRelativePath })
+        } finally {
+            local.close()
+            nextcloud.close()
+        }
     }
 
     @Test

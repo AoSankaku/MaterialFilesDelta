@@ -74,7 +74,8 @@ internal object SyncRecoveryEngine {
         callbacks.checkCancelled()
         onProgress(SyncRecoveryProgress(SyncRecoveryStage.WAITING))
         val rawRoots = rawRoots(task)
-        journals.forEach { validateJournalTaskBinding(it, rawRoots) }
+        val normalizedJournals = journals.map { normalizeJournalPaths(it, rawRoots) }
+        normalizedJournals.forEach { validateJournalTaskBinding(it, rawRoots) }
         if (SyncRunner.rootsOverlap(rawRoots.left, rawRoots.right)) throw IOException("Sync roots overlap")
 
         val inventories = mapOf(
@@ -87,7 +88,7 @@ internal object SyncRecoveryEngine {
             val remainingArtifacts = artifacts.values.toMutableList()
             val result = LinkedHashMap<String, SyncRecoveryItem>()
 
-            for (journal in journals) {
+            for (journal in normalizedJournals) {
                 callbacks.checkCancelled()
                 val parent = parentPath(journal.relativePath)
                 val recordedArtifactPaths = listOfNotNull(
@@ -169,7 +170,7 @@ internal object SyncRecoveryEngine {
                             val key = artifactKey(artifact)
                             artifacts[key] = artifacts[key]?.let { mergeArtifacts(it, artifact) } ?: artifact
                         }
-                        if (journals.any { parentPath(it.relativePath) == relativePath } ||
+                        if (normalizedJournals.any { parentPath(it.relativePath) == relativePath } ||
                             artifacts.values.any { it.parent == relativePath }
                         ) publishItems()
                     })
@@ -184,7 +185,7 @@ internal object SyncRecoveryEngine {
         firstFailure?.let { throw it }
         val roots = Roots(validatedRoots.getValue(SyncSide.LEFT), validatedRoots.getValue(SyncSide.RIGHT))
         if (SyncRunner.rootsOverlap(roots.left, roots.right)) throw IOException("Sync roots overlap")
-        journals.forEach { validateJournalBinding(it, roots) }
+        normalizedJournals.forEach { validateJournalBinding(it, roots) }
         return publishItems()
     }
 
@@ -215,38 +216,49 @@ internal object SyncRecoveryEngine {
         val mapped = item.journal != null || targetRelativePath != null
         val roots = if (mapped) roots(task, callbacks, onProgress) else
             rootsForReadOnlyArtifact(task, item.side, callbacks, onProgress)
+        val normalizedItem = normalizeItemPaths(item, roots)
+        val normalizedJournals = journals.map { normalizeJournalPaths(it, roots) }
         val inventories = mapOf(
             SyncSide.LEFT to RootInventory(LinkedHashMap(), linkedMapOf("" to emptySet())),
             SyncSide.RIGHT to RootInventory(LinkedHashMap(), linkedMapOf("" to emptySet()))
         )
         // Candidate discovery reads only the two selected parent directories. A missing sibling
         // directory is valid; other I/O failures are kept visible with their side and path.
-        for (side in if (mapped) listOf(SyncSide.LEFT, SyncSide.RIGHT) else listOf(item.side)) {
-            readParentInventory(roots.get(side), side, item.parentRelativePath, inventories.getValue(side),
+        for (side in if (mapped) listOf(SyncSide.LEFT, SyncSide.RIGHT) else listOf(normalizedItem.side)) {
+            val parentForSide = if (side == normalizedItem.side) normalizedItem.parentRelativePath
+                else item.parentRelativePath
+            readParentInventory(roots.get(side), side, parentForSide, inventories.getValue(side),
                 callbacks, onProgress, allowMissing = true)
+            if (parentForSide != normalizedItem.parentRelativePath) {
+                inventories.getValue(side).children[normalizedItem.parentRelativePath] =
+                    inventories.getValue(side).children[parentForSide].orEmpty()
+            }
         }
-        val current = if (item.journal != null) {
-            val journal = journals.singleOrNull { it.id == item.id }
+        val current = if (normalizedItem.journal != null) {
+            val journal = normalizedJournals.singleOrNull { it.id == normalizedItem.id }
                 ?: throw IOException("Recovery journal is no longer available")
-            if (journal != item.journal) throw IOException("Recovery journal changed")
+            if (journal != normalizedItem.journal) throw IOException("Recovery journal changed")
             validateJournalBinding(journal, roots)
-            val artifacts = discoverArtifactsInInventory(journal.side, item.parentRelativePath,
+            val artifacts = discoverArtifactsInInventory(journal.side, normalizedItem.parentRelativePath,
                 inventories.getValue(journal.side))
             val matching = matchingJournalArtifact(journal, artifacts)
             journalItem(journal, matching, inventories, baseline)
         } else {
-            if (journals.any { it.id == item.id }) throw IOException("Recovery item is not a legacy artifact")
-            val artifacts = discoverArtifactsInInventory(item.side, item.parentRelativePath,
+            if (normalizedJournals.any { it.id == normalizedItem.id }) {
+                throw IOException("Recovery item is not a legacy artifact")
+            }
+            val artifacts = discoverArtifactsInInventory(normalizedItem.side, normalizedItem.parentRelativePath,
                 inventories.getValue(item.side))
-            val matching = artifacts.singleOrNull { artifactId(it) == item.id }
+            val matching = artifacts.singleOrNull { artifactId(it) == normalizedItem.id }
                 ?: throw IOException("Recovery artifact is no longer available")
             legacyItem(matching, inventories, baseline)
         }
-        if (item.id != current.id || item.side != current.side ||
-            item.parentRelativePath != current.parentRelativePath || item.targetRelativePath != current.targetRelativePath ||
-            item.journal != current.journal ||
-            (item.stageRelativePath != null && item.stageRelativePath != current.stageRelativePath) ||
-            (item.backupRelativePath != null && item.backupRelativePath != current.backupRelativePath)
+        if (normalizedItem.id != current.id || normalizedItem.side != current.side ||
+            normalizedItem.parentRelativePath != current.parentRelativePath ||
+            normalizedItem.targetRelativePath != current.targetRelativePath ||
+            normalizedItem.journal != current.journal ||
+            (normalizedItem.stageRelativePath != null && normalizedItem.stageRelativePath != current.stageRelativePath) ||
+            (normalizedItem.backupRelativePath != null && normalizedItem.backupRelativePath != current.backupRelativePath)
         ) throw IOException("Recovery item changed")
         return current
     }
@@ -283,15 +295,21 @@ internal object SyncRecoveryEngine {
     ): SyncRecoveryComparison {
         callbacks.checkCancelled()
         onProgress(SyncRecoveryProgress(SyncRecoveryStage.WAITING, item.side, item.parentRelativePath))
-        val target = resolveTarget(item, targetRelativePath)
-        val roots = if (target == null && item.journal == null) {
+        val mapped = item.journal != null || targetRelativePath != null
+        val roots = if (!mapped) {
             rootsForReadOnlyArtifact(task, item.side, callbacks, onProgress)
         } else {
             roots(task, callbacks, onProgress)
         }
-        item.journal?.let { validateJournalBinding(it, roots) }
-        val sourceSide = item.journal?.sourceSide ?: roots.other(item.side)
-        val sourceRelativePath = item.journal?.sourceRelativePath ?: target
+        val logicalTarget = resolveTarget(item, targetRelativePath, roots.get(item.side))
+        val normalizedItem = normalizeItemPaths(item, roots)
+        val target = logicalTarget?.let { normalizePathForRoot(roots.get(item.side), it) }
+        val comparisonTarget = if (normalizedItem.journal == null) logicalTarget else target
+        normalizedItem.journal?.let { validateJournalBinding(it, roots) }
+        val sourceSide = normalizedItem.journal?.sourceSide ?: roots.other(normalizedItem.side)
+        val sourceRelativePath = normalizedItem.journal?.sourceRelativePath ?: logicalTarget?.let {
+            normalizePathForRoot(roots.get(sourceSide), it)
+        }
         val versions = mutableListOf<SyncRecoveryVersion>()
         val readCache = mutableMapOf<Pair<SyncSide, String>, SyncRecoveryVersion>()
 
@@ -315,21 +333,23 @@ internal object SyncRecoveryEngine {
             versions += version.copy(role = role)
         }
 
-        if (target != null && sourceRelativePath != null) add(SyncRecoveryRole.SOURCE, sourceSide, sourceRelativePath)
-        if (target != null) add(SyncRecoveryRole.TARGET, item.side, target)
-        add(SyncRecoveryRole.STAGE, item.side, item.stageRelativePath)
-        add(SyncRecoveryRole.BACKUP, item.side, item.backupRelativePath)
-        val cleanupSourcePath = item.journal?.cleanupRelativePath
+        if (target != null && sourceRelativePath != null) {
+            add(SyncRecoveryRole.SOURCE, sourceSide, sourceRelativePath)
+        }
+        if (target != null) add(SyncRecoveryRole.TARGET, normalizedItem.side, target)
+        add(SyncRecoveryRole.STAGE, normalizedItem.side, normalizedItem.stageRelativePath)
+        add(SyncRecoveryRole.BACKUP, normalizedItem.side, normalizedItem.backupRelativePath)
+        val cleanupSourcePath = normalizedItem.journal?.cleanupRelativePath
         if (cleanupSourcePath != null && cleanupSourcePath !in listOf(
-                item.journal.stageRelativePath, item.journal.backupRelativePath
+                normalizedItem.journal.stageRelativePath, normalizedItem.journal.backupRelativePath
             )
-        ) add(SyncRecoveryRole.CLEANUP_SOURCE, item.side, cleanupSourcePath)
-        add(SyncRecoveryRole.CLEANUP_CAPTURE, item.side, item.journal?.cleanupCaptureRelativePath)
+        ) add(SyncRecoveryRole.CLEANUP_SOURCE, normalizedItem.side, cleanupSourcePath)
+        add(SyncRecoveryRole.CLEANUP_CAPTURE, normalizedItem.side, normalizedItem.journal?.cleanupCaptureRelativePath)
 
-        val fingerprint = comparisonFingerprint(task, roots, item, target, versions)
-        val available = availableActions(roots, item, target, versions)
-        val removed = available.associateWith { action -> removedRoles(action, item, versions) }
-        return SyncRecoveryComparison(item, target, versions, fingerprint, available, removed)
+        val fingerprint = comparisonFingerprint(task, roots, normalizedItem, comparisonTarget, versions)
+        val available = availableActions(roots, normalizedItem, target, versions)
+        val removed = available.associateWith { action -> removedRoles(action, normalizedItem, versions) }
+        return SyncRecoveryComparison(normalizedItem, comparisonTarget, versions, fingerprint, available, removed)
     }
 
     fun apply(
@@ -369,8 +389,10 @@ internal object SyncRecoveryEngine {
     ): SyncRecoveryComparison {
         val item = comparison.item
         if (item.journal != null) return comparison
-        val targetPath = comparison.targetRelativePath ?: throw SyncRecoveryException()
         val roots = roots(task)
+        val targetPath = comparison.targetRelativePath?.let {
+            normalizePathForRoot(roots.get(item.side), it)
+        } ?: throw SyncRecoveryException()
         val stage = comparison.versionOrNull(SyncRecoveryRole.STAGE)
         val backup = comparison.versionOrNull(SyncRecoveryRole.BACKUP)
         val target = comparison.versionOrNull(SyncRecoveryRole.TARGET)
@@ -1415,7 +1437,11 @@ internal object SyncRecoveryEngine {
             }.mapTo(linkedSetOf()) { it.role }
     }
 
-    private fun resolveTarget(item: SyncRecoveryItem, requested: String?): String? {
+    private fun resolveTarget(item: SyncRecoveryItem, requested: String?, targetRoot: Path): String? {
+        val normalizeUnicodeNames = isNextcloudPath(targetRoot)
+        fun equivalent(first: String, second: String): Boolean =
+            first == second || normalizeUnicodeNames &&
+                SyncPathNames.normalizeRelativePath(first) == SyncPathNames.normalizeRelativePath(second)
         val fixed = item.journal?.relativePath ?: item.targetRelativePath
         if (requested == null) {
             fixed?.let(::rejectTargetPath)
@@ -1431,11 +1457,13 @@ internal object SyncRecoveryEngine {
         SyncPlanner.validateRelativePath(resolved)
         rejectTargetPath(resolved)
         val parent = parentPath(resolved)
-        if (parent != item.parentRelativePath || fileName(resolved).startsWith(RESERVED_PREFIX)) {
+        if (!equivalent(parent, item.parentRelativePath) || fileName(resolved).startsWith(RESERVED_PREFIX)) {
             throw IOException("Recovery target must be a normal filename in the artifact's directory")
         }
-        if (fixed != null && fixed != resolved) throw IOException("Journal target cannot be remapped")
-        if (item.journal == null && resolved !in item.candidateTargetPaths && requested.contains('/')) {
+        if (fixed != null && !equivalent(fixed, resolved)) throw IOException("Journal target cannot be remapped")
+        val candidateMatches = resolved in item.candidateTargetPaths || normalizeUnicodeNames &&
+            item.candidateTargetPaths.any { equivalent(it, resolved) }
+        if (item.journal == null && !candidateMatches && requested.contains('/')) {
             throw IOException("Recovery target is outside the candidate directory")
         }
         return resolved
@@ -1912,6 +1940,73 @@ internal object SyncRecoveryEngine {
 
     private fun validateJournalTaskBinding(journal: SyncRecoveryJournal, roots: Roots) {
         validateJournalBinding(journal, roots)
+    }
+
+    /**
+     * Old journals stored the user's spelling while Nextcloud may expose the same path in NFC.
+     * Normalize only the path fields belonging to a recognized Nextcloud root before matching
+     * artifacts or validating the journal. Root URIs and all content proofs remain unchanged.
+     */
+    private fun normalizeJournalPaths(journal: SyncRecoveryJournal, roots: Roots): SyncRecoveryJournal {
+        val sourceSide = journal.sourceSide ?: when (journal.sourceRootUri) {
+            roots.left.toUri().toString() -> SyncSide.LEFT
+            roots.right.toUri().toString() -> SyncSide.RIGHT
+            else -> null
+        }
+        return journal.copy(
+            relativePath = normalizePathForRoot(roots.get(journal.side), journal.relativePath),
+            sourceRelativePath = journal.sourceRelativePath?.let { path ->
+                sourceSide?.let { normalizePathForRoot(roots.get(it), path) } ?: path
+            },
+            stageRelativePath = journal.stageRelativePath?.let {
+                normalizePathForRoot(roots.get(journal.side), it)
+            },
+            backupRelativePath = journal.backupRelativePath?.let {
+                normalizePathForRoot(roots.get(journal.side), it)
+            },
+            cleanupRelativePath = journal.cleanupRelativePath?.let {
+                normalizePathForRoot(roots.get(journal.side), it)
+            },
+            cleanupCaptureRelativePath = journal.cleanupCaptureRelativePath?.let {
+                normalizePathForRoot(roots.get(journal.side), it)
+            },
+            cleanupKeeperRelativePath = journal.cleanupKeeperRelativePath?.let { path ->
+                val side = journal.cleanupKeeperSide
+                if (side == null) path else normalizePathForRoot(roots.get(side), path)
+            }
+        )
+    }
+
+    private fun normalizeItemPaths(item: SyncRecoveryItem, roots: Roots): SyncRecoveryItem {
+        val journal = item.journal?.let { normalizeJournalPaths(it, roots) }
+        val parent = normalizePathForRoot(roots.get(item.side), item.parentRelativePath)
+        val target = item.targetRelativePath?.let { normalizePathForRoot(roots.get(item.side), it) }
+        val stage = item.stageRelativePath?.let { normalizePathForRoot(roots.get(item.side), it) }
+        val backup = item.backupRelativePath?.let { normalizePathForRoot(roots.get(item.side), it) }
+        val candidates = item.candidateTargetPaths.map {
+            normalizePathForRoot(roots.get(item.side), it)
+        }
+        val id = if (journal != null) item.id else when {
+            item.id.startsWith("legacy:${item.side}:") ->
+                "legacy:${item.side}:$parent:${item.id.substringAfterLast(':')}"
+            item.id.startsWith("legacy-unknown:${item.side}:") ->
+                "legacy-unknown:${item.side}:${stage.orEmpty()}"
+            else -> item.id
+        }
+        return item.copy(
+            id = id,
+            parentRelativePath = parent,
+            targetRelativePath = target,
+            stageRelativePath = stage,
+            backupRelativePath = backup,
+            journal = journal,
+            candidateTargetPaths = candidates
+        )
+    }
+
+    private fun normalizePathForRoot(root: Path, relativePath: String): String = when {
+        relativePath.isEmpty() || !isNextcloudPath(root) -> relativePath
+        else -> SyncPathNames.normalizeRelativePath(relativePath)
     }
 
     private fun validateJournalBinding(journal: SyncRecoveryJournal, roots: Roots) {

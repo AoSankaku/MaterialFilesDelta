@@ -277,7 +277,7 @@ class SyncConflictFragment : Fragment() {
         try {
             if (relativePath.isNotEmpty()) SyncPlanner.validateRelativePath(relativePath)
             val root = Paths.get(URI(if (side == SyncSide.LEFT) task.leftUri else task.rightUri))
-            val path = if (relativePath.isEmpty()) root else root.resolve(relativePath)
+            val path = if (relativePath.isEmpty()) root else SyncScanner.pathFor(root, relativePath)
             val intent = SyncPreviewIntents.create(requireContext(), path, entry?.directory == true)
             startActivitySafe(intent)
         } catch (_: Exception) { showToast(R.string.sync_resolution_load_failed) }

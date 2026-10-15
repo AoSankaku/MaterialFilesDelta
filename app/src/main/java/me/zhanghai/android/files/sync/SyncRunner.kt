@@ -189,6 +189,7 @@ object SyncRunner {
         var failureSourceSide: SyncSide? = null
         var failureTargetSide: SyncSide? = null
         var digestCacheBySide: Map<SyncSide, SyncDigestCache>? = null
+        var pathNames: SyncPathNames? = null
         try {
             val safeCallbacks = GuardedSyncCallbacks(callbacks) { progress ->
                 val stageName = when (progress.stage) {
@@ -206,8 +207,10 @@ object SyncRunner {
                 val caches = digestCacheBySide ?: return
                 val changedSides = mutableSetOf<SyncSide>()
                 for (operation in operations) {
+                    val targetPath = pathNames?.physicalRelativePath(operation.side, operation.relativePath)
+                        ?: operation.relativePath
                     if (caches.getValue(operation.side).invalidate(
-                            operation.relativePath,
+                            targetPath,
                             includeDescendants = operation.kind == SyncOperationKind.DELETE &&
                                 operation.expectedTarget?.directory == true
                         )) {
@@ -215,7 +218,9 @@ object SyncRunner {
                     }
                     if (operation.kind == SyncOperationKind.COPY) {
                         operation.sourceSide?.let { sourceSide ->
-                            if (caches.getValue(sourceSide).invalidate(operation.relativePath,
+                            val sourcePath = pathNames?.physicalRelativePath(sourceSide, operation.relativePath)
+                                ?: operation.relativePath
+                            if (caches.getValue(sourceSide).invalidate(sourcePath,
                                     includeDescendants = false)) {
                                 changedSides += sourceSide
                             }
@@ -281,6 +286,9 @@ object SyncRunner {
             side = SyncSide.RIGHT
             val rightRoot = SyncScanner.validateRoot(right)
             if (overlap(leftRoot, rightRoot)) throw IOException("Sync roots overlap")
+            val runPathNames = SyncPathNames.forRoots(leftRoot, rightRoot)
+            pathNames = runPathNames
+            runPathNames.validateBaseline(baseline)
             side = null
             phase("validation", state = "complete")
 
@@ -293,17 +301,22 @@ object SyncRunner {
                 )
             }
 
-            val (leftSnapshot, rightSnapshot) = scanBoth(leftRoot, rightRoot, finalCheck = false)
+            val (rawLeftSnapshot, rawRightSnapshot) = scanBoth(leftRoot, rightRoot, finalCheck = false)
+            val alignedSnapshots = runPathNames.align(rawLeftSnapshot, rawRightSnapshot, baseline)
+            val leftSnapshot = alignedSnapshots.left
+            val rightSnapshot = alignedSnapshots.right
+            val effectiveBaseline = alignedSnapshots.baseline
+            workingBaseline = effectiveBaseline.toMutableMap()
 
             safeCallbacks.checkCancelled()
             stage = "planning"
             side = null
             phase(stage)
             val identity = "${leftRoot.toUri()}\u0000${rightRoot.toUri()}"
-            val normalPlan = SyncPlanner.plan(mode, leftSnapshot, rightSnapshot, baseline, identity)
+            val normalPlan = SyncPlanner.plan(mode, leftSnapshot, rightSnapshot, effectiveBaseline, identity)
             if (resolution != null && resolution.comparisonFingerprint != normalPlan.fingerprint) {
                 val comparison = normalPlan.conflicts.takeIf { it.isNotEmpty() }?.let {
-                    SyncComparison(leftSnapshot.toMap(), rightSnapshot.toMap(), baseline.toMap(),
+                    SyncComparison(leftSnapshot.toMap(), rightSnapshot.toMap(), effectiveBaseline.toMap(),
                         normalPlan.fingerprint, identity, it.toList())
                 }
                 return if (comparison != null) {
@@ -314,7 +327,7 @@ object SyncRunner {
                 }
             }
             plan = if (resolution == null) normalPlan else SyncPlanner.resolve(
-                mode, leftSnapshot, rightSnapshot, baseline, resolution, identity
+                mode, leftSnapshot, rightSnapshot, effectiveBaseline, resolution, identity
             )
             if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("PLAN", details = SyncLogData.encode(
                 "copy" to plan.operations.count { it.kind == SyncOperationKind.COPY },
@@ -323,7 +336,7 @@ object SyncRunner {
                 "conflicts" to plan.conflicts.size
             ), flush = true)
             if (plan.conflicts.isNotEmpty()) {
-                val comparison = SyncComparison(leftSnapshot.toMap(), rightSnapshot.toMap(), baseline.toMap(),
+                val comparison = SyncComparison(leftSnapshot.toMap(), rightSnapshot.toMap(), effectiveBaseline.toMap(),
                     plan.fingerprint, identity, plan.conflicts.toList())
                 return SyncRunResult(SyncStatus.CONFLICT, workingBaseline, plan, "conflict",
                     comparison = comparison)
@@ -403,7 +416,9 @@ object SyncRunner {
             relativePath = ""
             stage = "recheck_left"
             side = SyncSide.LEFT
-            val (finalLeft, finalRight) = scanBoth(leftRoot, rightRoot, finalCheck = true)
+            val (rawFinalLeft, rawFinalRight) = scanBoth(leftRoot, rightRoot, finalCheck = true)
+            val finalLeft = runPathNames.mapSnapshot(rawFinalLeft)
+            val finalRight = runPathNames.mapSnapshot(rawFinalRight)
             val leftChanged = finalLeft != expectedLeft
             val rightChanged = finalRight != expectedRight
             if (leftChanged || rightChanged) {
@@ -562,6 +577,8 @@ object SyncRunner {
         val token = UUID.randomUUID().toString()
         val stage = parent.resolve("$RESERVED_PREFIX$token.stage")
         val backup = parent.resolve("$RESERVED_PREFIX$token.backup")
+        val journalRelativePath = relativePathOf(targetRoot, target)
+        val journalSourceRelativePath = relativePathOf(sourceRoot, source)
         if (readEntryIfMissing(stage, callbacks) != null || readEntryIfMissing(backup, callbacks) != null) {
             throw SyncRecoveryException()
         }
@@ -570,9 +587,9 @@ object SyncRunner {
             id = token,
             kind = SyncRecoveryKind.COPY,
             side = side,
-            relativePath = relativePath,
+            relativePath = journalRelativePath,
             sourceSide = sourceSide,
-            sourceRelativePath = sourceRelativePath,
+            sourceRelativePath = journalSourceRelativePath,
             sourceRootUri = sourceRoot.toUri().toString(),
             targetRootUri = targetRoot.toUri().toString(),
             stageRelativePath = relativePathOf(targetRoot, stage),
@@ -784,23 +801,35 @@ object SyncRunner {
 
         val token = UUID.randomUUID().toString()
         val backup = target.parent!!.resolve("$RESERVED_PREFIX$token.backup")
+        val journalRelativePath = relativePathOf(root, target)
+        val journalSourceRelativePath = physicalRelativePath(sourceRoot,
+            replacementSourcePath ?: relativePath)
         if (readEntryIfMissing(backup, callbacks) != null) throw SyncRecoveryException()
         var journal = SyncRecoveryJournal(
             id = token,
             kind = SyncRecoveryKind.DELETE,
             side = targetSide,
-            relativePath = relativePath,
+            relativePath = journalRelativePath,
             sourceSide = sourceSide,
-            sourceRelativePath = replacementSourcePath ?: relativePath,
+            sourceRelativePath = journalSourceRelativePath,
             sourceRootUri = sourceRoot.toUri().toString(),
             targetRootUri = root.toUri().toString(),
             backupRelativePath = relativePathOf(root, backup),
             expectedSource = expectedReplacementSource,
             expectedTarget = expected,
             expectedSourceSha256 = expectedReplacementSource?.let {
-                if (it.directory) SyncRecoveryEngine.snapshotSubtreeSha256(
-                    replacementSourcePath ?: relativePath, sourceSnapshot
-                ) else it.digest
+                if (!it.directory) it.digest else {
+                    val hashPath = replacementSourcePath ?: relativePath
+                    val hashSnapshot = if (isNextcloudPath(sourceRoot)) {
+                        SyncPathNames.validateCanonicalPaths(sourceSnapshot, "replacement source snapshot")
+                        sourceSnapshot.entries.associate { (path, entry) ->
+                            physicalRelativePath(sourceRoot, path) to entry
+                        }
+                    } else sourceSnapshot
+                    SyncRecoveryEngine.snapshotSubtreeSha256(
+                        physicalRelativePath(sourceRoot, hashPath), hashSnapshot
+                    )
+                }
             },
             expectedTargetSha256 = if (expected.directory) {
                 SyncRecoveryEngine.emptyDirectorySha256()
@@ -883,23 +912,31 @@ object SyncRunner {
         callbacks: SyncCallbacks
     ) {
         validateStableRoot(root)
+        if (isNextcloudPath(root)) {
+            SyncPathNames.validateCanonicalPaths(capturedSnapshot, "captured replacement source snapshot")
+        }
         val expectedSubtree = capturedSnapshot.filterKeys {
             it == relativePath || SyncPlanner.isDescendant(it, relativePath)
-        }
-        if (expectedSubtree[relativePath] != expectedRoot) throw StaleSyncPlanException()
+        }.mapKeys { (path, _) -> physicalRelativePath(root, path) }
+        val physicalRootRelativePath = physicalRelativePath(root, relativePath)
+        if (expectedSubtree[physicalRootRelativePath] != expectedRoot) throw StaleSyncPlanException()
         val sourcePath = SyncScanner.pathFor(root, relativePath)
         SyncScanner.validateAncestors(root, sourcePath, includeLeaf = true)
         val currentRoot = SyncScanner.readEntry(sourcePath, callbacks) ?: throw StaleSyncPlanException()
         if (currentRoot != expectedRoot) throw StaleSyncPlanException()
         val current = if (expectedRoot.directory) {
+            val scanned = SyncScanner.scan(sourcePath, callbacks, side)
+            if (isNextcloudPath(root)) {
+                SyncPathNames.validateCanonicalPaths(scanned, "replacement source subtree")
+            }
             buildMap {
-                put(relativePath, currentRoot)
-                for ((path, entry) in SyncScanner.scan(sourcePath, callbacks, side)) {
-                    put("$relativePath/$path", entry)
+                put(physicalRootRelativePath, currentRoot)
+                for ((path, entry) in scanned) {
+                    put("$physicalRootRelativePath/$path", entry)
                 }
             }
         } else {
-            mapOf(relativePath to currentRoot)
+            mapOf(physicalRootRelativePath to currentRoot)
         }
         if (current != expectedSubtree) throw StaleSyncPlanException()
     }
@@ -907,9 +944,8 @@ object SyncRunner {
     private fun assertSourceMissing(root: Path, relativePath: String, callbacks: SyncCallbacks) {
         validateStableRoot(root)
         val segments = relativePath.split('/')
-        var current = root
-        for (segment in segments.dropLast(1)) {
-            current = current.resolve(root.fileSystem.getPath(segment))
+        for (index in segments.dropLast(1).indices) {
+            val current = SyncScanner.pathFor(root, segments.take(index + 1).joinToString("/"))
             val attributes = try {
                 readNoFollow(current)
             } catch (_: NoSuchFileException) {
@@ -931,9 +967,8 @@ object SyncRunner {
     ) {
         validateStableRoot(root)
         val segments = relativePath.split('/')
-        var current = root
-        for ((index, segment) in segments.dropLast(1).withIndex()) {
-            current = current.resolve(root.fileSystem.getPath(segment))
+        for (index in segments.dropLast(1).indices) {
+            val current = SyncScanner.pathFor(root, segments.take(index + 1).joinToString("/"))
             val attributes = try {
                 readNoFollow(current)
             } catch (_: NoSuchFileException) {
@@ -1057,6 +1092,9 @@ object SyncRunner {
             SyncScanner.nameOf(normalizedRoot.resolve(relative.subpath(0, index + 1)))
         }
     }
+
+    private fun physicalRelativePath(root: Path, relativePath: String): String =
+        relativePathOf(root, SyncScanner.pathFor(root, relativePath))
 
     private fun overlap(left: Path, right: Path): Boolean {
         val leftDocument = left as? DocumentPath

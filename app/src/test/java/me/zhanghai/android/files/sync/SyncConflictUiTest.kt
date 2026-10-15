@@ -2,14 +2,19 @@
 
 package me.zhanghai.android.files.sync
 
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.button.MaterialButton
@@ -61,6 +66,175 @@ class SyncConflictUiTest {
     }
 
     @After fun tearDown() { resetSyncManager(reopen = false) }
+
+    @Test fun syncNavigationFactoriesAndProgressNotificationUseReusableSingleTopRoutes() {
+        val application = RuntimeEnvironment.getApplication()
+        val routedIntents = listOf(
+            SyncTaskActivity.createIntent(application, "task"),
+            SyncConflictActivity.createIntent(application, "task"),
+            SyncRecoveryActivity.createIntent(application, "task")
+        )
+
+        // Progress PendingIntents used to share this exact legacy key. Verify the new route is
+        // distinct so FLAG_UPDATE_CURRENT cannot preserve an old launch's missing task flags.
+        val legacy = PendingIntent.getActivity(application, 0,
+            Intent(application, SyncActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = SyncNotifications.progress(application)
+        val progressIntent = shadowOf(notification.contentIntent).savedIntent
+        val allIntents = routedIntents + progressIntent
+        val missingFlags = allIntents.mapIndexedNotNull { index, intent ->
+            val required = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            if (intent.flags and required == required) null else "route[$index]=0x${intent.flags.toString(16)}"
+        }
+        val missingSingleTopActivities = listOf(
+            SyncActivity::class.java,
+            SyncTaskActivity::class.java,
+            SyncConflictActivity::class.java,
+            SyncRecoveryActivity::class.java
+        ).mapNotNull { activityClass ->
+            val info = application.packageManager.getActivityInfo(ComponentName(application, activityClass), 0)
+            if (info.launchMode == ActivityInfo.LAUNCH_SINGLE_TOP) null else activityClass.simpleName
+        }
+
+        assertTrue(
+            "Robolectric checks route flags and direct intent delivery, not Android's real task stack; " +
+                "missing flags=$missingFlags, missing singleTop=$missingSingleTopActivities, " +
+                "legacyPendingIntentReused=${legacy == notification.contentIntent}",
+            missingFlags.isEmpty() && missingSingleTopActivities.isEmpty() &&
+                legacy != notification.contentIntent
+        )
+    }
+
+    @Test fun sameTaskIntentKeepsTaskDetailFragmentAndUpdatesActivityIntent() {
+        val id = saveTask("First task")
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val activity = controller.get()
+            val originalFragment = taskFragment(activity)
+            val incoming = SyncTaskActivity.createIntent(activity, id)
+
+            deliverNewIntent(activity, incoming)
+            activity.supportFragmentManager.executePendingTransactions()
+
+            assertSame(originalFragment, taskFragment(activity))
+            assertSame(incoming, activity.intent)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun differentTaskAndCreateIntentsReplaceTaskScreenContent() {
+        val firstId = saveTask("First task")
+        val secondId = saveTask("Second task")
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(
+            RuntimeEnvironment.getApplication(), firstId))
+        try {
+            val activity = controller.get()
+            val firstFragment = taskFragment(activity)
+
+            val secondIntent = SyncTaskActivity.createIntent(activity, secondId)
+            deliverNewIntent(activity, secondIntent)
+            activity.supportFragmentManager.executePendingTransactions()
+            val secondFragment = taskFragment(activity)
+            assertNotSame(firstFragment, secondFragment)
+            assertEquals(secondId, secondFragment.arguments?.getString("sync.taskId"))
+            assertSame(secondIntent, activity.intent)
+
+            val createIntent = Intent(activity, SyncTaskActivity::class.java)
+            deliverNewIntent(activity, createIntent)
+            activity.supportFragmentManager.executePendingTransactions()
+            val createFragment = activity.supportFragmentManager.fragments
+                .filterIsInstance<SyncTaskCreateFragment>().single()
+            assertNotSame(secondFragment, createFragment)
+            assertSame(createIntent, activity.intent)
+            assertEquals(activity.getString(R.string.sync_create_task_title), activity.title)
+
+            val returnIntent = SyncTaskActivity.createIntent(activity, firstId)
+            deliverNewIntent(activity, returnIntent)
+            activity.supportFragmentManager.executePendingTransactions()
+            val returnedFragment = taskFragment(activity)
+            assertNotSame(createFragment, returnedFragment)
+            assertEquals(firstId, returnedFragment.arguments?.getString("sync.taskId"))
+            assertSame(returnIntent, activity.intent)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun repeatedCreateIntentPreservesTheTaskNameDraft() {
+        val controller = launchTaskActivity(Intent(RuntimeEnvironment.getApplication(), SyncTaskActivity::class.java))
+        try {
+            val activity = controller.get()
+            val originalFragment = activity.supportFragmentManager.fragments
+                .filterIsInstance<SyncTaskCreateFragment>().single()
+            val draft = activity.findViewById<EditText>(R.id.taskNameEdit)
+            draft.setText("Unsaved task name")
+            val incoming = Intent(activity, SyncTaskActivity::class.java)
+
+            deliverNewIntent(activity, incoming)
+            activity.supportFragmentManager.executePendingTransactions()
+
+            assertSame(originalFragment, activity.supportFragmentManager.fragments
+                .filterIsInstance<SyncTaskCreateFragment>().single())
+            assertEquals("Unsaved task name", draft.text.toString())
+            assertSame(incoming, activity.intent)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun sameConflictIntentKeepsFragmentViewModelAndSelectedChoice() {
+        exerciseScreen { controller ->
+            val activity = controller.get()
+            val fragment = conflictFragment(activity)
+            val viewModelStore = fragment.viewModelStore
+            val list = activity.findViewById<View>(R.id.comparisonList)
+            val chooseLeft = descendants(list).filterIsInstance<MaterialRadioButton>().first {
+                it.text.toString() == activity.getString(R.string.sync_resolution_use_left)
+            }
+            chooseLeft.performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            val incoming = SyncConflictActivity.createIntent(activity,
+                activity.intent.getStringExtra(SyncTaskActivity.EXTRA_TASK_ID)!!)
+
+            deliverNewIntent(activity, incoming)
+            activity.supportFragmentManager.executePendingTransactions()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertSame(fragment, conflictFragment(activity))
+            assertSame(viewModelStore, conflictFragment(activity).viewModelStore)
+            assertTrue(activity.findViewById<MaterialButton>(R.id.reviewButton).isEnabled)
+            assertSame(incoming, activity.intent)
+        }
+    }
+
+    @Test fun differentConflictIntentReplacesFragmentForTheNewTask() {
+        exerciseScreen { controller ->
+            val activity = controller.get()
+            val original = conflictFragment(activity)
+            val nextId = saveConflict("Second comparison")
+            val incoming = SyncConflictActivity.createIntent(activity, nextId)
+
+            deliverNewIntent(activity, incoming)
+            activity.supportFragmentManager.executePendingTransactions()
+            await { conflictFragment(activity).arguments?.getString(SyncTaskActivity.EXTRA_TASK_ID) == nextId }
+
+            val replacement = conflictFragment(activity)
+            assertNotSame(original, replacement)
+            assertEquals(nextId, replacement.arguments?.getString(SyncTaskActivity.EXTRA_TASK_ID))
+            assertSame(incoming, activity.intent)
+        }
+    }
+
+    @Test fun conflictIntentWithoutTaskIdFinishesTheActivity() {
+        exerciseScreen { controller ->
+            val activity = controller.get()
+            deliverNewIntent(activity, Intent(activity, SyncConflictActivity::class.java))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(activity.isFinishing)
+        }
+    }
 
     @Test fun recoveryFailureDetailsHideCompleteAuthenticationHeaders() {
         val describe = SyncRecoveryFragment::class.java
@@ -780,6 +954,62 @@ class SyncConflictUiTest {
             repository.remove(id)
             SyncManager.refresh()
         }
+    }
+
+    private fun saveTask(name: String): String {
+        val id = UUID.randomUUID().toString()
+        val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+        repository.insert(SyncRecord(SyncTask(id, name, "file:///left", "file:///right", SyncMode.TWO_WAY)))
+        SyncManager.refresh()
+        return id
+    }
+
+    private fun saveConflict(name: String): String {
+        val id = UUID.randomUUID().toString()
+        val fileName = "$name.txt"
+        val baseline = mapOf(fileName to SyncEntry(false, 4, digest("baseline-$name")))
+        val left = mapOf(fileName to SyncEntry(false, 4, digest("left-$name")))
+        val right = mapOf(fileName to SyncEntry(false, 4, digest("right-$name")))
+        val plan = SyncPlanner.plan(SyncMode.TWO_WAY, left, right, baseline, "roots-$id")
+        val task = SyncTask(id, name, "file:///left", "file:///right", SyncMode.TWO_WAY)
+        val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
+        repository.insert(SyncRecord(task, status = SyncStatus.CONFLICT,
+            pendingPlanFingerprint = plan.fingerprint, conflicts = plan.conflicts))
+        repository.checkpoint(id, emptyMap(), baseline)
+        repository.saveComparison(id,
+            SyncComparison(left, right, baseline, plan.fingerprint, "roots-$id", plan.conflicts))
+        SyncManager.refresh()
+        return id
+    }
+
+    private fun launchTaskActivity(intent: Intent): ActivityController<SyncTaskActivity> {
+        val controller = Robolectric.buildActivity(SyncTaskActivity::class.java, intent).create().start()
+        val activity = controller.get()
+        activity.supportFragmentManager.executePendingTransactions()
+        activity.findViewById<MaterialSwitch>(R.id.logSwitch)?.showText = false
+        activity.findViewById<MaterialSwitch>(R.id.enabledSwitch)?.showText = false
+        activity.findViewById<MaterialSwitch>(R.id.loggingSwitch)?.showText = false
+        controller.resume()
+        activity.supportFragmentManager.executePendingTransactions()
+        shadowOf(Looper.getMainLooper()).idle()
+        return controller
+    }
+
+    private fun taskFragment(activity: SyncTaskActivity): SyncTaskDetailFragment =
+        activity.supportFragmentManager.fragments.filterIsInstance<SyncTaskDetailFragment>().single()
+
+    private fun conflictFragment(activity: SyncConflictActivity): SyncConflictFragment =
+        activity.supportFragmentManager.fragments.filterIsInstance<SyncConflictFragment>().single()
+
+    // Robolectric cannot recreate Android's real task stack; call the activity delivery hook
+    // directly to verify that an already-running screen handles the incoming route correctly.
+    private fun deliverNewIntent(activity: Activity, intent: Intent) {
+        val method = generateSequence(activity.javaClass as Class<*>?) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredMethod("onNewIntent", Intent::class.java) }
+                .getOrNull() }
+            .first()
+        method.isAccessible = true
+        method.invoke(activity, intent)
     }
 
     private fun layout(view: View) {

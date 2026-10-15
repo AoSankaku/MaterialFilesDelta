@@ -60,12 +60,112 @@ class DocumentFileListLoadingTest {
         previousRefreshSetting = Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.valueCompat
         previousSortOptions = Settings.FILE_LIST_SORT_OPTIONS.valueCompat
         Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(false)
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(
+            FileSortOptions(FileSortOptions.By.NAME, FileSortOptions.Order.ASCENDING, false)
+        )
     }
 
     @After
     fun tearDown() {
         Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(previousRefreshSetting)
         Settings.FILE_LIST_SORT_OPTIONS.putValue(previousSortOptions)
+    }
+
+    @Test
+    fun directoriesFirstWaitsForCursorOrderThenStreamsSortedClassification() {
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(
+            FileSortOptions(FileSortOptions.By.NAME, FileSortOptions.Order.ASCENDING, true)
+        )
+        val files = (0 until 16).map { index ->
+            Entry("file-$index", ROOT_ID, "file-$index.bin")
+        }
+        val directories = (16 downTo 0).map { index ->
+            val name = "folder-${index.toString().padStart(2, '0')}"
+            Entry("dir-$index", ROOT_ID, name, isDirectory = true)
+        }
+        val provider = DirectoryProvider(files + directories).apply {
+            blockAllColumnCursorAfter(16)
+            blockDirectoryChecks("dir-16")
+        }
+        withProvider(provider) { path ->
+            val executor = newExecutor(provider)
+            val liveData = FileListLiveData(path, null, executor)
+            try {
+                assertTrue(provider.blockEntered.await(5, TimeUnit.SECONDS))
+                idleMainLooper()
+                assertTrue(
+                    "Files must wait until later folders have been discovered",
+                    (liveData.value as Loading<List<FileItem>>).value.isNullOrEmpty()
+                )
+
+                provider.releaseBlock()
+                assertTrue(provider.directoryCheckEntered.await(5, TimeUnit.SECONDS))
+                idleMainLooper()
+                val prefix = (liveData.value as Loading<List<FileItem>>).value.orEmpty()
+                assertEquals(
+                    "Sorted folders should stream before all vault checks finish",
+                    (0 until 16).map { "folder-${it.toString().padStart(2, '0')}" },
+                    prefix.map { it.path.fileName.toString() }
+                )
+                assertNull(FileListCache.get(path))
+
+                provider.releaseDirectoryChecks()
+                awaitWorker(executor)
+                idleMainLooper()
+                val result = liveData.value as Success<List<FileItem>>
+                assertEquals(prefix, result.value.take(prefix.size))
+                assertEquals(17, result.value.takeWhile { it.attributes.isDirectory }.size)
+                assertEquals(files.size + directories.size, result.value.size)
+                assertEquals(result.value, FileListCache.get(path))
+                assertTrue(provider.allProviderCursorsClosed())
+            } finally {
+                provider.releaseAll()
+                liveData.close()
+                shutdown(executor)
+            }
+        }
+    }
+
+    @Test
+    fun directoriesFirstWaitsForCompleteSnapshotBeforePublishingRows() {
+        Settings.FILE_LIST_SORT_OPTIONS.putValue(
+            FileSortOptions(FileSortOptions.By.NAME, FileSortOptions.Order.ASCENDING, true)
+        )
+        val preview = (0 until 16).map { index ->
+            Entry("file-$index", ROOT_ID, "file-$index.bin")
+        } + Entry("dir-z", ROOT_ID, "z-folder", isDirectory = true)
+        val completed = preview + Entry("dir-a", ROOT_ID, "a-folder", isDirectory = true)
+        val provider = DirectoryProvider(completed).apply {
+            setLoadingSnapshot(preview, completed)
+        }
+        withProvider(provider) { path ->
+            val executor = newExecutor(provider)
+            val liveData = FileListLiveData(path, null, executor)
+            try {
+                awaitLoadingSnapshotWaiting(provider)
+                idleMainLooper()
+                assertTrue(
+                    "An incomplete snapshot cannot establish the first folder",
+                    (liveData.value as Loading<List<FileItem>>).value.isNullOrEmpty()
+                )
+                assertNull(FileListCache.get(path))
+
+                provider.notifyChildrenChanged()
+                awaitWorker(executor)
+                idleMainLooper()
+                val result = liveData.value as Success<List<FileItem>>
+                assertEquals(
+                    listOf("a-folder", "z-folder"),
+                    result.value.take(2).map { it.path.fileName.toString() }
+                )
+                assertEquals(completed.size, result.value.size)
+                assertTrue(provider.allProviderCursorsClosed())
+            } finally {
+                liveData.close()
+                provider.releaseAll()
+                shutdown(executor)
+            }
+        }
     }
 
     @Test
@@ -542,6 +642,9 @@ class DocumentFileListLoadingTest {
         val blockEntered = CountDownLatch(1)
         private var blockRelease: CountDownLatch? = null
         private var blockAfterRows: Int? = null
+        val directoryCheckEntered = CountDownLatch(1)
+        private var directoryCheckRelease: CountDownLatch? = null
+        private var blockedDirectoryId: String? = null
         private var loadingSnapshots: List<List<Entry>>? = null
         private var completedEntries: List<Entry>? = null
         private val childListQueryCounts = mutableMapOf<String, Int>()
@@ -576,6 +679,10 @@ class DocumentFileListLoadingTest {
             val children = entriesForChildren(documentId)
             if (projection != null) {
                 if (projection.contentEquals(CHILD_ID_NAME_COLUMNS)) {
+                    if (documentId == blockedDirectoryId) {
+                        directoryCheckEntered.countDown()
+                        directoryCheckRelease!!.await()
+                    }
                     synchronized(childListQueryCountsLock) {
                         childListQueryCounts[documentId] =
                             (childListQueryCounts[documentId] ?: 0) + 1
@@ -631,6 +738,15 @@ class DocumentFileListLoadingTest {
             blockRelease = CountDownLatch(1)
         }
 
+        fun blockDirectoryChecks(documentId: String) {
+            blockedDirectoryId = documentId
+            directoryCheckRelease = CountDownLatch(1)
+        }
+
+        fun releaseDirectoryChecks() {
+            directoryCheckRelease?.countDown()
+        }
+
         fun setLoadingSnapshot(preview: List<Entry>, completed: List<Entry>?) {
             loadingSnapshots = listOf(preview)
             completedEntries = completed
@@ -655,6 +771,7 @@ class DocumentFileListLoadingTest {
 
         fun releaseAll() {
             releaseBlock()
+            releaseDirectoryChecks()
             notifyChildrenChanged()
         }
 

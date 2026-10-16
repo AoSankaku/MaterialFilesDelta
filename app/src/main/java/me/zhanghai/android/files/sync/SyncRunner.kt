@@ -496,14 +496,17 @@ object SyncRunner {
                 is SyncCallbackFailure -> return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan,
                     "callback_error", SyncFailureDiagnostic.from(cause.cause ?: cause, stage, failureSide, failurePath,
                         failureSourceSide, failureTargetSide))
-                else -> return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "io_error",
-                    SyncFailureDiagnostic.from(exception, stage, failureSide, failurePath,
-                        failureSourceSide, failureTargetSide))
+                else -> {
+                    val failure = SyncFailureDiagnostic.from(exception, stage, failureSide, failurePath,
+                        failureSourceSide, failureTargetSide)
+                    return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan,
+                        failure.taskErrorDetail, failure)
+                }
             }
         } catch (exception: Exception) {
             val failure = SyncFailureDiagnostic.from(exception, stage, side, relativePath,
                 failureSourceSide, failureTargetSide)
-            return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, "io_error", failure)
+            return SyncRunResult(SyncStatus.ERROR, workingBaseline, plan, failure.taskErrorDetail, failure)
         }
     }
 

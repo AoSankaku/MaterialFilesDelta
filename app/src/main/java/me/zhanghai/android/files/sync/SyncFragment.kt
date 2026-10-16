@@ -270,6 +270,8 @@ class SyncFragment : Fragment() {
     private fun statusText(record: SyncRecord): String {
         return getString(
             when {
+                record.status == SyncStatus.ERROR && record.detail == "ambiguous_unicode_name" ->
+                    R.string.sync_status_filename_collision
                 record.status == SyncStatus.PAUSED && record.detail == "recovery_required" ->
                     R.string.sync_status_recovery_required
                 record.status == SyncStatus.PAUSED && record.detail == "plan_changed" ->

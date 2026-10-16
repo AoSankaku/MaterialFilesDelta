@@ -672,6 +672,8 @@ class SyncTaskDetailFragment : Fragment() {
 
     private fun statusText(current: SyncRecord): String = getString(
         when {
+            current.status == SyncStatus.ERROR && current.detail == "ambiguous_unicode_name" ->
+                R.string.sync_status_filename_collision
             current.status == SyncStatus.PAUSED && current.detail == "recovery_required" ->
                 R.string.sync_status_recovery_required
             current.status == SyncStatus.PAUSED && current.detail == "plan_changed" ->
@@ -724,6 +726,7 @@ class SyncTaskDetailFragment : Fragment() {
         if (detail == "resolution_stale") return R.string.sync_resolution_outdated
         if (status == SyncStatus.CONFLICT || status == SyncStatus.DELETION_REVIEW) return null
         return when (detail) {
+            "ambiguous_unicode_name" -> R.string.sync_log_reason_ambiguous_unicode_name
             "mobile_data" -> R.string.sync_mobile_data_help
             "recovery_required" -> R.string.sync_recovery_help
             "plan_changed" -> R.string.sync_plan_changed_help

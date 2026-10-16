@@ -36,6 +36,10 @@ data class SyncFailureDiagnostic(
     val sourceSide: SyncSide? = null,
     val targetSide: SyncSide? = null
 ) {
+    // Only dedicated reasons with a task-screen explanation replace the generic I/O error.
+    internal val taskErrorDetail: String
+        get() = if (reason == "ambiguous_unicode_name") reason else "io_error"
+
     fun toJson(): String = SyncLogData.encode(
         "stage" to stage,
         "failureSide" to side?.name,

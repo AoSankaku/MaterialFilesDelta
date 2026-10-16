@@ -993,11 +993,16 @@ object SyncManager {
                     if (run.cancelled.get()) "interrupted" else "error"
                 run.failure = SyncFailureDiagnostic.from(exception, run.currentStage,
                     run.currentSide, run.currentPath)
+                if (!recoveryRequired && !run.cancelled.get() &&
+                    run.failure?.taskErrorDetail == "ambiguous_unicode_name") {
+                    run.terminalReason = "ambiguous_unicode_name"
+                }
                 mutateLocked(run.id) { it.copy(status = if (recoveryRequired) SyncStatus.PAUSED else if (run.cancelled.get()) {
                     if (run.retryAllowed && it.task.enabled) SyncStatus.IDLE else SyncStatus.PAUSED
                 } else SyncStatus.ERROR,
                     estimatedRemainingMillis = null,
-                    detail = if (recoveryRequired) "recovery_required" else "io_error") }
+                    detail = if (recoveryRequired) "recovery_required"
+                        else run.failure?.taskErrorDetail ?: "io_error") }
             }
             notifyRunAttention(run)
         } finally {

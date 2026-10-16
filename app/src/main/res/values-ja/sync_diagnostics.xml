@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="sync_log_reason_ambiguous_unicode_name">Nextcloudでは同じ名前になるファイルが複数あります。両方を保持するには、片方を別名にしてから同期してください。</string>
+    <string name="sync_status_filename_collision">ファイル名が重複しています</string>
+    <string name="sync_notification_filename_collision">ファイル名が重複しています。片方のファイルやフォルダーの名前を変えてから再度同期してください。</string>
+    <string name="sync_log_reason_ambiguous_unicode_name">Nextcloudでは同じ名前になるファイルやフォルダーが複数あります。見た目が同じでも、濁点が別の文字として保存されるなど、文字の表現が違う場合があります。上書きを防ぐため同期を停止しました。両方を残したまま、片方の名前に「_別版」などを付けてから再度同期してください。</string>
 </resources>

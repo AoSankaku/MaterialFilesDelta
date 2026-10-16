@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="sync_log_reason_ambiguous_unicode_name">Multiple filenames become the same name on Nextcloud. Keep both files by renaming one before syncing.</string>
+    <string name="sync_status_filename_collision">Filename collision</string>
+    <string name="sync_notification_filename_collision">Filename collision. Rename one file or folder, then sync again.</string>
+    <string name="sync_log_reason_ambiguous_unicode_name">Multiple filenames can look identical but use different Unicode forms, such as a voiced mark stored separately. Nextcloud treats them as the same name, so sync stopped to prevent overwriting. Keep both files or folders and rename one (for example, add _copy), then sync again.</string>
 </resources>

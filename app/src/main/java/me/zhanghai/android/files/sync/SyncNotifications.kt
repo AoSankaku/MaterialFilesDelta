@@ -119,7 +119,8 @@ internal object SyncNotifications {
         val messageRes = when (record.status) {
             SyncStatus.DELETION_REVIEW -> R.string.sync_notification_deletions
             SyncStatus.CONFLICT -> R.string.sync_notification_conflict
-            SyncStatus.ERROR -> R.string.sync_notification_error
+            SyncStatus.ERROR -> if (record.detail == "ambiguous_unicode_name")
+                R.string.sync_notification_filename_collision else R.string.sync_notification_error
             SyncStatus.PAUSED -> if (record.detail in setOf("recovery_required", "plan_changed", "callback_failed"))
                 R.string.sync_notification_error else { clearAttention(context, record.task.id); return }
             else -> { clearAttention(context, record.task.id); return }
@@ -130,7 +131,13 @@ internal object SyncNotifications {
             .setContentText(context.getString(messageRes)).setContentIntent(open(context))
             .setAutoCancel(true).setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setCategory(NotificationCompat.CATEGORY_ERROR).build()
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .apply {
+                if (record.status == SyncStatus.ERROR && record.detail == "ambiguous_unicode_name") {
+                    setStyle(NotificationCompat.BigTextStyle().bigText(
+                        context.getString(R.string.sync_log_reason_ambiguous_unicode_name)))
+                }
+            }.build()
         try {
             NotificationManagerCompat.from(context).notify("sync:${record.task.id}", ATTENTION_ID, notification)
         } catch (_: SecurityException) { }

@@ -25,6 +25,7 @@ import android.widget.TimePicker
 import android.widget.TextView
 import android.widget.Spinner
 import androidx.core.widget.NestedScrollView
+import androidx.core.view.ViewCompat
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.radiobutton.MaterialRadioButton
@@ -543,21 +544,7 @@ class SyncConflictUiTest {
     }
 
     private fun assertLatestSyncLogSummary() {
-        val id = saveTask("Log overview")
-        val repository = taskRepository()
-        val now = System.currentTimeMillis()
-        fun entry(offset: Long, event: String, run: String, path: String = "", reason: String = "") =
-            SyncLog(now + offset, event, path, SyncLogData.encode("run" to run,
-                "trigger" to "manual", "mode" to "TWO_WAY", "reason" to reason))
-        repository.appendLogs(id, buildList {
-            add(entry(0, "STARTED", "old-run"))
-            add(entry(1, "FAILURE", "old-run", "old-problem.txt", "timeout"))
-            add(entry(2, "ERROR", "old-run", reason = "io_error"))
-            add(entry(3, "STARTED", "new-run"))
-            repeat(40) { add(entry(4L + it, "OPERATION", "new-run", "routine-file-$it.txt")) }
-            add(entry(44, "FAILURE", "new-run", "current-problem.txt", "connection"))
-            add(entry(45, "PAUSED", "new-run", reason = "recovery_required"))
-        })
+        val id = saveLogHistory()
         val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
         try {
             controller.get().findViewById<View>(R.id.logsButton).performClick()
@@ -574,6 +561,240 @@ class SyncConflictUiTest {
             controller.pause().stop().destroy()
         }
     }
+
+    @Test fun syncLogHistorySelectionAndDetailsSurviveRecreationAndCopyOnlyTheChosenRun() {
+        val application = RuntimeEnvironment.getApplication()
+        val id = saveLogHistory()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(application, id))
+        try {
+            val root = openSyncLog(controller.get())
+            root.findViewById<View>(R.id.logsRunButton).performClick()
+            val choices = latestSyncDialog()
+            choices.listView.performItemClick(choices.listView.getChildAt(1), 1, 1)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(visibleLogText(root).contains("old-problem.txt"))
+            assertFalse(visibleLogText(root).contains("current-problem.txt"))
+            val disclosure = root.findViewById<View>(R.id.logsDetailsButton)
+            val collapsedDescription = ViewCompat.getStateDescription(disclosure)
+            disclosure.performClick()
+            val expandedDescription = ViewCompat.getStateDescription(disclosure)
+            assertNotEquals(collapsedDescription, expandedDescription)
+            val expandedCount = root.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.logsList)
+                .adapter!!.itemCount
+            controller.recreate()
+            val dialogFragment = taskFragment(controller.get()).childFragmentManager.fragments
+                .filterIsInstance<SyncLogsDialogFragment>().single()
+            val recreatedRoot = dialogFragment.requireView()
+            await { recreatedRoot.findViewById<View>(R.id.logsRunButton).isEnabled }
+            layout(dialogFragment.requireDialog().window!!.decorView)
+            assertTrue(recreatedRoot.findViewById<TextView>(R.id.logsRunButton).text.contains("old-run"))
+            assertEquals(expandedDescription, ViewCompat.getStateDescription(
+                recreatedRoot.findViewById(R.id.logsDetailsButton)))
+            assertEquals(expandedCount, recreatedRoot.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.logsList)
+                .adapter!!.itemCount)
+            val toolbar = descendants(recreatedRoot).filterIsInstance<androidx.appcompat.widget.Toolbar>().single()
+            toolbar.menu.performIdentifierAction(R.id.sync_logs_copy_run, 0)
+            val clipboard = application.getSystemService(android.content.ClipboardManager::class.java)
+            val runText = clipboard.primaryClip!!.getItemAt(0).text.toString()
+            assertTrue(runText.contains("old-problem.txt"))
+            assertFalse(runText.contains("current-problem.txt"))
+            toolbar.menu.performIdentifierAction(R.id.sync_logs_copy_all, 0)
+            val allText = clipboard.primaryClip!!.getItemAt(0).text.toString()
+            assertTrue(allText.contains("old-problem.txt") && allText.contains("current-problem.txt"))
+            taskRepository().appendLogs(id, listOf(
+                SyncLog(System.currentTimeMillis() + 100, "STARTED", "", SyncLogData.encode("run" to "third-run")),
+                SyncLog(System.currentTimeMillis() + 101, "COMPLETE", "", SyncLogData.encode("run" to "third-run"))))
+            toolbar.menu.performIdentifierAction(R.id.sync_logs_refresh, 0)
+            await { recreatedRoot.findViewById<View>(R.id.logsRunButton).isEnabled }
+            recreatedRoot.findViewById<View>(R.id.logsRunButton).performClick()
+            val refreshedChoices = latestSyncDialog()
+            assertEquals(3, refreshedChoices.listView.count)
+            assertEquals("Refresh must preserve the selected older execution", 2,
+                refreshedChoices.listView.checkedItemPosition)
+            refreshedChoices.dismiss()
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun syncLogShowsExplicitErrorLabelAndExpandsRoutineEventsOnDemand() {
+        val id = saveLogHistory()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val root = openSyncLog(controller.get())
+            assertEquals(controller.get().getString(R.string.sync_logs_title), descendants(root)
+                .filterIsInstance<androidx.appcompat.widget.Toolbar>().single().title.toString())
+            val list = root.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.logsList)
+            val issueCount = list.adapter!!.itemCount
+            val badge = descendants(list).filterIsInstance<TextView>().first { it.id == R.id.logSeverityText }
+            val body = descendants(list).filterIsInstance<TextView>().first { it.id == R.id.logBodyText }
+            assertTrue("Errors need an explicit label as well as color", badge.text.isNotBlank())
+            assertNotEquals("Error labels must differ from ordinary text", body.currentTextColor, badge.currentTextColor)
+            root.findViewById<View>(R.id.logsDetailsButton).performClick()
+            layout(root)
+            assertTrue("Detailed mode must retain every event in the selected run", list.adapter!!.itemCount > issueCount + 30)
+            list.scrollToPosition(4)
+            layout(root)
+            assertTrue(visibleLogText(root).contains("routine-file-"))
+            root.findViewById<View>(R.id.logsDetailsButton).performClick()
+            layout(root)
+            assertEquals(issueCount, list.adapter!!.itemCount)
+            assertFalse(visibleLogText(root).contains("routine-file-"))
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun syncLogClearRequiresConfirmationAndEmptyStateKeepsControlsUsable() {
+        val id = saveLogHistory()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val root = openSyncLog(controller.get())
+            val toolbar = descendants(root).filterIsInstance<androidx.appcompat.widget.Toolbar>().single()
+            toolbar.menu.performIdentifierAction(R.id.sync_logs_clear, 0)
+            latestSyncDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            assertTrue(taskRepository().logs(id).isNotEmpty())
+            toolbar.menu.performIdentifierAction(R.id.sync_logs_clear, 0)
+            latestSyncDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            await { taskRepository().logs(id).isEmpty() }
+            await { visibleLogText(root).contains(controller.get().getString(R.string.sync_logs_empty)) }
+            assertEquals(0, root.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.logsList).adapter!!.itemCount)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test @Config(qualifiers = "night")
+    fun syncLogSupportsLegacyMaterialThemeAtNight() {
+        syncLogSupportsLegacyMaterialThemeForWarningAndInformationRows()
+    }
+
+    @Test fun syncLogSupportsLegacyMaterialThemeForWarningAndInformationRows() {
+        val material3 = me.zhanghai.android.files.settings.Settings.MATERIAL_DESIGN_3
+        val previous = material3.value ?: true
+        material3.putValue(false)
+        shadowOf(Looper.getMainLooper()).idle()
+        val id = saveLogHistory()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val root = openSyncLog(controller.get())
+            val unresolved = android.util.TypedValue()
+            assertFalse("Exercise a theme without Material 3 tertiary attributes", root.context.theme.resolveAttribute(
+                com.google.android.material.R.attr.colorTertiary, unresolved, true))
+            assertTrue(root.findViewById<TextView>(R.id.logsSeverityText).text.isNotBlank())
+            root.findViewById<View>(R.id.logsDetailsButton).performClick()
+            layout(root)
+            val firstRow = root.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.logsList).getChildAt(0)
+            assertNotNull(firstRow)
+            assertTrue(firstRow.findViewById<TextView>(R.id.logSeverityText).text.isNotBlank())
+        } finally {
+            controller.pause().stop().destroy()
+            material3.putValue(previous)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test fun syncLogStaysOpenForTheSameTaskAndClosesWhenAnotherTaskReplacesIt() {
+        val application = RuntimeEnvironment.getApplication()
+        val id = saveLogHistory()
+        val otherId = saveTask("Another task")
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(application, id))
+        try {
+            val logsButton = controller.get().findViewById<View>(R.id.logsButton)
+            logsButton.performClick()
+            logsButton.performClick()
+            openSyncLog(controller.get())
+            assertEquals("Repeated taps must reuse a single log viewer", 1,
+                taskFragment(controller.get()).childFragmentManager.fragments
+                    .filterIsInstance<SyncLogsDialogFragment>().size)
+            val fragment = taskFragment(controller.get()).childFragmentManager.fragments
+                .filterIsInstance<SyncLogsDialogFragment>().single()
+            val dialog = fragment.requireDialog()
+            deliverNewIntent(controller.get(), SyncTaskActivity.createIntent(application, id))
+            controller.get().supportFragmentManager.executePendingTransactions()
+            assertTrue(dialog.isShowing)
+            deliverNewIntent(controller.get(), SyncTaskActivity.createIntent(application, otherId))
+            controller.get().supportFragmentManager.executePendingTransactions()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("A log must not outlive the task that owns it", dialog.isShowing)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun syncLogCopyBoundsLongRunsAndRetainsTheNewestFailure() {
+        val application = RuntimeEnvironment.getApplication()
+        val id = saveTask("Long log")
+        val now = System.currentTimeMillis()
+        val runDetails = SyncLogData.encode("run" to "long-run")
+        taskRepository().appendLogs(id, buildList {
+            add(SyncLog(now, "STARTED", "", runDetails))
+            repeat(180) { add(SyncLog(now + it + 1, "OPERATION", "x".repeat(900) + "/file-$it.txt", runDetails)) }
+            add(SyncLog(now + 182, "FAILURE", "newest-problem.txt", runDetails))
+            add(SyncLog(now + 183, "ERROR", "", runDetails))
+        })
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(application, id))
+        try {
+            val root = openSyncLog(controller.get())
+            val toolbar = descendants(root).filterIsInstance<androidx.appcompat.widget.Toolbar>().single()
+            toolbar.menu.performIdentifierAction(R.id.sync_logs_copy_run, 0)
+            val text = application.getSystemService(android.content.ClipboardManager::class.java)
+                .primaryClip!!.getItemAt(0).text.toString()
+            assertTrue(text.length <= 100_000)
+            assertTrue(text.contains(application.getString(R.string.sync_logs_copy_truncated)))
+            assertTrue(text.contains("newest-problem.txt"))
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test @Config(qualifiers = "ja-w320dp-h640dp-mdpi", fontScale = 2f)
+    fun syncLogKeepsItsEventListAndControlsReachableAtLargeFontScale() {
+        val id = saveLogHistory()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val root = openSyncLog(controller.get())
+            root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY))
+            root.layout(0, 0, 320, 640)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("The event list must remain scrollable with large text",
+                root.findViewById<View>(R.id.logsList).height >= 48)
+            for (viewId in listOf(R.id.logsRunButton, R.id.logsDetailsButton)) {
+                val button = root.findViewById<TextView>(viewId)
+                assertTrue(button.isShown && button.isEnabled)
+                assertTrue(button.height >= 48)
+                val textLayout = button.layout
+                assertNotNull(textLayout)
+                assertTrue((0 until textLayout.lineCount).all { textLayout.getEllipsisCount(it) == 0 })
+                assertTrue("All lines must fit the control", textLayout.height <=
+                    button.height - button.compoundPaddingTop - button.compoundPaddingBottom)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private fun saveLogHistory(): String {
+        val id = saveTask("Log overview")
+        val now = System.currentTimeMillis()
+        fun entry(offset: Long, event: String, run: String, path: String = "", reason: String = "") =
+            SyncLog(now + offset, event, path, SyncLogData.encode("run" to run,
+                "trigger" to "manual", "mode" to "TWO_WAY", "reason" to reason))
+        taskRepository().appendLogs(id, buildList {
+            add(entry(0, "STARTED", "old-run"))
+            add(entry(1, "FAILURE", "old-run", "old-problem.txt", "timeout"))
+            add(entry(2, "ERROR", "old-run", reason = "io_error"))
+            add(entry(3, "STARTED", "new-run"))
+            repeat(40) { add(entry(4L + it, "OPERATION", "new-run", "routine-file-$it.txt")) }
+            add(entry(44, "FAILURE", "new-run", "current-problem.txt", "connection"))
+            add(entry(45, "PAUSED", "new-run", reason = "recovery_required"))
+        })
+        return id
+    }
+
+    private fun openSyncLog(activity: SyncTaskActivity): View {
+        activity.findViewById<View>(R.id.logsButton).performClick()
+        activity.supportFragmentManager.executePendingTransactions()
+        val children = taskFragment(activity).childFragmentManager
+        await { children.executePendingTransactions()
+            children.fragments.filterIsInstance<SyncLogsDialogFragment>().singleOrNull()?.view
+                ?.findViewById<View>(R.id.logsRunButton)?.isEnabled == true }
+        val fragment = children.fragments.filterIsInstance<SyncLogsDialogFragment>().single()
+        layout(fragment.requireDialog().window!!.decorView)
+        return fragment.requireView()
+    }
+
+    private fun visibleLogText(root: View): String = descendants(root).filterIsInstance<TextView>()
+        .filter { it.isShown }.joinToString("\n") { it.text }
 
     @Test fun disabledSchedulingDoesNotReplaceTheLastSyncStatusInEnglish() {
         assertDisabledSchedulingResult()

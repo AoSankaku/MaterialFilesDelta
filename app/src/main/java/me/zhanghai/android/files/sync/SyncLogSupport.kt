@@ -307,11 +307,29 @@ internal class SyncLogBuffer(private val runId: String, nowMillis: Long) {
 
 internal object SyncLogFormatter {
     fun format(context: Context, log: SyncLog): String = format(context, log,
-        java.text.DateFormat.getDateTimeInstance())
+        java.text.DateFormat.getDateTimeInstance(), includeRunMetadata = true)
 
-    private fun format(context: Context, log: SyncLog, dateFormatter: java.text.DateFormat): String {
+    /** Formats one row for the run view without repeating the run header metadata. */
+    fun formatEvent(context: Context, log: SyncLog, includeRunMetadata: Boolean = false): String =
+        format(context, log, java.text.DateFormat.getDateTimeInstance(), includeRunMetadata)
+
+    /** Formats a result without the timestamp so a run summary can display it only once. */
+    fun formatEventContent(context: Context, log: SyncLog, includeRunMetadata: Boolean = false): String =
+        context.getString(eventMessage(log.event)) + formatBody(context, log, includeRunMetadata)
+
+    private fun format(
+        context: Context,
+        log: SyncLog,
+        dateFormatter: java.text.DateFormat,
+        includeRunMetadata: Boolean
+    ): String {
         val title = context.getString(eventMessage(log.event))
-        val body = SyncLogData.parse(log.details)?.let { details(context, it) }.orEmpty()
+        return context.getString(me.zhanghai.android.files.R.string.sync_log_entry,
+            dateFormatter.format(java.util.Date(log.timeMillis)), title) + formatBody(context, log, includeRunMetadata)
+    }
+
+    private fun formatBody(context: Context, log: SyncLog, includeRunMetadata: Boolean): String {
+        val body = SyncLogData.parse(log.details)?.let { details(context, it, includeRunMetadata) }.orEmpty()
         val detailJson = SyncLogData.parse(log.details)
         val logPath = detailJson?.optString("failurePath").orEmpty()
             .takeIf(String::isNotBlank) ?: log.relativePath
@@ -325,28 +343,30 @@ internal object SyncLogFormatter {
             else -> ""
         }
         val visibleBody = listOf(body, legacySide).filter(String::isNotBlank).joinToString(" · ")
-        return context.getString(me.zhanghai.android.files.R.string.sync_log_entry,
-            dateFormatter.format(java.util.Date(log.timeMillis)), title) +
-            if (visibleBody.isBlank()) path else "\n$visibleBody$path"
+        return if (visibleBody.isBlank()) path else "\n$visibleBody$path"
     }
 
     fun formatAll(context: Context, logs: List<SyncLog>): String {
         val dateFormatter = java.text.DateFormat.getDateTimeInstance()
-        return logs.asReversed().joinToString("\n\n") { format(context, it, dateFormatter) }
+        return logs.asReversed().joinToString("\n\n") {
+            format(context, it, dateFormatter, includeRunMetadata = true)
+        }
     }
 
-    private fun details(context: Context, json: JSONObject): String {
+    private fun details(context: Context, json: JSONObject, includeRunMetadata: Boolean): String {
         val values = mutableListOf<String>()
-        json.optString("run").takeIf(String::isNotBlank)?.let {
-            values += context.getString(me.zhanghai.android.files.R.string.sync_log_run_id, it)
-        }
-        json.optString("trigger").takeIf(String::isNotBlank)?.let { trigger ->
-            values += context.getString(if (trigger == "manual") me.zhanghai.android.files.R.string.sync_log_manual
-                else me.zhanghai.android.files.R.string.sync_log_scheduled)
-        }
-        json.optString("mode").takeIf(String::isNotBlank)?.let { mode ->
-            values += context.getString(if (mode == SyncMode.TWO_WAY.name) me.zhanghai.android.files.R.string.sync_mode_two_way
-                else me.zhanghai.android.files.R.string.sync_mode_one_way)
+        if (includeRunMetadata) {
+            (json.opt("run") as? String)?.takeIf(String::isNotBlank)?.let {
+                values += context.getString(me.zhanghai.android.files.R.string.sync_log_run_id, it)
+            }
+            (json.opt("trigger") as? String)?.takeIf(String::isNotBlank)?.let { trigger ->
+                values += context.getString(if (trigger == "manual") me.zhanghai.android.files.R.string.sync_log_manual
+                    else me.zhanghai.android.files.R.string.sync_log_scheduled)
+            }
+            (json.opt("mode") as? String)?.takeIf(String::isNotBlank)?.let { mode ->
+                values += context.getString(if (mode == SyncMode.TWO_WAY.name) me.zhanghai.android.files.R.string.sync_mode_two_way
+                    else me.zhanghai.android.files.R.string.sync_mode_one_way)
+            }
         }
         json.optString("stage").takeIf(String::isNotBlank)?.let { values += context.getString(stageMessage(it)) }
         when (json.optString("state")) {

@@ -16,6 +16,23 @@ import java.util.Locale
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SyncLogSupportTest {
+    @Test fun runViewerOmitsRepeatedMetadataWhileCopiedHistoryKeepsIt() {
+        val context = RuntimeEnvironment.getApplication().createConfigurationContext(Configuration().apply {
+            setLocales(LocaleList(Locale.ENGLISH))
+        })
+        val entry = SyncLog(1, "FAILURE", "album/problem.mp3", SyncLogData.encode(
+            "run" to "abc12345", "trigger" to "manual", "mode" to "TWO_WAY",
+            "exceptionTypes" to listOf("IOException"), "httpStatus" to 403,
+            "stage" to "applying", "reason" to "permission_denied"))
+        val row = SyncLogFormatter.formatEvent(context, entry)
+        val copy = SyncLogFormatter.formatAll(context, listOf(entry))
+        assertFalse(row.contains("abc12345"))
+        assertFalse(row.contains("Manual run"))
+        assertTrue(row.contains("album/problem.mp3") && row.contains("HTTP 403"))
+        assertTrue(copy.contains("abc12345") && copy.contains("Manual run"))
+        assertTrue(copy.contains("album/problem.mp3") && copy.contains("HTTP 403"))
+    }
+
     @Test fun unicodeCollisionReportsTheCollidingSideAndRelativeNameWithoutRawMessages() {
         val rawSecret = "https://user:secret@example.invalid/dav?token=secret"
         val failure = SyncFailureDiagnostic.from(

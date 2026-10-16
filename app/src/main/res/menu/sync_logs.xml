@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+  ~ Copyright (c) 2026 Material Files contributors
+  ~ All Rights Reserved.
+  -->
+
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/sync_logs_refresh"
+        android:icon="@drawable/refresh_icon_white_24dp"
+        android:title="@string/sync_logs_refresh"
+        app:iconTint="?attr/colorControlNormal"
+        app:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/sync_logs_copy_run"
+        android:title="@string/sync_logs_copy_run"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/sync_logs_copy_all"
+        android:title="@string/sync_logs_copy_all"
+        app:showAsAction="never" />
+    <item
+        android:id="@+id/sync_logs_clear"
+        android:title="@string/sync_logs_clear_all"
+        app:showAsAction="never" />
+</menu>

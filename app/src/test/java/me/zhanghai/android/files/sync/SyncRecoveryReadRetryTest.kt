@@ -6,8 +6,11 @@ import android.app.Application
 import at.bitfire.dav4jvm.exception.HttpException
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.io.EOFException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
+import java.net.ProtocolException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.CancellationException
@@ -28,7 +31,9 @@ class SyncRecoveryReadRetryTest {
     fun retriesOnlyTransientNetworkCausesWithBoundedDelaysAndKeepsLastCause() {
         val networkFailures = listOf(
             UnknownHostException("dns"), ConnectException("connect"),
-            NoRouteToHostException("route"), SocketTimeoutException("timeout")
+            NoRouteToHostException("route"), SocketTimeoutException("timeout"),
+            ProtocolException("unexpected end of stream"), EOFException("truncated body"),
+            SocketException("connection reset")
         )
         for (networkFailure in networkFailures) {
             val calls = mutableListOf<Int>()
@@ -75,6 +80,8 @@ class SyncRecoveryReadRetryTest {
         val failures = listOf(
             IOException("Recovery file changed during comparison"),
             SyncRecoveryException(IOException("wrapped DNS failure", unknownHost)),
+            StaleSyncPlanException().apply { initCause(unknownHost) },
+            SyncCallbackFailure(IOException("callback failed", unknownHost)),
             InterruptedIOException("cancelled read").apply { initCause(unknownHost) },
             SSLException("TLS verification failed").apply { initCause(unknownHost) },
             HttpException(403, "Forbidden"),

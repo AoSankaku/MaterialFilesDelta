@@ -59,6 +59,7 @@ internal class SyncDavTestServer(
     @Volatile var transformPropfindResponse: ((Request, ByteArray) -> ByteArray)? = null
     @Volatile var transformPutHeaders: ((Request, Map<String, List<String>>) -> Map<String, List<String>>)? = null
     @Volatile var entityTagOverride: ((String, File) -> String?)? = null
+    @Volatile var truncateGetResponse: ((Request) -> Boolean)? = null
     val downloadedBytes = AtomicLong()
 
     data class Request(val method: String, val path: String, val depth: String?, val requestedHash: String? = null)
@@ -124,7 +125,12 @@ internal class SyncDavTestServer(
                 "GET" -> if (file.isFile) {
                     val bytes = file.readBytes()
                     downloadedBytes.addAndGet(bytes.size.toLong())
-                    respond(exchange, 200, bytes)
+                    if (truncateGetResponse?.invoke(request) == true) {
+                        exchange.responseHeaders.set("Connection", "close")
+                        exchange.sendResponseHeaders(200, bytes.size.toLong())
+                        exchange.responseBody.write(bytes, 0, bytes.size / 2)
+                        exchange.responseBody.flush()
+                    } else respond(exchange, 200, bytes)
                 } else respond(exchange, 404)
                 "PUT" -> {
                     file.parentFile?.mkdirs()

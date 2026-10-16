@@ -639,6 +639,24 @@ class SyncManagerNotificationControlsTest {
         assertEquals(listOf(firstTask.id), dueTaskIds())
     }
 
+    @Test fun disablingAnInactiveTaskPreservesItsLastSyncResult() {
+        for ((status, detail) in listOf(SyncStatus.COMPLETE to "",
+                SyncStatus.ERROR to "io_error", SyncStatus.PAUSED to "user_pause")) {
+            val before = record().copy(task = task.copy(enabled = true), status = status,
+                detail = detail, completed = 4, total = 5, bytes = 120,
+                totalBytes = 150, lastRunMillis = 1_792_118_400_000L)
+            updateRecord(before)
+            SyncManager.setTaskEnabled(task.id, false)
+            assertEquals("Turning scheduling off must preserve $status",
+                before.copy(task = before.task.copy(enabled = false)), record())
+            val reopened = SyncRepository(application)
+            try { assertEquals(record(), reopened.get(task.id)) } finally { reopened.close() }
+            assertTrue(SyncManager.runScheduled {}.isEmpty())
+            SyncManager.setTaskEnabled(task.id, true)
+            assertEquals(if (status == SyncStatus.PAUSED) SyncStatus.IDLE else status, record().status)
+        }
+    }
+
     @Test fun rememberedChoicesSurviveInterruptedApprovalReopenAndUnrelatedChanges() {
         SyncDavTestServer().use { dav ->
             task = task.copy(leftUri = dav.leftPath.toUri().toString(),

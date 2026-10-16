@@ -533,6 +533,36 @@ class SyncConflictUiTest {
         return button!!
     }
 
+    @Test fun disabledSchedulingDoesNotReplaceTheLastSyncStatusInEnglish() {
+        assertDisabledSchedulingResult()
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun disabledSchedulingDoesNotReplaceTheLastSyncStatusInJapanese() {
+        assertDisabledSchedulingResult()
+    }
+
+    private fun assertDisabledSchedulingResult() {
+        val context = RuntimeEnvironment.getApplication()
+        val completedLabel = context.getString(R.string.sync_status_complete)
+        val pausedLabel = context.getString(R.string.sync_status_paused)
+        val id = saveTask("Result stays visible")
+        val repository = taskRepository()
+        for ((status, detail, expected) in listOf(
+                Triple(SyncStatus.COMPLETE, "", completedLabel),
+                Triple(SyncStatus.PAUSED, "user_pause", pausedLabel))) {
+            repository.update(repository.get(id)!!.copy(task = repository.get(id)!!.task.copy(enabled = true),
+                status = status, detail = detail, lastRunMillis = 1_792_118_400_000L))
+            SyncManager.refresh()
+            SyncManager.setTaskEnabled(id, false)
+            val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+            try {
+                val text = controller.get().findViewById<TextView>(R.id.statusText).text.toString()
+                assertTrue("Expected $expected while scheduling is disabled, got $text", text.contains(expected))
+            } finally { controller.pause().stop().destroy() }
+        }
+    }
+
     @Test fun extendedIntervalPresetSaves72HoursInEnglish() {
         assert72HourInterval("Every 72 hours", "72 hours")
     }

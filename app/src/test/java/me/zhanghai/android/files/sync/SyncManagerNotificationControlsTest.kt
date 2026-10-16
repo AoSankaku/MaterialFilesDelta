@@ -638,6 +638,120 @@ class SyncManagerNotificationControlsTest {
         assertEquals(listOf(firstTask.id), dueTaskIds())
     }
 
+    @Test fun rememberedChoicesSurviveInterruptedApprovalReopenAndUnrelatedChanges() {
+        SyncDavTestServer().use { dav ->
+            task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), mode = SyncMode.TWO_WAY,
+                blockMobileTwoWayOverride = false)
+            updateRecord(record().copy(task = task))
+            val left = mapOf("song.mp3" to recoveryEntry("left"), "other.txt" to recoveryEntry("old"))
+            val right = left + ("song.mp3" to recoveryEntry("rght"))
+            val original = publishChoiceComparison(left, right)
+            approveRememberedChoices(original, mapOf("song.mp3" to SyncSide.LEFT))
+
+            // The actual roots are empty: execution consumes the exact approval, detects a changed
+            // plan, and stops without writes. Draft choices must survive that failed attempt.
+            val finished = CountDownLatch(1)
+            assertTrue(SyncManager.runManual(task.id, record().pendingPlanFingerprint) { finished.countDown() })
+            assertTrue(awaitMainCallback(finished))
+            assertTrue(awaitNoActiveRuns())
+            assertEquals(SyncStatus.PAUSED, record().status)
+            assertNull(record().pendingResolution)
+            val fresh = publishChoiceComparison(left + ("other.txt" to recoveryEntry("new")),
+                right + ("other.txt" to recoveryEntry("new")))
+            assertNotEquals(original.originalPlanFingerprint, fresh.originalPlanFingerprint)
+
+            val reopened = SyncRepository(application)
+            try {
+                reopened.update(reopened.get(task.id)!!)
+            } finally {
+                val databaseField = SyncRepository::class.java.getDeclaredField("database")
+                    .apply { isAccessible = true }
+                (databaseField.get(reopened) as SQLiteDatabase).close()
+            }
+            SyncManager.refresh()
+            assertEquals(mapOf("song.mp3" to SyncSide.LEFT), restoredChoiceSelection())
+            assertNull("Restoring a draft must not grant execution approval", record().pendingResolution)
+            assertTrue(activeRuns().isEmpty())
+
+            val complete = CountDownLatch(1)
+            assertTrue(SyncManager.runManual(task.id, null) { complete.countDown() })
+            assertTrue(awaitMainCallback(complete))
+            assertTrue(awaitNoActiveRuns())
+            assertEquals(SyncStatus.COMPLETE, record().status)
+            publishChoiceComparison(left, right)
+            assertTrue("Completion must retire old choices", restoredChoiceSelection().isEmpty())
+        }
+    }
+
+    @Test fun rememberedFolderChoiceRejectsChangedContentChildrenHistoryAndIdentity() {
+        task = task.copy(mode = SyncMode.TWO_WAY)
+        updateRecord(record().copy(task = task))
+        val left = mapOf("album" to SyncEntry(true), "album/song.mp3" to recoveryEntry("left"))
+        val right = mapOf("album" to recoveryEntry("rght"))
+        val changedCases = listOf(
+            Triple(left + ("album/song.mp3" to recoveryEntry("edit")), right, emptyMap()),
+            Triple(left, right + ("album" to recoveryEntry("edit")), emptyMap()),
+            Triple(left + ("album/new.mp3" to recoveryEntry("new")), right, emptyMap()),
+            Triple(left - "album/song.mp3", right, emptyMap()),
+            Triple(left, right, mapOf("album" to SyncEntry.UNKNOWN_HISTORY))
+        )
+        for ((changedLeft, changedRight, changedHistory) in changedCases) {
+            val original = publishChoiceComparison(left, right)
+            approveRememberedChoices(original, mapOf("album" to SyncSide.LEFT))
+            publishChoiceComparison(changedLeft, changedRight, changedHistory)
+            assertTrue("Changed reviewed subtrees must require a new choice", restoredChoiceSelection().isEmpty())
+        }
+        val original = publishChoiceComparison(left, right)
+        approveRememberedChoices(original, mapOf("album" to SyncSide.LEFT))
+        publishChoiceComparison(left, right, identitySuffix = "-different-root")
+        assertTrue("Root identity must bind the choice", restoredChoiceSelection().isEmpty())
+    }
+
+    @Test fun rememberedChoicesDoNotApplyToNewParentConflictsOrMirrorApprovals() {
+        task = task.copy(mode = SyncMode.TWO_WAY)
+        updateRecord(record().copy(task = task))
+        val left = mapOf("album" to SyncEntry(true), "album/song.mp3" to recoveryEntry("left"))
+        val right = mapOf("album" to SyncEntry(true), "album/song.mp3" to recoveryEntry("rght"))
+        val original = publishChoiceComparison(left, right)
+        approveRememberedChoices(original, mapOf("album/song.mp3" to SyncSide.LEFT))
+        publishChoiceComparison(left, mapOf("album" to recoveryEntry("file")))
+        assertTrue(restoredChoiceSelection().isEmpty())
+
+        val mirrorComparison = publishChoiceComparison(left, right)
+        val mirror = SyncResolution(mirrorComparison.originalPlanFingerprint, mirrorSide = SyncSide.LEFT)
+        val preview = SyncManager.prepareResolution(task.id, mirror)!!
+        assertTrue(SyncManager.approveResolution(task.id, mirror, preview.fingerprint))
+        publishChoiceComparison(left, right)
+        assertTrue("Mirror approvals must never become remembered per-file choices",
+            restoredChoiceSelection().isEmpty())
+    }
+
+    private fun publishChoiceComparison(left: Map<String, SyncEntry>, right: Map<String, SyncEntry>,
+        baseline: Map<String, SyncEntry> = emptyMap(), identitySuffix: String = ""): SyncComparison {
+        val identity = "${task.leftUri}\u0000${task.rightUri}$identitySuffix"
+        val plan = SyncPlanner.plan(task.mode, left, right, baseline, identity)
+        val comparison = SyncComparison(left, right, baseline, plan.fingerprint, identity, plan.conflicts)
+        repository().saveComparison(task.id, comparison)
+        updateRecord(repository().get(task.id)!!.copy(status = SyncStatus.CONFLICT, detail = "conflict",
+            pendingResolution = null, pendingPlanFingerprint = plan.fingerprint, conflicts = plan.conflicts))
+        return comparison
+    }
+
+    private fun approveRememberedChoices(comparison: SyncComparison, choices: Map<String, SyncSide>) {
+        val resolution = SyncResolution(comparison.originalPlanFingerprint, choices)
+        val preview = SyncManager.prepareResolution(task.id, resolution)!!
+        assertTrue(SyncManager.approveResolution(task.id, resolution, preview.fingerprint))
+    }
+
+    private fun restoredChoiceSelection(): Map<String, SyncSide> {
+        val viewModel = SyncConflictViewModel()
+        viewModel.load(task.id)
+        awaitCondition { !viewModel.loading && viewModel.presentation != null }
+        assertFalse(viewModel.failed)
+        return viewModel.selection!!.choices.toMap()
+    }
+
     @Test fun filenameCollisionReasonSurvivesManagerExecutionAndPersistence() {
         SyncDavTestServer().use { local ->
             SyncDavTestServer(nextcloudLayout = true, normalizeNfcLookup = true).use { remote ->

@@ -32,6 +32,24 @@ class SyncNotificationsTest {
         manager.cancelAll()
     }
 
+    @Test fun approvedResolutionScanExplainsWhyTheCountsRestartInEnglish() {
+        checkApprovedResolutionScanExplanation("choices")
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun approvedResolutionScanExplainsWhyTheCountsRestartInJapanese() {
+        checkApprovedResolutionScanExplanation("選択")
+    }
+
+    private fun checkApprovedResolutionScanExplanation(expected: String) {
+        val record = SyncRecord(task, status = SyncStatus.SCANNING, detail = "checking_resolution",
+            scanProgress = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.LEFT, 1, 24, 10, 240))
+        val progress = SyncProgressPresentation.from(context, record)
+        assertTrue(progress.text, progress.text.contains(expected, ignoreCase = true))
+        val notification = SyncNotifications.progress(context, record)
+        assertEquals(progress.text, notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+    }
+
     @Test fun filenameCollisionNotificationExplainsReasonAndRenameRemedyInEnglish() {
         checkFilenameCollisionNotification("Unicode", "_copy")
     }

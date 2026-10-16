@@ -22,6 +22,32 @@ class SyncResolutionCacheTest {
             .set(null, RuntimeEnvironment.getApplication())
     }
 
+    @Test fun resolutionVerificationRetainsFreshDigestsForTheFollowingOrdinaryRun() {
+        SyncDavTestServer().use { fixture ->
+            createFiles(fixture)
+            val warmed = Callbacks()
+            val comparison = scan(fixture, warmed).comparison!!
+            val resolution = SyncResolution(comparison.originalPlanFingerprint,
+                mapOf("song.mp3" to SyncSide.LEFT))
+            val preview = SyncPlanner.resolve(SyncMode.TWO_WAY, comparison.left,
+                comparison.right, comparison.baseline, resolution, comparison.identity)
+            val verified = Callbacks()
+            val resolved = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                emptyMap(), preview.fingerprint, verified, warmed.states, resolution)
+            assertEquals(SyncStatus.COMPLETE, resolved.status)
+            assertTrue("Reviewed files still require fresh reads", fixture.requests.any {
+                it.method == "GET" && it.path == "/left/song.mp3" })
+            fixture.requests.clear()
+
+            val next = SyncRunner.run(fixture.leftPath, fixture.rightPath, SyncMode.TWO_WAY,
+                resolved.baseline, null, Callbacks(), verified.states)
+            assertEquals(SyncStatus.COMPLETE, next.status)
+            assertTrue(next.plan.operations.isEmpty())
+            assertFalse("Verified metadata digests must survive review for later ordinary checks",
+                fixture.requests.any { it.method == "GET" && it.path.endsWith("/other.mp3") })
+        }
+    }
+
     @Test fun selectedSubtreeIsReadAgainEvenWithAnUnchangedStrongTag() {
         SyncDavTestServer(emitEntityTags = true).use { fixture ->
             fixture.entityTagOverride = { _, _ -> "\"stable-test-etag\"" }

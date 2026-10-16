@@ -638,6 +638,31 @@ class SyncManagerNotificationControlsTest {
         assertEquals(listOf(firstTask.id), dueTaskIds())
     }
 
+    @Test fun filenameCollisionReasonSurvivesManagerExecutionAndPersistence() {
+        SyncDavTestServer().use { local ->
+            SyncDavTestServer(nextcloudLayout = true, normalizeNfcLookup = true).use { remote ->
+                val decomposed = "ほ\u3099くら.mp3"
+                val composed = java.text.Normalizer.normalize(decomposed, java.text.Normalizer.Form.NFC)
+                local.left.resolve(decomposed).writeText("version one")
+                local.left.resolve(composed).writeText("version two")
+                val remoteTask = task.copy(leftUri = local.leftPath.toUri().toString(),
+                    rightUri = remote.rightPath.toUri().toString(), mode = SyncMode.TWO_WAY,
+                    blockMobileTwoWayOverride = false)
+                updateRecord(record().copy(task = remoteTask, status = SyncStatus.IDLE))
+                val finished = CountDownLatch(1)
+
+                assertTrue(SyncManager.runManual(task.id, null) { finished.countDown() })
+                assertTrue("The failing run must finish", awaitMainCallback(finished))
+                assertTrue(awaitNoActiveRuns())
+                assertEquals(SyncStatus.ERROR, record().status)
+                assertEquals("ambiguous_unicode_name", record().detail)
+                assertEquals("ambiguous_unicode_name", repository().get(task.id)!!.detail)
+                assertEquals(setOf(decomposed, composed), local.left.listFiles()!!.map { it.name }.toSet())
+                assertFalse(remote.requests.any { it.method in setOf("PUT", "DELETE", "MOVE", "MKCOL") })
+            }
+        }
+    }
+
     @Test fun taskIntervalChangePreservesActiveScheduledRunAndRelatedState() {
         val now = System.currentTimeMillis()
         val baseline = mapOf("tracked.txt" to recoveryEntry("tracked baseline"))

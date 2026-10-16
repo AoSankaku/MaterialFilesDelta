@@ -258,6 +258,8 @@ class NextcloudUnicodeSyncTest {
 
                 assertEquals(SyncStatus.ERROR, collision.status)
                 assertEquals("ambiguous_unicode_name", collision.failure?.reason)
+                assertEquals("The task must retain the specific reason for its error display",
+                    "ambiguous_unicode_name", collision.detail)
                 assertEquals(SyncSide.LEFT, collision.failure?.side)
                 assertTrue(collision.failure?.relativePath == decomposedName ||
                     collision.failure?.relativePath == composedName)
@@ -301,6 +303,7 @@ class NextcloudUnicodeSyncTest {
 
                 assertEquals(SyncStatus.ERROR, result.status)
                 assertEquals("ambiguous_unicode_name", result.failure?.reason)
+                assertEquals("ambiguous_unicode_name", result.detail)
                 assertEquals(SyncSide.LEFT, result.failure?.side)
                 assertTrue(result.failure?.relativePath == decomposedName ||
                     result.failure?.relativePath == composedName)

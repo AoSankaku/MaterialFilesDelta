@@ -42,6 +42,10 @@ class SyncLogSupportTest {
                 listOf(SyncLog(1L, "FAILURE", failure.relativePath, failure.toJson())))
 
             assertTrue("language=$language, text=$text", text.contains(expected))
+            assertTrue("The visual name ambiguity must be explained: $text",
+                text.contains(if (language == "ja") "濁点" else "Unicode"))
+            assertTrue("Give a concrete rename example: $text",
+                text.contains(if (language == "ja") "_別版" else "_copy"))
             assertTrue(text.contains("album/ほ\u3099くら.mp3"))
         }
     }

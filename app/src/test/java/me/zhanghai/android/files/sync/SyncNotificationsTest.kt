@@ -32,6 +32,31 @@ class SyncNotificationsTest {
         manager.cancelAll()
     }
 
+    @Test fun filenameCollisionNotificationExplainsReasonAndRenameRemedyInEnglish() {
+        checkFilenameCollisionNotification("Unicode", "_copy")
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun filenameCollisionNotificationExplainsReasonAndRenameRemedyInJapanese() {
+        checkFilenameCollisionNotification("濁点", "_別版")
+    }
+
+    private fun checkFilenameCollisionNotification(reasonWord: String, renameExample: String) {
+        SyncNotifications.attention(context, SyncRecord(task, status = SyncStatus.ERROR,
+            detail = "ambiguous_unicode_name"))
+        val notification = manager.activeNotifications.single().notification
+        assertNotEquals(context.getString(R.string.sync_notification_error),
+            notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        val expanded = notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertTrue(expanded, expanded.contains("Nextcloud") && expanded.contains(reasonWord) &&
+            expanded.contains(renameExample))
+
+        SyncNotifications.attention(context, SyncRecord(task, status = SyncStatus.ERROR, detail = "io_error"))
+        val ordinary = manager.activeNotifications.single().notification
+        assertEquals(context.getString(R.string.sync_notification_error),
+            ordinary.extras.getCharSequence(Notification.EXTRA_TEXT))
+    }
+
     @Test fun scanningIsOngoingIndeterminateAndImmediatelyVisibleForForegroundSync() {
         val notification = SyncNotifications.progress(context, SyncRecord(task, status = SyncStatus.SCANNING))
         assertEquals("Photos", notification.extras.getCharSequence(Notification.EXTRA_TITLE))

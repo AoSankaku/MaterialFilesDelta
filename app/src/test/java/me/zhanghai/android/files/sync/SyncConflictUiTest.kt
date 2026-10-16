@@ -299,6 +299,57 @@ class SyncConflictUiTest {
         }
     }
 
+    @Test fun filenameCollisionExplainsReasonAndRemedyOnTaskScreensInEnglish() {
+        exerciseFilenameCollisionExplanation("Unicode", "_copy")
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun filenameCollisionExplainsReasonAndRemedyOnTaskScreensInJapanese() {
+        exerciseFilenameCollisionExplanation("濁点", "_別版")
+    }
+
+    private fun exerciseFilenameCollisionExplanation(reasonWord: String, renameExample: String) {
+        val id = saveTask("Task with filename collision")
+        val repository = taskRepository()
+        val current = repository.get(id)!!
+        repository.update(current.copy(status = SyncStatus.ERROR, detail = "ambiguous_unicode_name"))
+        SyncManager.refresh()
+        val detailController = launchTaskActivity(SyncTaskActivity.createIntent(
+            RuntimeEnvironment.getApplication(), id))
+        val status: String
+        try {
+            val activity = detailController.get()
+            val help = activity.findViewById<TextView>(R.id.statusHelpText)
+            assertEquals("Show the cause on the task screen without opening logs", View.VISIBLE,
+                help.visibility)
+            val text = help.text.toString()
+            assertTrue(text, text.contains("Nextcloud") && text.contains(reasonWord) &&
+                text.contains(renameExample))
+            assertNotEquals(activity.getString(R.string.sync_error_help), text)
+            status = activity.findViewById<TextView>(R.id.statusText).text.toString()
+            assertNotEquals(activity.getString(R.string.sync_status_error), status)
+        } finally {
+            detailController.pause().stop().destroy()
+        }
+
+        val listController = Robolectric.buildActivity(SyncActivity::class.java,
+            SyncActivity.createIntent(RuntimeEnvironment.getApplication())).create().start()
+        try {
+            val activity = listController.get()
+            activity.supportFragmentManager.executePendingTransactions()
+            activity.findViewById<MaterialSwitch>(R.id.backgroundSwitch).showText = false
+            activity.findViewById<MaterialSwitch>(R.id.blockMobileTwoWaySwitch).showText = false
+            listController.resume()
+            activity.supportFragmentManager.executePendingTransactions()
+            shadowOf(Looper.getMainLooper()).idle()
+            val tasks = activity.findViewById<View>(R.id.tasksContainer)
+            assertTrue("The task list must also name the specific failure", descendants(tasks)
+                .filterIsInstance<TextView>().any { it.id == R.id.statusText && it.text.toString() == status })
+        } finally {
+            listController.pause().stop().destroy()
+        }
+    }
+
     @Test fun taskDetailIntervalCanChangeWhileScanningAndSyncing() {
         val id = saveTask("Editable task")
         val otherId = saveTask("Other task")

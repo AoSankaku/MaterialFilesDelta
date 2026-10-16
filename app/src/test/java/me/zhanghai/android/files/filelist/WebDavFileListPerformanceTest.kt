@@ -18,6 +18,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.app.defaultSharedPreferences
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.file.loadFileItem
@@ -30,6 +31,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
@@ -53,15 +55,41 @@ class WebDavFileListPerformanceTest {
             "me.zhanghai.android.files.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         )
         Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(false)
+        defaultSharedPreferences.edit().remove(PARALLELISM_KEY).commit()
+    }
+
+    @After
+    fun tearDown() {
+        defaultSharedPreferences.edit().remove(PARALLELISM_KEY).commit()
     }
 
     @Test
     fun siblingVaultChecksOverlapWithAtMostFourRequests() {
+        assertSiblingParallelism(4)
+    }
+
+    @Test
+    fun changedParallelismIsUsedByTheNextListing() {
+        for (limit in listOf(1, 8)) {
+            defaultSharedPreferences.edit().putInt(PARALLELISM_KEY, limit).commit()
+            assertSiblingParallelism(limit)
+        }
+    }
+
+    @Test
+    fun restoredOutOfRangeParallelismStaysBounded() {
+        for ((stored, expected) in listOf(0 to 1, Int.MAX_VALUE to 16)) {
+            defaultSharedPreferences.edit().putInt(PARALLELISM_KEY, stored).commit()
+            assertSiblingParallelism(expected)
+        }
+    }
+
+    private fun assertSiblingParallelism(limit: Int) {
         SyncDavTestServer(nextcloudLayout = true).use { server ->
-            val names = (1..8).map { "folder-$it" }
+            val names = (1..maxOf(8, limit * 2)).map { "folder-${it.toString().padStart(2, '0')}" }
             names.forEach { File(server.right, it).mkdir() }
-            File(server.right, "folder-3/masterkey.cryptomator").writeText("legacy marker")
-            val entered = CountDownLatch(4)
+            File(server.right, "folder-03/masterkey.cryptomator").writeText("legacy marker")
+            val entered = CountDownLatch(limit)
             val release = CountDownLatch(1)
             val active = AtomicInteger()
             val maximum = AtomicInteger()
@@ -73,6 +101,9 @@ class WebDavFileListPerformanceTest {
                     entered.countDown()
                     try {
                         assertTrue(release.await(10, TimeUnit.SECONDS))
+                        // Keep the response in flight long enough to observe accidental overlap
+                        // even when the configured limit is one.
+                        Thread.sleep(50)
                     } finally {
                         active.decrementAndGet()
                     }
@@ -81,18 +112,18 @@ class WebDavFileListPerformanceTest {
             val executor = Executors.newSingleThreadExecutor()
             val liveData = FileListLiveData(server.rightPath, null, executor)
             try {
-                assertTrue("Four sibling checks should start before any finishes",
+                assertTrue("$limit sibling checks should start before any finishes",
                     entered.await(5, TimeUnit.SECONDS))
-                assertEquals(4, maximum.get())
+                assertEquals(limit, maximum.get())
                 release.countDown()
                 executor.submit {}.get(20, TimeUnit.SECONDS)
                 shadowOf(Looper.getMainLooper()).idle()
 
                 val files = (liveData.value as Success<List<FileItem>>).value
                 assertEquals(names, files.map { it.path.fileName.toString() })
-                assertEquals(listOf("folder-3"), files.filter { it.isCryptomatorVault }
+                assertEquals(listOf("folder-03"), files.filter { it.isCryptomatorVault }
                     .map { it.path.fileName.toString() })
-                assertTrue(maximum.get() <= 4)
+                assertEquals(limit, maximum.get())
                 assertFalse(server.requests.any { it.depth == "0" &&
                     it.path in names.map { name -> "${server.davRoot}/right/$name" } })
             } finally {
@@ -106,13 +137,24 @@ class WebDavFileListPerformanceTest {
 
     @Test
     fun ancestorVaultChecksOverlapBeforeListing() {
+        assertAncestorParallelism(4)
+    }
+
+    @Test
+    fun ancestorVaultChecksUseConfiguredParallelism() {
+        defaultSharedPreferences.edit().putInt(PARALLELISM_KEY, 8).commit()
+        assertAncestorParallelism(8)
+    }
+
+    private fun assertAncestorParallelism(limit: Int) {
         SyncDavTestServer(nextcloudLayout = true).use { server ->
-            File(server.right, "a/b/c/d/e").mkdirs()
-            val entered = CountDownLatch(4)
+            val relativePath = (1..9).joinToString("/") { "level-$it" }
+            File(server.right, relativePath).mkdirs()
+            val entered = CountDownLatch(limit)
             val release = CountDownLatch(1)
             server.onRequest = { request ->
                 if (request.path.startsWith("${server.davRoot}/right/") &&
-                    request.path != "${server.davRoot}/right/a/b/c/d/e/vault.cryptomator" &&
+                    request.path != "${server.davRoot}/right/$relativePath/vault.cryptomator" &&
                     request.path.endsWith("/vault.cryptomator")
                 ) {
                     entered.countDown()
@@ -120,7 +162,7 @@ class WebDavFileListPerformanceTest {
                 }
             }
             val executor = Executors.newSingleThreadExecutor()
-            val liveData = FileListLiveData(server.rightPath.resolve("a/b/c/d/e"), null, executor)
+            val liveData = FileListLiveData(server.rightPath.resolve(relativePath), null, executor)
             try {
                 assertTrue("Ancestor checks should overlap instead of waiting one at a time",
                     entered.await(5, TimeUnit.SECONDS))
@@ -284,5 +326,9 @@ class WebDavFileListPerformanceTest {
             }
             assertTrue("Row binding must not enumerate the remote subtree", server.requests.isEmpty())
         }
+    }
+
+    private companion object {
+        const val PARALLELISM_KEY = "key_webdav_directory_parallelism"
     }
 }

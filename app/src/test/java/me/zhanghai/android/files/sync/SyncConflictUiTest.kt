@@ -20,6 +20,8 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.DatePicker
+import android.widget.TimePicker
 import android.widget.TextView
 import android.widget.Spinner
 import androidx.core.widget.NestedScrollView
@@ -674,6 +676,188 @@ class SyncConflictUiTest {
         val index = position!!
         list.performItemClick(list.adapter.getView(index, null, list), index, list.adapter.getItemId(index))
     }
+
+    @Test fun scheduleAnchorGlobalAndTaskChoicesWorkInEnglish() {
+        assertScheduleAnchorChoices("Set date and time…", "Since last sync", "Use global (")
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun scheduleAnchorGlobalAndTaskChoicesWorkInJapanese() {
+        assertScheduleAnchorChoices("日時を指定…", "前回の同期から", "全体設定を使用（")
+    }
+
+    private fun assertScheduleAnchorChoices(setDate: String, relative: String, inheritPrefix: String) {
+        val id = saveTask("Anchored task")
+        val repository = taskRepository()
+        val initial = repository.get(id)!!.copy(status = SyncStatus.SCANNING, completed = 2, total = 10)
+        repository.update(initial)
+        SyncManager.refresh()
+        val main = Robolectric.buildActivity(SyncActivity::class.java).create().start()
+        val globalAnchor: Long
+        try {
+            val activity = main.get()
+            activity.supportFragmentManager.executePendingTransactions()
+            activity.findViewById<MaterialSwitch>(R.id.backgroundSwitch).showText = false
+            activity.findViewById<MaterialSwitch>(R.id.blockMobileTwoWaySwitch).showText = false
+            main.resume()
+            shadowOf(Looper.getMainLooper()).idle()
+            val button = activity.findViewById<MaterialButton>(R.id.scheduleAnchorButton)
+            assertTrue(button.text.contains(relative))
+            button.performClick()
+            chooseInterval(latestSyncDialog(), setDate)
+            globalAnchor = setScheduleAnchorPicker(2026, 9, 19, 3, 20)
+            latestSyncDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            await { SyncManager.settings.value.scheduleAnchorMillis == globalAnchor }
+            val summary = scheduleAnchorDateLabel(activity, globalAnchor)
+            assertTrue(button.text.contains(summary))
+            assertTrue(descendants(activity.findViewById(R.id.tasksContainer)).filterIsInstance<TextView>()
+                .any { it.id == R.id.modeText && it.text.contains(summary) })
+        } finally { main.pause().stop().destroy() }
+
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val activity = controller.get()
+            val button = activity.findViewById<MaterialButton>(R.id.scheduleAnchorButton)
+            assertTrue(button.isEnabled)
+            assertTrue(button.text.contains(inheritPrefix))
+            assertTrue(button.text.contains(scheduleAnchorDateLabel(activity, globalAnchor)))
+            button.performClick()
+            chooseInterval(latestSyncDialog(), setDate)
+            val ownAnchor = setScheduleAnchorPicker(2026, 9, 20, 4, 35)
+            latestSyncDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(initial, repository.get(id))
+
+            button.performClick()
+            chooseInterval(latestSyncDialog(), setDate)
+            setScheduleAnchorPicker(2026, 9, 20, 4, 35)
+            repository.update(initial.copy(completed = 3))
+            SyncManager.refresh()
+            shadowOf(Looper.getMainLooper()).idle()
+            latestSyncDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            await { repository.get(id)!!.task.scheduleAnchorMillis == ownAnchor }
+            assertEquals(initial.copy(completed = 3, task = initial.task.copy(
+                scheduleAnchorOverride = true, scheduleAnchorMillis = ownAnchor)), repository.get(id))
+            assertTrue(button.text.contains(scheduleAnchorDateLabel(activity, ownAnchor)))
+            assertFalse(button.text.contains(inheritPrefix))
+            assertEquals(globalAnchor, SyncManager.settings.value.scheduleAnchorMillis)
+
+            button.performClick()
+            chooseInterval(latestSyncDialog(), relative)
+            await { repository.get(id)!!.task.scheduleAnchorMillis == null }
+            assertTrue(repository.get(id)!!.task.scheduleAnchorOverride)
+            assertTrue(button.text.contains(relative))
+            assertFalse(button.text.contains(inheritPrefix))
+            button.performClick()
+            val choices = latestSyncDialog()
+            chooseInterval(choices, choices.listView.adapter.getItem(0).toString())
+            await { !repository.get(id)!!.task.scheduleAnchorOverride }
+            assertTrue(button.text.contains(inheritPrefix))
+            assertTrue(SyncManager.setScheduleAnchorMillis(null))
+            await { button.text.contains(relative) }
+            assertEquals(3, repository.get(id)!!.completed)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun scheduleAnchorCreationDraftSurvivesRecreationAndSavesWithTheTask() {
+        SyncDavTestServer().use { dav ->
+            val intent = SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication())
+            var controller = launchTaskActivity(intent)
+            try {
+                var activity = controller.get()
+                val fragment = activity.supportFragmentManager.fragments.filterIsInstance<SyncTaskCreateFragment>().single()
+                for ((name, path) in listOf("leftPath" to dav.leftPath, "rightPath" to dav.rightPath)) {
+                    SyncTaskCreateFragment::class.java.getDeclaredField(name).apply { isAccessible = true }.set(fragment, path)
+                }
+                val button = activity.findViewById<MaterialButton>(R.id.scheduleAnchorButton)
+                assertTrue(button.text.contains("Use global ("))
+                val globalAnchor = java.util.Calendar.getInstance().apply {
+                    clear(); set(2026, 9, 18, 2, 0, 0)
+                }.timeInMillis
+                assertTrue(SyncManager.setScheduleAnchorMillis(globalAnchor))
+                await { button.text.contains(scheduleAnchorDateLabel(activity, globalAnchor)) }
+                button.performClick()
+                chooseInterval(latestSyncDialog(), "Set date and time…")
+                val ownAnchor = setScheduleAnchorPicker(2026, 9, 20, 4, 35)
+                latestSyncDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(SyncManager.records.value.isEmpty())
+                activity.findViewById<EditText>(R.id.taskNameEdit).setText("Created with anchor")
+                val state = Bundle()
+                controller.saveInstanceState(state).pause().stop().destroy()
+                controller = launchTaskActivity(intent, state)
+                activity = controller.get()
+                assertTrue(activity.findViewById<MaterialButton>(R.id.scheduleAnchorButton).text
+                    .contains(scheduleAnchorDateLabel(activity, ownAnchor)))
+                activity.findViewById<View>(R.id.saveTaskButton).performClick()
+                await { SyncManager.records.value.any { it.task.name == "Created with anchor" } }
+                val task = SyncManager.records.value.single().task
+                assertTrue(task.scheduleAnchorOverride)
+                assertEquals(ownAnchor, task.scheduleAnchorMillis)
+                assertEquals(globalAnchor, SyncManager.settings.value.scheduleAnchorMillis)
+            } finally { controller.pause().stop().destroy() }
+        }
+    }
+
+    @Test fun scheduleAnchorPickerClosesWhenTheTaskScreenIsReplaced() {
+        val id = saveTask("First anchor task")
+        val other = saveTask("Other anchor task")
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val activity = controller.get()
+            activity.findViewById<MaterialButton>(R.id.scheduleAnchorButton).performClick()
+            chooseInterval(latestSyncDialog(), "Set date and time…")
+            setScheduleAnchorPicker(2026, 9, 20, 4, 35)
+            val picker = latestSyncDialog()
+            assertTrue(picker.isShowing)
+            deliverNewIntent(activity, SyncTaskActivity.createIntent(activity, other))
+            activity.supportFragmentManager.executePendingTransactions()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(picker.isShowing)
+            assertFalse(taskRepository().get(id)!!.task.scheduleAnchorOverride)
+            assertFalse(taskRepository().get(other)!!.task.scheduleAnchorOverride)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun scheduleAnchorPickerRejectsANonexistentLocalTime() {
+        val previousZone = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+        val id = saveTask("DST anchor task")
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val activity = controller.get()
+            activity.findViewById<MaterialButton>(R.id.scheduleAnchorButton).performClick()
+            chooseInterval(latestSyncDialog(), "Set date and time…")
+            setScheduleAnchorPicker(2027, 2, 14, 2, 30)
+            val picker = latestSyncDialog()
+            picker.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("02:30 does not exist during this DST transition", picker.isShowing)
+            assertFalse(taskRepository().get(id)!!.task.scheduleAnchorOverride)
+        } finally {
+            latestSyncDialog().dismiss()
+            controller.pause().stop().destroy()
+            java.util.TimeZone.setDefault(previousZone)
+        }
+    }
+
+    private fun latestSyncDialog() = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+
+    private fun setScheduleAnchorPicker(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long {
+        shadowOf(Looper.getMainLooper()).idle()
+        val picker = latestSyncDialog()
+        picker.findViewById<DatePicker>(R.id.scheduleAnchorDatePicker)!!.updateDate(year, month, day)
+        picker.findViewById<TimePicker>(R.id.scheduleAnchorTimePicker)!!.apply {
+            this.hour = hour; this.minute = minute
+        }
+        return java.util.Calendar.getInstance().apply {
+            clear(); set(year, month, day, hour, minute, 0)
+        }.timeInMillis
+    }
+
+    private fun scheduleAnchorDateLabel(context: android.content.Context, millis: Long): String =
+        android.text.format.DateFormat.getDateFormat(context).format(java.util.Date(millis)) + " " +
+            android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(millis))
 
     private fun intervalInput(root: View, label: String): TextInputLayout = descendants(root)
         .filterIsInstance<TextInputLayout>().first { it.hint.toString() == label }

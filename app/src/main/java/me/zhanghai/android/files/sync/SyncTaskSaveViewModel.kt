@@ -25,14 +25,19 @@ internal class SyncTaskSaveViewModel : ViewModel() {
         right: Path,
         mode: SyncMode,
         intervalMinutes: Int,
-        logEnabled: Boolean
+        logEnabled: Boolean,
+        scheduleAnchorOverride: Boolean = false,
+        scheduleAnchorMillis: Long? = null
     ) {
         if (mutableState.value == State.Saving) return
         mutableState.value = State.Saving
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    SyncManager.addTask(name, left, right, mode, intervalMinutes, logEnabled)
+                    SyncManager.addTask(
+                        name, left, right, mode, intervalMinutes, logEnabled,
+                        scheduleAnchorOverride, scheduleAnchorMillis
+                    )
                     State.Saved
                 } catch (e: CancellationException) {
                     throw e

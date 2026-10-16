@@ -26,6 +26,43 @@ class SyncRepositoryTest {
 
     @After fun tearDown() { repository.close() }
 
+    @Test fun scheduleAnchorGlobalOptionUses64BitsAndCanBeCleared() {
+        assertNull(repository.scheduleAnchorMillis)
+        val anchor = 1_792_118_400_000L
+        repository.scheduleAnchorMillis = anchor
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertEquals(anchor, repository.scheduleAnchorMillis)
+        assertFalse(repository.backgroundEnabled)
+        assertTrue(repository.blockMobileTwoWay)
+        repository.scheduleAnchorMillis = null
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertNull(repository.scheduleAnchorMillis)
+    }
+
+    @Test fun scheduleAnchorTaskOverrideDistinguishesInheritanceRelativeAndDate() {
+        val anchor = 1_792_118_400_000L
+        val variants = listOf(task,
+            task.copy(id = "relative", scheduleAnchorOverride = true),
+            task.copy(id = "date", scheduleAnchorOverride = true, scheduleAnchorMillis = anchor))
+        variants.forEach { repository.insert(SyncRecord(it, lastRunMillis = 12345)) }
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        variants.forEach {
+            assertEquals(it, repository.get(it.id)!!.task)
+            assertEquals(12345L, repository.get(it.id)!!.lastRunMillis)
+        }
+        repository.get("date")!!.let {
+            repository.update(it.copy(task = it.task.copy(scheduleAnchorOverride = false,
+                scheduleAnchorMillis = null)))
+        }
+        repository.close()
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        assertFalse(repository.get("date")!!.task.scheduleAnchorOverride)
+        assertNull(repository.get("date")!!.task.scheduleAnchorMillis)
+    }
+
     @Test fun backgroundConsentDefaultsOffAndSurvivesReopen() {
         assertFalse(repository.backgroundEnabled)
         repository.backgroundEnabled = true
@@ -544,6 +581,9 @@ class SyncRepositoryTest {
         val decoded = repository.get(task.id)!!.task
         assertNull(decoded.backgroundEnabledOverride)
         assertNull(decoded.blockMobileTwoWayOverride)
+        assertFalse(decoded.scheduleAnchorOverride)
+        assertNull(decoded.scheduleAnchorMillis)
+        assertEquals(12345L, decoded.scheduleAnchor(12345L))
     }
 
     @Test fun logsAreBoundedPerTaskAndCanBeCleared() {

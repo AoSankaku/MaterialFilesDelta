@@ -125,6 +125,15 @@
             android:layout_height="wrap_content"
             android:visibility="gone" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/scheduleAnchorButton"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:minHeight="56dp"
+            android:text="@string/sync_schedule_anchor_use_global_default" />
+
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/logSwitch"
             android:layout_width="match_parent"

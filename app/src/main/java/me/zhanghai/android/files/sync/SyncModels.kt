@@ -67,9 +67,14 @@ data class SyncTask(
     val intervalMinutes: Int = 15,
     val logEnabled: Boolean = true,
     val backgroundEnabledOverride: Boolean? = null,
-    val blockMobileTwoWayOverride: Boolean? = null
+    val blockMobileTwoWayOverride: Boolean? = null,
+    val scheduleAnchorOverride: Boolean = false,
+    val scheduleAnchorMillis: Long? = null
 ) {
     fun isBackgroundEnabled(global: Boolean): Boolean = backgroundEnabledOverride ?: global
+
+    fun scheduleAnchor(global: Long?): Long? =
+        if (scheduleAnchorOverride) scheduleAnchorMillis else global
 
     /** Zero is the persisted manual-only interval; it never enables a scheduled start. */
     fun isSchedulingEnabled(global: Boolean): Boolean =
@@ -108,7 +113,8 @@ data class SyncRememberedChoice(
 
 data class SyncSettings(
     val backgroundEnabled: Boolean = false,
-    val blockMobileTwoWay: Boolean = true
+    val blockMobileTwoWay: Boolean = true,
+    val scheduleAnchorMillis: Long? = null
 )
 
 data class SyncRecord(

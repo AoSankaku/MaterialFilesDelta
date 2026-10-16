@@ -328,6 +328,16 @@
     <string name="sync_interval_error_minutes_range">Enter between 0 and 59 minutes.</string>
     <string name="sync_interval_error_too_short">The shortest check interval is 15 minutes.</string>
     <string name="sync_interval_error_too_large">This check interval is too large.</string>
+    <string name="sync_schedule_anchor_title">Schedule reference</string>
+    <string name="sync_schedule_anchor_summary">Schedule reference: %1$s</string>
+    <string name="sync_schedule_anchor_summary_default">Schedule reference: Since last sync</string>
+    <string name="sync_schedule_anchor_since_last_sync">Since last sync</string>
+    <string name="sync_schedule_anchor_use_global">Use global (%1$s)</string>
+    <string name="sync_schedule_anchor_use_global_default">Use global (Since last sync)</string>
+    <string name="sync_schedule_anchor_set_date_time">Set date and time…</string>
+    <string name="sync_schedule_anchor_date_time_invalid">This date and time does not exist on this device. Choose another time.</string>
+    <string name="sync_schedule_anchor_help">Scheduled runs are measured from this date and time. A manual sync does not reset it. Missed runs are combined, and Android may delay background starts.</string>
+    <string name="sync_task_mode_interval_anchor">%1$s · %2$s</string>
     <plurals name="sync_interval_hours">
         <item quantity="one">%1$d hour</item>
         <item quantity="other">%1$d hours</item>

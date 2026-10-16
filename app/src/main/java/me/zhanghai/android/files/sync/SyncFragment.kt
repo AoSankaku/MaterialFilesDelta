@@ -89,6 +89,7 @@ class SyncFragment : Fragment() {
             if (!isChangingMobileDataSetting) onBlockMobileTwoWaySettingChanged(checked)
         }
         binding.bandwidthLimitButton.setOnClickListener { showBandwidthLimitDialog() }
+        binding.scheduleAnchorButton.setOnClickListener { showGlobalScheduleAnchorChoices() }
         binding.notificationSettingsButton.setOnClickListener { openNotificationSettings() }
         binding.batterySettingsButton.setOnClickListener { openBatterySettings() }
 
@@ -136,6 +137,13 @@ class SyncFragment : Fragment() {
             if (settings.backgroundEnabled && !SyncManager.notificationsAllowed(requireContext()))
                 R.string.sync_notification_block_background else R.string.sync_background_help
         )
+        binding.scheduleAnchorButton.text = getString(
+            R.string.sync_schedule_anchor_summary,
+            scheduleAnchorLabel(requireContext(), settings.scheduleAnchorMillis)
+        )
+        SyncManager.records.value.forEach { record ->
+            taskBindings[record.task.id]?.let { renderTask(record, it) }
+        }
     }
 
     private fun renderTasks(records: List<SyncRecord>) {
@@ -209,9 +217,15 @@ class SyncFragment : Fragment() {
             R.string.sync_task_paths, displayPath(record.task.leftUri), displayPath(record.task.rightUri)
         )
         item.modeText.text = getString(
-            if (record.task.mode == SyncMode.ONE_WAY) R.string.sync_task_mode_interval_one_way
-            else R.string.sync_task_mode_interval_two_way,
-            intervalLabel(record.task.intervalMinutes)
+            R.string.sync_task_mode_interval_anchor,
+            getString(
+                if (record.task.mode == SyncMode.ONE_WAY) R.string.sync_task_mode_interval_one_way
+                else R.string.sync_task_mode_interval_two_way,
+                intervalLabel(record.task.intervalMinutes)
+            ),
+            record.task.scheduleAnchorSummary(
+                requireContext(), SyncManager.settings.value.scheduleAnchorMillis
+            )
         )
         item.statusText.text = statusText(record)
         val running = record.status == SyncStatus.SCANNING || record.status == SyncStatus.SYNCING
@@ -320,6 +334,29 @@ class SyncFragment : Fragment() {
     }.getOrElse { getString(R.string.sync_folder_unavailable) }
 
     private fun intervalLabel(minutes: Int): String = SyncIntervals.label(requireContext(), minutes)
+
+    private fun showGlobalScheduleAnchorChoices() {
+        val currentAnchor = SyncManager.settings.value.scheduleAnchorMillis
+        val choices = arrayOf(
+            getString(R.string.sync_schedule_anchor_since_last_sync),
+            getString(R.string.sync_schedule_anchor_set_date_time)
+        )
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sync_schedule_anchor_title)
+            .setSingleChoiceItems(choices, if (currentAnchor == null) 0 else 1) { dialog, which ->
+                dialog.dismiss()
+                if (which == 0) saveGlobalScheduleAnchor(null)
+                else showScheduleAnchorPicker(currentAnchor, ::saveGlobalScheduleAnchor)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .showWithLifecycle(viewLifecycleOwner)
+    }
+
+    private fun saveGlobalScheduleAnchor(anchorMillis: Long?) {
+        if (!SyncManager.setScheduleAnchorMillis(anchorMillis)) {
+            showToast(R.string.sync_global_setting_save_failed)
+        }
+    }
 
     private fun onBackgroundSettingChanged(enabled: Boolean) {
         if (!enabled) {

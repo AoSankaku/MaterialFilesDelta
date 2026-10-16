@@ -15,6 +15,7 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import java.net.URI
@@ -38,6 +39,9 @@ class SyncTaskCreateFragment : Fragment() {
     private var rightPath: Path? = null
     private var pendingFolderSide: SyncSide? = null
     private var isSaving = false
+    private var scheduleAnchorOverride = false
+    private var scheduleAnchorMillis: Long? = null
+    private var globalScheduleAnchorMillis: Long? = SyncManager.settings.value.scheduleAnchorMillis
 
     private val openDirectoryLauncher = registerForActivityResult(
         FileListActivity.OpenDirectoryContract(), ::onFolderSelected
@@ -50,6 +54,11 @@ class SyncTaskCreateFragment : Fragment() {
         pendingFolderSide = savedInstanceState?.getString(STATE_FOLDER_SIDE)?.let {
             runCatching { SyncSide.valueOf(it) }.getOrNull()
         }
+        scheduleAnchorOverride =
+            savedInstanceState?.getBoolean(STATE_SCHEDULE_ANCHOR_OVERRIDE) == true
+        scheduleAnchorMillis = savedInstanceState
+            ?.takeIf { it.containsKey(STATE_SCHEDULE_ANCHOR_MILLIS) }
+            ?.getLong(STATE_SCHEDULE_ANCHOR_MILLIS)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -57,6 +66,8 @@ class SyncTaskCreateFragment : Fragment() {
         outState.putString(STATE_LEFT_URI, leftPath?.toUri()?.toString())
         outState.putString(STATE_RIGHT_URI, rightPath?.toUri()?.toString())
         outState.putString(STATE_FOLDER_SIDE, pendingFolderSide?.name)
+        outState.putBoolean(STATE_SCHEDULE_ANCHOR_OVERRIDE, scheduleAnchorOverride)
+        scheduleAnchorMillis?.let { outState.putLong(STATE_SCHEDULE_ANCHOR_MILLIS, it) }
         if (::binding.isInitialized) {
             outState.putInt(STATE_INTERVAL_POSITION, binding.intervalSpinner.selectedItemPosition)
             outState.putString(STATE_INTERVAL_HOURS,
@@ -79,6 +90,7 @@ class SyncTaskCreateFragment : Fragment() {
         binding.rightPathButton.setOnClickListener { chooseFolder(SyncSide.RIGHT) }
         binding.cancelFormButton.setOnClickListener { requireActivity().finish() }
         binding.saveTaskButton.setOnClickListener { saveTask() }
+        binding.scheduleAnchorButton.setOnClickListener { showScheduleAnchorChoices() }
         intervalInputViews = SyncIntervalInputViews(binding.intervalInputContainer)
         binding.intervalSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(
@@ -97,12 +109,19 @@ class SyncTaskCreateFragment : Fragment() {
             )
         }
         updateIntervalInputVisibility()
+        renderScheduleAnchor()
         renderSelectedFolders()
         renderSaveState(saveViewModel.state.value)
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                saveViewModel.state.collect(::renderSaveState)
+                launch { saveViewModel.state.collect(::renderSaveState) }
+                launch {
+                    SyncManager.settings.collect {
+                        globalScheduleAnchorMillis = it.scheduleAnchorMillis
+                        renderScheduleAnchor()
+                    }
+                }
             }
         }
     }
@@ -121,6 +140,7 @@ class SyncTaskCreateFragment : Fragment() {
             binding.intervalInputContainer.intervalMinutesEdit.setText(it)
         }
         updateIntervalInputVisibility()
+        renderScheduleAnchor()
     }
 
     private fun chooseFolder(side: SyncSide) {
@@ -183,7 +203,64 @@ class SyncTaskCreateFragment : Fragment() {
         } else {
             SyncIntervals.PRESETS.getOrNull(selectedPosition) ?: 15
         }
-        saveViewModel.save(name, left, right, mode, interval, binding.logSwitch.isChecked)
+        saveViewModel.save(
+            name, left, right, mode, interval, binding.logSwitch.isChecked,
+            scheduleAnchorOverride, scheduleAnchorMillis
+        )
+    }
+
+    private fun renderScheduleAnchor() {
+        if (!::binding.isInitialized) return
+        binding.scheduleAnchorButton.text = if (scheduleAnchorOverride) {
+            scheduleAnchorLabel(requireContext(), scheduleAnchorMillis)
+        } else {
+            getString(
+                R.string.sync_schedule_anchor_use_global,
+                scheduleAnchorLabel(requireContext(), globalScheduleAnchorMillis)
+            )
+        }
+    }
+
+    private fun showScheduleAnchorChoices() {
+        val globalLabel = scheduleAnchorLabel(requireContext(), globalScheduleAnchorMillis)
+        val choices = arrayOf(
+            getString(R.string.sync_schedule_anchor_use_global, globalLabel),
+            getString(R.string.sync_schedule_anchor_since_last_sync),
+            getString(R.string.sync_schedule_anchor_set_date_time)
+        )
+        val selected = when {
+            !scheduleAnchorOverride -> 0
+            scheduleAnchorMillis == null -> 1
+            else -> 2
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sync_schedule_anchor_title)
+            .setSingleChoiceItems(choices, selected) { dialog, which ->
+                dialog.dismiss()
+                when (which) {
+                    0 -> {
+                        scheduleAnchorOverride = false
+                        scheduleAnchorMillis = null
+                        renderScheduleAnchor()
+                    }
+                    1 -> {
+                        scheduleAnchorOverride = true
+                        scheduleAnchorMillis = null
+                        renderScheduleAnchor()
+                    }
+                    else -> {
+                        val currentAnchor = if (scheduleAnchorOverride) scheduleAnchorMillis
+                        else globalScheduleAnchorMillis
+                        showScheduleAnchorPicker(currentAnchor) { selectedMillis ->
+                            scheduleAnchorOverride = true
+                            scheduleAnchorMillis = selectedMillis
+                            renderScheduleAnchor()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun updateIntervalInputVisibility() {
@@ -204,6 +281,7 @@ class SyncTaskCreateFragment : Fragment() {
         binding.oneWayRadio.isEnabled = !isSaving
         binding.twoWayRadio.isEnabled = !isSaving
         binding.intervalSpinner.isEnabled = !isSaving
+        binding.scheduleAnchorButton.isEnabled = !isSaving
         updateIntervalInputVisibility()
         binding.logSwitch.isEnabled = !isSaving
         when (state) {
@@ -229,5 +307,7 @@ class SyncTaskCreateFragment : Fragment() {
         private const val STATE_INTERVAL_POSITION = "sync.intervalPosition"
         private const val STATE_INTERVAL_HOURS = "sync.intervalHours"
         private const val STATE_INTERVAL_MINUTES = "sync.intervalMinutes"
+        private const val STATE_SCHEDULE_ANCHOR_OVERRIDE = "sync.scheduleAnchorOverride"
+        private const val STATE_SCHEDULE_ANCHOR_MILLIS = "sync.scheduleAnchorMillis"
     }
 }

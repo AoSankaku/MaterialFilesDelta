@@ -109,6 +109,7 @@ class SyncTaskDetailFragment : Fragment() {
             if (!isChangingLogging) SyncManager.setLogging(taskId, enabled)
         }
         binding.intervalButton.setOnClickListener { showIntervalChoices() }
+        binding.scheduleAnchorButton.setOnClickListener { showScheduleAnchorChoices() }
         binding.backgroundOverrideButton.setOnClickListener { showBackgroundOverrideChoices() }
         binding.mobileOverrideButton.setOnClickListener { showMobileOverrideChoices() }
         binding.syncNowButton.setOnClickListener { onStartNow() }
@@ -185,6 +186,9 @@ class SyncTaskDetailFragment : Fragment() {
         )
         binding.intervalButton.text = getString(
             R.string.sync_task_interval_summary, intervalLabel(task.intervalMinutes)
+        )
+        binding.scheduleAnchorButton.text = task.scheduleAnchorSummary(
+            requireContext(), settings.scheduleAnchorMillis
         )
         binding.statusText.text = statusText(current)
         binding.statusText.contentDescription = getString(
@@ -315,6 +319,41 @@ class SyncTaskDetailFragment : Fragment() {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .showWithLifecycle(viewLifecycleOwner)
+    }
+
+    private fun showScheduleAnchorChoices() {
+        val task = record?.task ?: return
+        val globalLabel = scheduleAnchorLabel(requireContext(), settings.scheduleAnchorMillis)
+        val choices = arrayOf(
+            getString(R.string.sync_schedule_anchor_use_global, globalLabel),
+            getString(R.string.sync_schedule_anchor_since_last_sync),
+            getString(R.string.sync_schedule_anchor_set_date_time)
+        )
+        val selected = when {
+            !task.scheduleAnchorOverride -> 0
+            task.scheduleAnchorMillis == null -> 1
+            else -> 2
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sync_schedule_anchor_title)
+            .setSingleChoiceItems(choices, selected) { dialog, which ->
+                dialog.dismiss()
+                when (which) {
+                    0 -> saveTaskScheduleAnchor(override = false, anchorMillis = null)
+                    1 -> saveTaskScheduleAnchor(override = true, anchorMillis = null)
+                    else -> showScheduleAnchorPicker(task.scheduleAnchor(settings.scheduleAnchorMillis)) {
+                        saveTaskScheduleAnchor(override = true, anchorMillis = it)
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .showWithLifecycle(viewLifecycleOwner)
+    }
+
+    private fun saveTaskScheduleAnchor(override: Boolean, anchorMillis: Long?) {
+        if (!SyncManager.setTaskScheduleAnchor(taskId, override, anchorMillis)) {
+            showToast(R.string.sync_task_setting_save_failed)
+        }
     }
 
     private fun showCustomIntervalDialog(currentMinutes: Int) {

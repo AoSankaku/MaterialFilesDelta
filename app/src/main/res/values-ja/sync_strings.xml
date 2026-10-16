@@ -328,6 +328,16 @@
     <string name="sync_interval_error_minutes_range">分は0から59で入力してください。</string>
     <string name="sync_interval_error_too_short">確認間隔は最短15分です。</string>
     <string name="sync_interval_error_too_large">確認間隔が大きすぎます。</string>
+    <string name="sync_schedule_anchor_title">スケジュールの基準日時</string>
+    <string name="sync_schedule_anchor_summary">基準日時：%1$s</string>
+    <string name="sync_schedule_anchor_summary_default">基準日時：前回の同期から</string>
+    <string name="sync_schedule_anchor_since_last_sync">前回の同期から</string>
+    <string name="sync_schedule_anchor_use_global">全体設定を使用（%1$s）</string>
+    <string name="sync_schedule_anchor_use_global_default">全体設定を使用（前回の同期から）</string>
+    <string name="sync_schedule_anchor_set_date_time">日時を指定…</string>
+    <string name="sync_schedule_anchor_date_time_invalid">この端末では存在しない日時です。別の時刻を選んでください。</string>
+    <string name="sync_schedule_anchor_help">定期実行の間隔をこの日時から数えます。手動同期では基準日時はリセットされません。実行できなかった時刻はまとめられ、Androidの判断でバックグラウンド実行が遅れることがあります。</string>
+    <string name="sync_task_mode_interval_anchor">%1$s・%2$s</string>
     <plurals name="sync_interval_hours">
         <item quantity="other">%1$d時間</item>
     </plurals>

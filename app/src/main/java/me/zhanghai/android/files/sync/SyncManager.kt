@@ -166,9 +166,12 @@ object SyncManager {
 
     fun addTask(
         name: String, left: Path, right: Path, mode: SyncMode,
-        intervalMinutes: Int = 15, logEnabled: Boolean = true
+        intervalMinutes: Int = 15, logEnabled: Boolean = true,
+        scheduleAnchorOverride: Boolean = false, scheduleAnchorMillis: Long? = null
     ) {
         require(SyncIntervals.isValid(intervalMinutes))
+        require(SyncSchedulePolicy.isValidAnchor(scheduleAnchorMillis))
+        require(scheduleAnchorOverride || scheduleAnchorMillis == null)
         SyncRunner.validateRoots(left, right)
         synchronized(lock) {
             val leftUri = left.toAbsolutePath().normalize().toUri().toString()
@@ -176,7 +179,9 @@ object SyncManager {
             require(repository.list().none { it.task.leftUri == leftUri && it.task.rightUri == rightUri })
             repository.insert(SyncRecord(SyncTask(UUID.randomUUID().toString(),
                 name.ifBlank { "Sync" }, leftUri, rightUri, mode,
-                intervalMinutes = intervalMinutes, logEnabled = logEnabled)))
+                intervalMinutes = intervalMinutes, logEnabled = logEnabled,
+                scheduleAnchorOverride = scheduleAnchorOverride,
+                scheduleAnchorMillis = scheduleAnchorMillis)))
             publishLocked()
         }
         reschedule(application)
@@ -235,6 +240,26 @@ object SyncManager {
         }
         true
     }
+
+    fun setTaskScheduleAnchor(id: String, `override`: Boolean, anchorMillis: Long?): Boolean =
+        synchronized(lock) {
+            require(SyncSchedulePolicy.isValidAnchor(anchorMillis))
+            require(`override` || anchorMillis == null)
+            val record = currentRecordLocked(id) ?: return@synchronized false
+            if (record.task.scheduleAnchorOverride == `override` &&
+                record.task.scheduleAnchorMillis == anchorMillis) return@synchronized true
+            mutateLocked(id) { it.copy(task = it.task.copy(
+                scheduleAnchorOverride = `override`, scheduleAnchorMillis = anchorMillis
+            )) }
+            if (!reschedule(application)) {
+                mutateLocked(id) { it.copy(task = it.task.copy(
+                    scheduleAnchorOverride = record.task.scheduleAnchorOverride,
+                    scheduleAnchorMillis = record.task.scheduleAnchorMillis
+                )) }
+                return@synchronized false
+            }
+            true
+        }
 
     fun setLogging(id: String, enabled: Boolean) {
         synchronized(lock) {
@@ -681,6 +706,20 @@ object SyncManager {
         return true
     }
 
+    fun setScheduleAnchorMillis(value: Long?): Boolean = synchronized(lock) {
+        require(SyncSchedulePolicy.isValidAnchor(value))
+        val previous = repository.scheduleAnchorMillis
+        if (previous == value) return@synchronized true
+        repository.scheduleAnchorMillis = value
+        publishSettingsLocked()
+        if (!reschedule(application)) {
+            repository.scheduleAnchorMillis = previous
+            publishSettingsLocked()
+            return@synchronized false
+        }
+        true
+    }
+
     fun reschedule(context: Context): Boolean = synchronized(lock) {
         // Canceling the platform job would also stop the scheduled runs it currently owns.
         // A newly manual-only task finishes its accepted run before the shared job is removed.
@@ -714,7 +753,8 @@ object SyncManager {
     internal fun runScheduled(onFinished: () -> Unit): List<String> {
         if (!notificationsAllowed(application)) return emptyList()
         val due = synchronized(lock) {
-            SyncSchedulePolicy.dueTasks(repository.list(), System.currentTimeMillis(), repository.backgroundEnabled)
+            SyncSchedulePolicy.dueTasks(repository.list(), System.currentTimeMillis(),
+                repository.backgroundEnabled, repository.scheduleAnchorMillis)
         }
         return due.mapNotNull { if (enqueue(it.task.id, false, null, onFinished)) it.task.id else null }
     }
@@ -750,6 +790,8 @@ object SyncManager {
             if (requireNotificationResume && !SyncNotifications.isNotificationResumable(record)) return false
             if (!manual && (!record.task.isSchedulingEnabled(repository.backgroundEnabled) ||
                     record.status !in setOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR))) return false
+            if (!manual && !SyncSchedulePolicy.isDue(record, System.currentTimeMillis(),
+                    repository.backgroundEnabled, repository.scheduleAnchorMillis)) return false
             if (record.status == SyncStatus.DELETION_REVIEW && approval == null) return false
             if (approval != null && approval != record.pendingPlanFingerprint) return false
             val resolution = if (manual && approval != null && approval == record.pendingPlanFingerprint) {
@@ -1084,7 +1126,8 @@ object SyncManager {
     private fun publishLocked() { mutableRecords.value = repository.list() }
     private fun publishSettingsLocked() {
         cachedBandwidthLimitMbps = repository.bandwidthLimitMbps
-        mutableSettings.value = SyncSettings(repository.backgroundEnabled, repository.blockMobileTwoWay)
+        mutableSettings.value = SyncSettings(repository.backgroundEnabled, repository.blockMobileTwoWay,
+            repository.scheduleAnchorMillis)
     }
     private fun currentTask(id: String): SyncTask? = synchronized(lock) { currentTaskLocked(id) }
     private fun currentTaskLocked(id: String): SyncTask? = currentRecordLocked(id)?.task

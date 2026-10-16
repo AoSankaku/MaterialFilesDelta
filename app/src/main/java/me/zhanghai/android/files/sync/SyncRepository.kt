@@ -472,6 +472,23 @@ internal class SyncRepository(context: Context) {
         @Synchronized get() = getOption(OPTION_BLOCK_MOBILE_TWO_WAY, 1) != 0
         @Synchronized set(value) = setOption(OPTION_BLOCK_MOBILE_TWO_WAY, if (value) 1 else 0)
 
+    var scheduleAnchorMillis: Long?
+        @Synchronized get() = database.rawQuery(
+            "SELECT value FROM options WHERE name=?", arrayOf(OPTION_SCHEDULE_ANCHOR)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0).takeIf {
+                SyncSchedulePolicy.isValidAnchor(it)
+            } else null
+        }
+        @Synchronized set(value) {
+            require(SyncSchedulePolicy.isValidAnchor(value))
+            if (value == null) {
+                database.delete("options", "name=?", arrayOf(OPTION_SCHEDULE_ANCHOR))
+            } else {
+                setLongOption(OPTION_SCHEDULE_ANCHOR, value)
+            }
+        }
+
     var bandwidthLimitMbps: Int
         @Synchronized get() = getOption(OPTION_BANDWIDTH_LIMIT_MBPS, DEFAULT_BANDWIDTH_LIMIT_MBPS)
             .coerceIn(MIN_BANDWIDTH_LIMIT_MBPS, MAX_BANDWIDTH_LIMIT_MBPS)
@@ -486,6 +503,14 @@ internal class SyncRepository(context: Context) {
         }
 
     private fun setOption(name: String, value: Int) {
+        val inserted = database.insertWithOnConflict("options", null, ContentValues().apply {
+            put("name", name)
+            put("value", value)
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+        if (inserted == -1L) throw SQLiteException("Cannot save synchronization settings")
+    }
+
+    private fun setLongOption(name: String, value: Long) {
         val inserted = database.insertWithOnConflict("options", null, ContentValues().apply {
             put("name", name)
             put("value", value)
@@ -554,12 +579,18 @@ internal class SyncRepository(context: Context) {
     }
 
     private fun encodeTask(task: SyncTask) = JSONObject().apply {
+        require(SyncSchedulePolicy.isValidAnchor(task.scheduleAnchorMillis))
+        require(task.scheduleAnchorOverride || task.scheduleAnchorMillis == null)
         put("id", task.id); put("name", task.name)
         put("left", task.leftUri); put("right", task.rightUri)
         put("mode", task.mode.name); put("enabled", task.enabled)
         put("interval", task.intervalMinutes); put("logs", task.logEnabled)
         task.backgroundEnabledOverride?.let { put("backgroundEnabledOverride", it) }
         task.blockMobileTwoWayOverride?.let { put("blockMobileTwoWayOverride", it) }
+        if (task.scheduleAnchorOverride) {
+            put("scheduleAnchorOverride", true)
+            put("scheduleAnchorMillis", task.scheduleAnchorMillis ?: JSONObject.NULL)
+        }
     }
 
     private fun encodeState(record: SyncRecord) = JSONObject().apply {
@@ -592,9 +623,18 @@ internal class SyncRepository(context: Context) {
 
     private fun decodeRecord(config: String, state: String): SyncRecord {
         val task = JSONObject(config).let {
+            val requestedAnchorOverride = it.optBoolean("scheduleAnchorOverride", false)
+            val anchorFieldPresent = it.has("scheduleAnchorMillis")
+            val anchorIsExplicitNull = anchorFieldPresent && it.isNull("scheduleAnchorMillis")
+            val requestedAnchorMillis = if (!anchorFieldPresent || anchorIsExplicitNull) null else
+                runCatching { it.getLong("scheduleAnchorMillis") }.getOrNull()
+            val hasValidAnchor = (!anchorFieldPresent || anchorIsExplicitNull) ||
+                requestedAnchorMillis != null && SyncSchedulePolicy.isValidAnchor(requestedAnchorMillis)
             SyncTask(it.getString("id"), it.getString("name"), it.getString("left"), it.getString("right"),
                 SyncMode.valueOf(it.getString("mode")), it.getBoolean("enabled"), it.getInt("interval"), it.getBoolean("logs"),
-                it.optNullableBoolean("backgroundEnabledOverride"), it.optNullableBoolean("blockMobileTwoWayOverride"))
+                it.optNullableBoolean("backgroundEnabledOverride"), it.optNullableBoolean("blockMobileTwoWayOverride"),
+                scheduleAnchorOverride = requestedAnchorOverride && hasValidAnchor,
+                scheduleAnchorMillis = requestedAnchorMillis.takeIf { hasValidAnchor && requestedAnchorOverride })
         }
         return JSONObject(state).let {
             val deletes = it.getJSONArray("deletes")
@@ -793,6 +833,7 @@ internal class SyncRepository(context: Context) {
         const val DEFAULT_BANDWIDTH_LIMIT_MBPS = 80
         const val MIN_BANDWIDTH_LIMIT_MBPS = 0
         const val MAX_BANDWIDTH_LIMIT_MBPS = 10_000
+        private const val OPTION_SCHEDULE_ANCHOR = "schedule_anchor_millis"
     }
 
     private class DigestCacheSaveAborted : RuntimeException()

@@ -10,6 +10,15 @@ class SyncScheduleAnchorTest {
     private val anchor = Instant.parse("2026-10-16T03:00:00Z").toEpochMilli()
     private val hour = 60 * 60_000L
 
+    @Test fun storedAnchorsAcceptOnlySupportedEpochDatesOrRelativeMode() {
+        assertTrue(SyncSchedulePolicy.isValidAnchor(null))
+        assertTrue(SyncSchedulePolicy.isValidAnchor(0))
+        assertTrue(SyncSchedulePolicy.isValidAnchor(SyncSchedulePolicy.MAX_ANCHOR_MILLIS))
+        assertFalse(SyncSchedulePolicy.isValidAnchor(-1))
+        assertFalse(SyncSchedulePolicy.isValidAnchor(SyncSchedulePolicy.MAX_ANCHOR_MILLIS + 1))
+        assertFalse(SyncSchedulePolicy.isValidAnchor(Long.MAX_VALUE))
+    }
+
     @Test fun globalAnchorWaitsUntilTheFirstScheduledDateAndTime() {
         val task = record()
         assertFalse(due(task, anchor - 1, anchor))

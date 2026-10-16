@@ -30,6 +30,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -936,6 +937,83 @@ class SyncManagerNotificationControlsTest {
                 val field = SyncRepository::class.java.getDeclaredField("database").apply { isAccessible = true }
                 (field.get(reopened) as SQLiteDatabase).close()
             }
+        }
+    }
+
+    @Test fun scheduleAnchorSettingsPreserveAcceptedRunsAndLiveState() {
+        val now = System.currentTimeMillis()
+        val initial = record().copy(task = task.copy(backgroundEnabledOverride = true),
+            status = SyncStatus.SCANNING, completed = 3, total = 8,
+            lastRunMillis = now, pendingPlanFingerprint = "keep-this-approval")
+        updateRecord(initial)
+        val accepted = newRun(task.id, manual = false)
+        activeRuns()[task.id] = accepted
+        try {
+            assertTrue(SyncManager.setScheduleAnchorMillis(now + 86_400_000))
+            assertEquals(initial, record())
+            assertEquals(now + 86_400_000, SyncManager.settings.value.scheduleAnchorMillis)
+            assertTrue(SyncManager.setTaskScheduleAnchor(task.id, true, now + 172_800_000))
+            assertEquals(initial.copy(task = initial.task.copy(scheduleAnchorOverride = true,
+                scheduleAnchorMillis = now + 172_800_000)), record())
+            assertSame(accepted, activeRuns()[task.id])
+            assertFalse(isCancelled(accepted))
+            assertTrue(SyncManager.setTaskScheduleAnchor(task.id, true, null))
+            assertTrue(record().task.scheduleAnchorOverride)
+            assertNull(record().task.scheduleAnchorMillis)
+            assertTrue(SyncManager.setTaskScheduleAnchor(task.id, false, null))
+            assertEquals(initial, record())
+            val reopened = SyncRepository(application)
+            try {
+                assertEquals(now + 86_400_000, reopened.scheduleAnchorMillis)
+                assertEquals(initial, reopened.get(task.id))
+            } finally { reopened.close() }
+            assertTrue(SyncManager.setScheduleAnchorMillis(null))
+            assertNull(SyncManager.settings.value.scheduleAnchorMillis)
+        } finally { activeRuns().remove(task.id) }
+    }
+
+    @Test fun scheduleAnchorRollsBackWhenTheSchedulerRejectsIt() {
+        updateRecord(record().copy(task = task.copy(backgroundEnabledOverride = true),
+            status = SyncStatus.COMPLETE))
+        assertTrue(SyncManager.reschedule(application))
+        val scheduler = application.getSystemService(JobScheduler::class.java)
+        val jobId = scheduler.allPendingJobs.single { it.service.className == SyncJobService::class.java.name }.id
+        scheduler.cancel(jobId)
+        shadowOf(scheduler).failOnJob(jobId)
+        val before = record()
+        val anchor = System.currentTimeMillis() + 86_400_000
+        assertFalse(SyncManager.setTaskScheduleAnchor(task.id, true, anchor))
+        assertEquals(before, record())
+        assertFalse(SyncManager.setScheduleAnchorMillis(anchor))
+        assertNull(SyncManager.settings.value.scheduleAnchorMillis)
+        assertNull(repository().scheduleAnchorMillis)
+        assertFalse(SyncManager.setTaskScheduleAnchor("missing", true, anchor))
+        assertTrue(runCatching { SyncManager.setScheduleAnchorMillis(-1L) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { SyncManager.setTaskScheduleAnchor(task.id, true, Long.MAX_VALUE) }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertEquals(before, record())
+    }
+
+    @Test fun scheduleAnchorFutureRejectsStaleScheduledEnqueueButAllowsManualSync() {
+        SyncDavTestServer().use { dav ->
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), backgroundEnabledOverride = true),
+                status = SyncStatus.IDLE))
+            val future = System.currentTimeMillis() + 86_400_000
+            assertTrue(SyncManager.setScheduleAnchorMillis(future))
+            assertTrue(SyncManager.runScheduled {}.isEmpty())
+            val enqueue = SyncManager::class.java.declaredMethods.single { it.name == "enqueue" }
+                .apply { isAccessible = true }
+            val onFinished: () -> Unit = {}
+            assertFalse(enqueue.invoke(SyncManager, task.id, false, null, onFinished, false) as Boolean)
+            assertEquals(0L, record().lastRunMillis)
+            val done = CountDownLatch(1)
+            assertTrue(SyncManager.runManual(task.id, null) { done.countDown() })
+            assertTrue(awaitMainCallback(done))
+            assertTrue(awaitNoActiveRuns())
+            assertEquals(SyncStatus.COMPLETE, record().status)
+            assertEquals(future, SyncManager.settings.value.scheduleAnchorMillis)
+            assertTrue(SyncManager.runScheduled {}.isEmpty())
         }
     }
 

@@ -157,6 +157,23 @@
                 android:text="@string/sync_task_interval_help"
                 android:textAppearance="?textAppearanceBodySmall" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/scheduleAnchorButton"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:minHeight="56dp"
+                android:text="@string/sync_schedule_anchor_use_global_default" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="@string/sync_schedule_anchor_help"
+                android:textAppearance="?textAppearanceBodySmall" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

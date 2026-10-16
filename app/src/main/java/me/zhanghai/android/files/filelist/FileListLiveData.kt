@@ -29,6 +29,7 @@ import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.newDirectoryStream
 import me.zhanghai.android.files.provider.document.resolver.DocumentResolver
+import me.zhanghai.android.files.provider.webdav.isWebDavPath
 import me.zhanghai.android.files.settings.PathSettings
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.CloseableLiveData
@@ -112,6 +113,7 @@ internal class FileListLiveData(
         currentCancellationSignal = cancellationSignal
         future = executor.submit<Unit> {
             val fileList = mutableListOf<FileItem>()
+            val webDavLoader = if (path.isWebDavPath) WebDavFileListLoader() else null
             val progressState = ProgressState()
             val loadStartedAt = SystemClock.uptimeMillis()
             var lastProgressAt: Long? = null
@@ -140,6 +142,10 @@ internal class FileListLiveData(
                 } else {
                     val vaultRoot = if (isAllowedRawVaultPath(path, rawVaultScope)) {
                         null
+                    } else if (webDavLoader != null) {
+                        webDavLoader.findContainingVault(path) {
+                            checkRequestActive(cancellation, cancellationSignal)
+                        }
                     } else {
                         CryptomatorVault.findContainingVault(path)
                     }
@@ -172,13 +178,26 @@ internal class FileListLiveData(
                             processingBatch.sortWith { first, second ->
                                 comparator.compare(first.sortItem, second.sortItem)
                             }
-                            for (entry in processingBatch) {
-                                checkRequestActive(cancellation, cancellationSignal)
-                                try {
-                                    fileList += entry.metadata.loadFileItem()
-                                    publishProgress()
-                                } catch (e: IOException) {
-                                    e.printStackTrace()
+                            if (webDavLoader != null) {
+                                webDavLoader.loadFileItems(
+                                    processingBatch.map { it.metadata },
+                                    { checkRequestActive(cancellation, cancellationSignal) },
+                                    onLoaded = {
+                                        checkRequestActive(cancellation, cancellationSignal)
+                                        fileList += it
+                                        publishProgress()
+                                    },
+                                    onIOException = { it.printStackTrace() }
+                                )
+                            } else {
+                                for (entry in processingBatch) {
+                                    checkRequestActive(cancellation, cancellationSignal)
+                                    try {
+                                        fileList += entry.metadata.loadFileItem()
+                                        publishProgress()
+                                    } catch (e: IOException) {
+                                        e.printStackTrace()
+                                    }
                                 }
                             }
                             batchStartedAt = SystemClock.uptimeMillis()

@@ -238,16 +238,20 @@ class WebDavFileListPerformanceTest {
                 nameEllipsize = Settings.FILE_NAME_ELLIPSIZE.valueCompat
             }
             try {
-                adapter.replaceListAndIsSearching(listOf(item), isSearching = false).join()
                 val context = ContextThemeWrapper(
                     RuntimeEnvironment.getApplication(), R.style.Theme_MaterialFiles
                 )
-                val holder = adapter.onCreateViewHolder(FrameLayout(context), FileViewType.LIST.ordinal)
-                adapter.onBindViewHolder(holder, 0, emptyList())
-                adapter.onViewAttachedToWindow(holder)
-                assertEquals(item.attributes.lastModifiedTime().toInstant().formatShort(context),
-                    holder.descriptionText.text.toString())
-                assertNull(holder.boundDirectoryPath)
+                for (viewType in FileViewType.entries) {
+                    adapter.viewType = viewType
+                    adapter.replaceListAndIsSearching(listOf(item), isSearching = false).join()
+                    val holder = adapter.onCreateViewHolder(FrameLayout(context), viewType.ordinal)
+                    adapter.onBindViewHolder(holder, 0, emptyList())
+                    adapter.onViewAttachedToWindow(holder)
+                    assertEquals(item.attributes.lastModifiedTime().toInstant().formatShort(context),
+                        holder.descriptionText.text.toString())
+                    assertNull(holder.boundDirectoryPath)
+                    adapter.onViewDetachedFromWindow(holder)
+                }
             } finally {
                 adapter.clear()
                 job.cancelAndJoin()

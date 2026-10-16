@@ -43,6 +43,7 @@ import me.zhanghai.android.files.file.iconRes
 import me.zhanghai.android.files.file.isApk
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.isEncrypted
+import me.zhanghai.android.files.provider.webdav.isWebDavPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.ui.AnimatedListAdapter
 import me.zhanghai.android.files.ui.CheckableForegroundLinearLayout
@@ -417,7 +418,10 @@ class FileListAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: List<Any>) {
         val file = getItem(position)
         val isDirectory = file.attributes.isDirectory
-        holder.boundDirectoryPath = file.path.takeIf { isDirectory && !file.isCryptomatorVault }
+        val isWebDavPath = file.path.isWebDavPath
+        holder.boundDirectoryPath = file.path.takeIf {
+            isDirectory && !file.isCryptomatorVault && !isWebDavPath
+        }
         if (holder in attachedHolders) updateVisibleDirectories()
         val isEnabled = isFileSelectable(file) || isDirectory
         holder.itemLayout.isEnabled = isEnabled
@@ -638,7 +642,9 @@ class FileListAdapter(
         val attributes = file.attributes
         val lastModificationTime = attributes.lastModifiedTime().toInstant().formatShort(context)
         val separator = context.getString(R.string.file_item_description_separator)
-        val description = if (attributes.isDirectory) {
+        val description = if (attributes.isDirectory && file.path.isWebDavPath) {
+            lastModificationTime
+        } else if (attributes.isDirectory) {
             val state = directoryContentsLoader.load(file.path)
             val contents = state.value
             if (contents != null) {

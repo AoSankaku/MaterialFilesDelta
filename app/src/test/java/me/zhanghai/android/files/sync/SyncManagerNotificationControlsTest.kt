@@ -871,7 +871,7 @@ class SyncManagerNotificationControlsTest {
 
     @Test fun taskIntervalRejectsOutOfRangeValuesAndReturnsFalseForMissingTask() {
         val before = repository().get(task.id)!!
-        val invalidFailures = listOf(14, 1441).map { interval ->
+        val invalidFailures = listOf(-1, 1, 14, 1441).map { interval ->
             runCatching { setTaskIntervalMinutesReflectively(task.id, interval) }.exceptionOrNull()
         }
 
@@ -884,6 +884,64 @@ class SyncManagerNotificationControlsTest {
         assertEquals(15, repository().get(task.id)!!.task.intervalMinutes)
         assertTrue(setTaskIntervalMinutesReflectively(task.id, 1440))
         assertEquals(1440, repository().get(task.id)!!.task.intervalMinutes)
+    }
+
+    @Test fun manualOnlyIntervalPersistsAndStillAllowsManualSync() {
+        SyncDavTestServer().use { dav ->
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), backgroundEnabledOverride = true),
+                status = SyncStatus.IDLE))
+            assertTrue(SyncManager.reschedule(application))
+            assertEquals(1, scheduledJobCount())
+            assertTrue(SyncManager.setTaskIntervalMinutes(task.id, 0))
+            assertEquals(0, scheduledJobCount())
+            assertTrue(dueTaskIds().isEmpty())
+            assertTrue(SyncManager.runScheduled {}.isEmpty())
+            val reopened = SyncRepository(application)
+            try {
+                assertEquals(0, reopened.get(task.id)!!.task.intervalMinutes)
+            } finally {
+                val field = SyncRepository::class.java.getDeclaredField("database").apply { isAccessible = true }
+                (field.get(reopened) as SQLiteDatabase).close()
+            }
+            val done = CountDownLatch(1)
+            assertTrue(SyncManager.runManual(task.id, null) { done.countDown() })
+            assertTrue(awaitMainCallback(done))
+            assertTrue(awaitNoActiveRuns())
+            assertEquals(SyncStatus.COMPLETE, record().status)
+            assertEquals(0, record().task.intervalMinutes)
+            assertEquals(0, scheduledJobCount())
+            assertTrue(SyncManager.setTaskIntervalMinutes(task.id, 30))
+            assertEquals(1, scheduledJobCount())
+        }
+    }
+
+    @Test fun manualOnlyIntervalLetsTheCurrentScheduledSyncFinishThenRemovesTheJob() {
+        SyncDavTestServer().use { dav ->
+            updateRecord(record().copy(task = task.copy(leftUri = dav.leftPath.toUri().toString(),
+                rightUri = dav.rightPath.toUri().toString(), backgroundEnabledOverride = true),
+                status = SyncStatus.IDLE))
+            assertTrue(SyncManager.reschedule(application))
+            val gate = RequestGate()
+            dav.onRequest = { gate.blockOnce() }
+            val done = CountDownLatch(1)
+            assertEquals(listOf(task.id), SyncManager.runScheduled { done.countDown() })
+            try {
+                assertTrue(gate.started.await(5, TimeUnit.SECONDS))
+                val current = activeRuns().getValue(task.id)
+                assertTrue(SyncManager.setTaskIntervalMinutes(task.id, 0))
+                assertFalse(isCancelled(current))
+                assertTrue(activeRuns()[task.id] === current)
+                assertEquals("Keep the platform job alive while it owns this run", 1, scheduledJobCount())
+            } finally {
+                gate.release.countDown()
+            }
+            assertTrue(awaitMainCallback(done))
+            assertTrue(awaitNoActiveRuns())
+            assertEquals(SyncStatus.COMPLETE, record().status)
+            assertEquals(0, record().task.intervalMinutes)
+            assertEquals(0, scheduledJobCount())
+        }
     }
 
     @Test fun disablingAndReenablingPreservesAttentionAndRecoveryState() {

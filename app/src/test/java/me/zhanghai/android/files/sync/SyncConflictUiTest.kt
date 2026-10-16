@@ -20,6 +20,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.TextView
+import android.widget.Spinner
 import androidx.core.widget.NestedScrollView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.button.MaterialButton
@@ -375,7 +376,7 @@ class SyncConflictUiTest {
                 assertTrue("Interval editing should remain available during $status", button.isEnabled)
                 button.performClick()
                 dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
-                assertEquals(7, dialog.listView.count)
+                assertEquals(8, dialog.listView.count)
                 assertEquals("The current interval should be selected", 1,
                     dialog.listView.checkedItemPosition)
 
@@ -432,6 +433,87 @@ class SyncConflictUiTest {
         } finally {
             dialog?.dismiss()
             controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun manualOnlyIntervalIsSelectableDuringScanningInEnglish() {
+        assertManualOnlyInterval("None (manual sync only)")
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun manualOnlyIntervalIsSelectableDuringScanningInJapanese() {
+        assertManualOnlyInterval("なし（手動同期のみ）")
+    }
+
+    private fun assertManualOnlyInterval(label: String) {
+        val id = saveTask("Manual-only task")
+        val repository = taskRepository()
+        val initial = repository.get(id)!!.copy(status = SyncStatus.SCANNING,
+            scanProgress = SyncScanProgress(SyncScanStage.CHECKING, SyncSide.LEFT,
+                completedEntries = 2, totalEntries = 10))
+        repository.update(initial)
+        SyncManager.refresh()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        var dialog: AlertDialog? = null
+        try {
+            val activity = controller.get()
+            intervalButton(activity).performClick()
+            dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            val choices = dialog.listView
+            val position = (0 until choices.count).firstOrNull { choices.adapter.getItem(it).toString() == label }
+            assertNotNull("The interval editor must offer $label", position)
+            val index = position!!
+            choices.performItemClick(choices.adapter.getView(index, null, choices), index,
+                choices.adapter.getItemId(index))
+            await { intervalButton(activity).text.contains(label) }
+            assertEquals(initial.copy(task = initial.task.copy(intervalMinutes = 0)), repository.get(id))
+            assertTrue(activity.findViewById<TextView>(R.id.modeText).text.contains(label))
+            intervalButton(activity).performClick()
+            dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals(index, dialog.listView.checkedItemPosition)
+        } finally {
+            dialog?.dismiss()
+            controller.pause().stop().destroy()
+        }
+        val listController = Robolectric.buildActivity(SyncActivity::class.java).create().start()
+        try {
+            val activity = listController.get()
+            activity.supportFragmentManager.executePendingTransactions()
+            activity.findViewById<MaterialSwitch>(R.id.backgroundSwitch).showText = false
+            activity.findViewById<MaterialSwitch>(R.id.blockMobileTwoWaySwitch).showText = false
+            listController.resume()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(descendants(activity.findViewById(R.id.tasksContainer)).filterIsInstance<TextView>()
+                .any { it.id == R.id.modeText && it.text.contains(label) })
+        } finally {
+            listController.pause().stop().destroy()
+        }
+    }
+
+    @Test fun creatingManualOnlyTaskKeepsTheDefaultIntervalAndSavesManualSelection() {
+        SyncDavTestServer().use { dav ->
+            val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication()))
+            try {
+                val activity = controller.get()
+                val fragment = activity.supportFragmentManager.fragments.filterIsInstance<SyncTaskCreateFragment>().single()
+                for ((name, path) in listOf("leftPath" to dav.leftPath, "rightPath" to dav.rightPath)) {
+                    SyncTaskCreateFragment::class.java.getDeclaredField(name).apply { isAccessible = true }
+                        .set(fragment, path)
+                }
+                val spinner = activity.findViewById<Spinner>(R.id.intervalSpinner)
+                assertEquals("Every 15 minutes", spinner.selectedItem.toString())
+                val position = (0 until spinner.count)
+                    .firstOrNull { spinner.getItemAtPosition(it).toString() == "None (manual sync only)" }
+                assertNotNull(position)
+                spinner.setSelection(position!!)
+                activity.findViewById<EditText>(R.id.taskNameEdit).setText("New manual-only task")
+                activity.findViewById<View>(R.id.saveTaskButton).performClick()
+                await { SyncManager.records.value.any { it.task.name == "New manual-only task" } }
+                assertEquals(0, SyncManager.records.value.single { it.task.name == "New manual-only task" }
+                    .task.intervalMinutes)
+            } finally {
+                controller.pause().stop().destroy()
+            }
         }
     }
 

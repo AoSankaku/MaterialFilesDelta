@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SyncSchedulePolicyTest {
+    @Test fun manualOnlyTasksAreNeverDueEvenWithExplicitBackgroundConsent() {
+        val manual = listOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR).flatMap { status ->
+            listOf(0L, 100_000L).map { lastRun ->
+                record("manual-$status-$lastRun", interval = 0, status = status, lastRun = lastRun)
+                    .let { it.copy(task = it.task.copy(backgroundEnabledOverride = true)) }
+            }
+        }
+        assertEquals(listOf("automatic"), SyncSchedulePolicy.dueTasks(
+            manual + record("automatic"), Long.MAX_VALUE).map { it.task.id })
+        assertTrue(SyncSchedulePolicy.dueTasks(manual, Long.MAX_VALUE, backgroundEnabled = false).isEmpty())
+    }
+
     @Test fun interruptedExecutionWindowsDoNotStarveTasksThatNeverStarted() {
         val records = listOf(record("large", lastRun = 1_000), record("waiting"),
             record("oldest", lastRun = 100))

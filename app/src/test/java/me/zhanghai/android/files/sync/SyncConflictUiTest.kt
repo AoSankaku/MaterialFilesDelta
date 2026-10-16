@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
+import android.os.Bundle
 import android.text.Editable
 import android.text.Selection
 import android.text.Spannable
@@ -26,6 +27,7 @@ import androidx.appcompat.app.AlertDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.textfield.TextInputLayout
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.app.StartupRecovery
@@ -376,7 +378,7 @@ class SyncConflictUiTest {
                 assertTrue("Interval editing should remain available during $status", button.isEnabled)
                 button.performClick()
                 dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
-                assertEquals(8, dialog.listView.count)
+                assertEquals(10, dialog.listView.count)
                 assertEquals("The current interval should be selected", 1,
                     dialog.listView.checkedItemPosition)
 
@@ -524,6 +526,138 @@ class SyncConflictUiTest {
         assertNotNull("An existing task must expose its interval editor", button)
         return button!!
     }
+
+    @Test fun extendedIntervalPresetSaves72HoursInEnglish() {
+        assert72HourInterval("Every 72 hours", "72 hours")
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun extendedIntervalPresetSaves72HoursInJapanese() {
+        assert72HourInterval("72時間ごと", "72時間")
+    }
+
+    private fun assert72HourInterval(choice: String, summary: String) {
+        val id = saveTask("72-hour task")
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val activity = controller.get()
+            intervalButton(activity).performClick()
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            chooseInterval(dialog, choice)
+            await { intervalButton(activity).text.contains(summary) }
+            assertEquals(4320, taskRepository().get(id)!!.task.intervalMinutes)
+            assertTrue(activity.findViewById<TextView>(R.id.modeText).text.contains(summary))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun customIntervalEditorValidatesAndPreservesLiveProgressInEnglish() {
+        assertCustomIntervalEditor("Custom…", "Hours", "Minutes", "1 hour 7 minutes")
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun customIntervalEditorValidatesAndPreservesLiveProgressInJapanese() {
+        assertCustomIntervalEditor("カスタム…", "時間", "分", "1時間7分")
+    }
+
+    private fun assertCustomIntervalEditor(choice: String, hoursLabel: String, minutesLabel: String, summary: String) {
+        val id = saveTask("Custom-interval task")
+        val repository = taskRepository()
+        val initial = repository.get(id)!!.copy(status = SyncStatus.SCANNING, completed = 2, total = 10)
+        repository.update(initial)
+        SyncManager.refresh()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        var editor: AlertDialog? = null
+        try {
+            val activity = controller.get()
+            intervalButton(activity).performClick()
+            chooseInterval(org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog, choice)
+            editor = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            val root = editor.window!!.decorView
+            val hours = intervalInput(root, hoursLabel)
+            val minutes = intervalInput(root, minutesLabel)
+            hours.editText!!.setText("0")
+            minutes.editText!!.setText("14")
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertTrue("Invalid input must keep the editor open", editor.isShowing)
+            assertEquals(initial, repository.get(id))
+            assertTrue(listOfNotNull(hours.error, minutes.error).any { it.contains("15") })
+            hours.editText!!.setText("1")
+            minutes.editText!!.setText("90")
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertTrue(editor.isShowing)
+            assertFalse(minutes.error.isNullOrBlank())
+            assertEquals(initial, repository.get(id))
+
+            val progressed = initial.copy(completed = 3)
+            repository.update(progressed)
+            SyncManager.refresh()
+            hours.editText!!.setText("1")
+            minutes.editText!!.setText("7")
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            await { intervalButton(activity).text.contains(summary) }
+            assertEquals(progressed.copy(task = progressed.task.copy(intervalMinutes = 67)), repository.get(id))
+            assertFalse(editor.isShowing)
+
+            intervalButton(activity).performClick()
+            val choices = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals(choice, choices.listView.adapter.getItem(choices.listView.checkedItemPosition).toString())
+            chooseInterval(choices, choice)
+            editor = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            assertEquals("1", intervalInput(editor.window!!.decorView, hoursLabel).editText!!.text.toString())
+            assertEquals("7", intervalInput(editor.window!!.decorView, minutesLabel).editText!!.text.toString())
+            editor.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            assertEquals(67, repository.get(id)!!.task.intervalMinutes)
+        } finally {
+            editor?.dismiss()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test fun customIntervalCreationRestoresInputsAndSavesTheExactDuration() {
+        SyncDavTestServer().use { dav ->
+            val intent = SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication())
+            var controller = launchTaskActivity(intent)
+            try {
+                var activity = controller.get()
+                val fragment = activity.supportFragmentManager.fragments.filterIsInstance<SyncTaskCreateFragment>().single()
+                for ((name, path) in listOf("leftPath" to dav.leftPath, "rightPath" to dav.rightPath)) {
+                    SyncTaskCreateFragment::class.java.getDeclaredField(name).apply { isAccessible = true }.set(fragment, path)
+                }
+                val spinner = activity.findViewById<Spinner>(R.id.intervalSpinner)
+                val custom = (0 until spinner.count).firstOrNull { spinner.getItemAtPosition(it).toString() == "Custom…" }
+                assertNotNull("Creation must offer a custom interval", custom)
+                spinner.setSelection(custom!!)
+                shadowOf(Looper.getMainLooper()).idle()
+                intervalInput(activity.window.decorView, "Hours").editText!!.setText("1")
+                intervalInput(activity.window.decorView, "Minutes").editText!!.setText("30")
+                activity.findViewById<EditText>(R.id.taskNameEdit).setText("Custom creation")
+                val state = Bundle()
+                controller.saveInstanceState(state).pause().stop().destroy()
+                controller = launchTaskActivity(intent, state)
+                activity = controller.get()
+                assertEquals("1", intervalInput(activity.window.decorView, "Hours").editText!!.text.toString())
+                assertEquals("30", intervalInput(activity.window.decorView, "Minutes").editText!!.text.toString())
+                activity.findViewById<View>(R.id.saveTaskButton).performClick()
+                await { SyncManager.records.value.any { it.task.name == "Custom creation" } }
+                assertEquals(90, SyncManager.records.value.single { it.task.name == "Custom creation" }.task.intervalMinutes)
+            } finally {
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    private fun chooseInterval(dialog: AlertDialog, label: String) {
+        val list = dialog.listView
+        val position = (0 until list.count).firstOrNull { list.adapter.getItem(it).toString() == label }
+        assertNotNull("Missing interval choice: $label", position)
+        val index = position!!
+        list.performItemClick(list.adapter.getView(index, null, list), index, list.adapter.getItemId(index))
+    }
+
+    private fun intervalInput(root: View, label: String): TextInputLayout = descendants(root)
+        .filterIsInstance<TextInputLayout>().first { it.hint.toString() == label }
 
     @Test fun sameTaskIntentKeepsTheOpenRemoveConfirmation() {
         val id = saveTask("Task with open confirmation")
@@ -1384,8 +1518,8 @@ class SyncConflictUiTest {
     private fun taskRepository(): SyncRepository =
         (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
 
-    private fun launchTaskActivity(intent: Intent): ActivityController<SyncTaskActivity> {
-        val controller = Robolectric.buildActivity(SyncTaskActivity::class.java, intent).create().start()
+    private fun launchTaskActivity(intent: Intent, state: Bundle? = null): ActivityController<SyncTaskActivity> {
+        val controller = Robolectric.buildActivity(SyncTaskActivity::class.java, intent).create(state).start()
         val activity = controller.get()
         activity.supportFragmentManager.executePendingTransactions()
         activity.findViewById<MaterialSwitch>(R.id.logSwitch)?.showText = false

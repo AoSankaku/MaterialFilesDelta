@@ -6,6 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SyncSchedulePolicyTest {
+    @Test fun extendedIntervalsUseTheFullDurationWithoutOverflow() {
+        for (minutes in listOf(4320, 10080, Int.MAX_VALUE)) {
+            val task = record("custom", lastRun = 123, interval = minutes)
+            val dueAt = 123L + minutes * 60_000L
+            assertTrue(SyncSchedulePolicy.dueTasks(listOf(task), dueAt - 1).isEmpty())
+            assertEquals(listOf("custom"), SyncSchedulePolicy.dueTasks(listOf(task), dueAt).map { it.task.id })
+        }
+    }
     @Test fun manualOnlyTasksAreNeverDueEvenWithExplicitBackgroundConsent() {
         val manual = listOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR).flatMap { status ->
             listOf(0L, 100_000L).map { lastRun ->

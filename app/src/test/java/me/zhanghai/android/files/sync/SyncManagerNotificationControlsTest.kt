@@ -871,11 +871,11 @@ class SyncManagerNotificationControlsTest {
 
     @Test fun taskIntervalRejectsOutOfRangeValuesAndReturnsFalseForMissingTask() {
         val before = repository().get(task.id)!!
-        val invalidFailures = listOf(-1, 1, 14, 1441).map { interval ->
+        val invalidFailures = listOf(-1, 1, 14).map { interval ->
             runCatching { setTaskIntervalMinutesReflectively(task.id, interval) }.exceptionOrNull()
         }
 
-        assertTrue("Intervals outside 15..1440 minutes must be rejected: $invalidFailures",
+        assertTrue("Non-zero intervals below 15 minutes must be rejected: $invalidFailures",
             invalidFailures.all { it is IllegalArgumentException })
         assertEquals(before, repository().get(task.id))
         assertFalse(setTaskIntervalMinutesReflectively("missing-sync-task", 60))
@@ -918,6 +918,24 @@ class SyncManagerNotificationControlsTest {
             assertEquals(0, scheduledJobCount())
             assertTrue(SyncManager.setTaskIntervalMinutes(task.id, 30))
             assertEquals(1, scheduledJobCount())
+        }
+    }
+
+    @Test fun extendedIntervalsPersistWithoutReplacingProgressOrOtherTaskState() {
+        val initial = record().copy(status = SyncStatus.SCANNING, completed = 3, total = 8,
+            bytes = 120, totalBytes = 200, lastRunMillis = 12345,
+            pendingPlanFingerprint = "unchanged-approval")
+        updateRecord(initial)
+        for (minutes in listOf(4320, 1441, 10080, Int.MAX_VALUE, 0, 15)) {
+            assertTrue(SyncManager.setTaskIntervalMinutes(task.id, minutes))
+            assertEquals(initial.copy(task = initial.task.copy(intervalMinutes = minutes)), record())
+            val reopened = SyncRepository(application)
+            try {
+                assertEquals(minutes, reopened.get(task.id)!!.task.intervalMinutes)
+            } finally {
+                val field = SyncRepository::class.java.getDeclaredField("database").apply { isAccessible = true }
+                (field.get(reopened) as SQLiteDatabase).close()
+            }
         }
     }
 

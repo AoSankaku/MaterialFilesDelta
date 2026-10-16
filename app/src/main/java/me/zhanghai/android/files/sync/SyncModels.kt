@@ -96,6 +96,12 @@ data class SyncResolution(
     val mirrorSide: SyncSide? = null
 )
 
+/** A reusable per-conflict draft bound to the exact subtree state it was chosen for. */
+data class SyncRememberedChoice(
+    val side: SyncSide,
+    val scopeFingerprint: String
+)
+
 data class SyncSettings(
     val backgroundEnabled: Boolean = false,
     val blockMobileTwoWay: Boolean = true
@@ -118,7 +124,9 @@ data class SyncRecord(
     val pendingResolution: SyncResolution? = null,
     val scanProgress: SyncScanProgress? = null,
     /** Estimate for the current scan/transfer phase, sampled from a monotonic clock. */
-    val estimatedRemainingMillis: Long? = null
+    val estimatedRemainingMillis: Long? = null,
+    /** Per-root choices shown as drafts only when their captured conflict scopes still match. */
+    val rememberedChoices: Map<String, SyncRememberedChoice> = emptyMap()
 )
 
 data class SyncLog(

@@ -21,10 +21,16 @@ internal data class SyncProgressPresentation(
         fun from(context: Context, record: SyncRecord): SyncProgressPresentation {
             val progress = fromProgress(context, record)
             return progress.copy(
-                details = if (record.status == SyncStatus.SYNCING) {
-                    listOfNotNull(progress.details, context.getString(R.string.sync_eta_final_check_follows))
-                        .joinToString("\n")
-                } else progress.details,
+                details = when {
+                    record.status == SyncStatus.SYNCING ->
+                        listOfNotNull(progress.details, context.getString(R.string.sync_eta_final_check_follows))
+                            .joinToString("\n")
+                    record.status == SyncStatus.SCANNING && record.detail == "checking_resolution" &&
+                        record.scanProgress?.finalCheck != true ->
+                        listOfNotNull(progress.details, context.getString(R.string.sync_checking_resolution))
+                            .joinToString("\n")
+                    else -> progress.details
+                },
                 remainingText = remainingText(context, record)
             )
         }

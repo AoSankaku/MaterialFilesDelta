@@ -568,6 +568,12 @@ internal class SyncRepository(context: Context) {
         put("detail", record.detail); put("deletes", JSONArray(record.pendingDeletes))
         put("fingerprint", record.pendingPlanFingerprint); put("initialized", record.initialized)
         put("conflicts", JSONArray(record.conflicts))
+        if (record.rememberedChoices.isNotEmpty()) put("rememberedChoices", JSONObject().apply {
+            for ((path, choice) in record.rememberedChoices.toSortedMap()) put(path, JSONObject().apply {
+                put("side", choice.side.name)
+                put("scopeFingerprint", choice.scopeFingerprint)
+            })
+        })
         record.estimatedRemainingMillis?.let { put("estimatedRemainingMillis", it) }
         record.pendingResolution?.let { put("pendingResolution", encodeResolution(it)) }
         record.scanProgress?.let { progress ->
@@ -605,7 +611,24 @@ internal class SyncRepository(context: Context) {
                     runCatching { decodeScanProgress(value) }.getOrNull()
                 },
                 estimatedRemainingMillis = if (it.isNull("estimatedRemainingMillis")) null else
-                    runCatching { it.getLong("estimatedRemainingMillis").takeIf { value -> value >= 0 } }.getOrNull())
+                    runCatching { it.getLong("estimatedRemainingMillis").takeIf { value -> value >= 0 } }.getOrNull(),
+                rememberedChoices = decodeRememberedChoices(it.optJSONObject("rememberedChoices")))
+        }
+    }
+
+    private fun decodeRememberedChoices(json: JSONObject?): Map<String, SyncRememberedChoice> {
+        if (json == null) return emptyMap()
+        return buildMap {
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val path = keys.next()
+                if (runCatching { SyncPlanner.validateRelativePath(path) }.isFailure) continue
+                val choice = json.optJSONObject(path) ?: continue
+                val side = runCatching { SyncSide.valueOf(choice.getString("side")) }.getOrNull() ?: continue
+                val fingerprint = choice.optString("scopeFingerprint")
+                    .takeIf(REMEMBERED_CHOICE_FINGERPRINT_PATTERN::matches) ?: continue
+                put(path, SyncRememberedChoice(side, fingerprint))
+            }
         }
     }
 
@@ -762,6 +785,7 @@ internal class SyncRepository(context: Context) {
         const val MAX_LOG_EVENT_BYTES = 64
         const val MAX_LOG_PATH_BYTES = 1024
         const val MAX_LOG_DETAILS_BYTES = 1536
+        val REMEMBERED_CHOICE_FINGERPRINT_PATTERN = Regex("[0-9a-f]{64}")
         const val CACHE_SAVE_CANCELLATION_INTERVAL_MASK = 0x7F
         const val OPTION_BACKGROUND = "background"
         const val OPTION_BLOCK_MOBILE_TWO_WAY = "block_mobile_two_way"

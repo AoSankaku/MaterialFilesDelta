@@ -52,14 +52,24 @@ internal class SyncConflictViewModel : ViewModel() {
         changed()
         viewModelScope.launch {
             try {
-                val loadedPresentation = withContext(Dispatchers.IO) {
-                    SyncManager.comparison(id)?.let(::SyncComparisonPresentation)
+                val loadedState = withContext(Dispatchers.IO) {
+                    val comparison = SyncManager.comparison(id) ?: return@withContext null
+                    val record = SyncManager.records.value.firstOrNull { it.task.id == id }
+                    val pending = record?.pendingResolution
+                    val pendingPreview = pending?.let {
+                        runCatching { SyncManager.prepareResolution(id, it) }.getOrNull()
+                    }
+                    val initial = pending?.takeIf {
+                        pendingPreview?.fingerprint != null &&
+                            pendingPreview.fingerprint == record?.pendingPlanFingerprint
+                    } ?: SyncManager.restoredResolution(id, comparison)
+                    SyncComparisonPresentation(comparison) to initial
                 }
                 val record = SyncManager.records.value.firstOrNull { it.task.id == id }
                 task = record?.task
-                presentation = loadedPresentation
-                selection = loadedPresentation?.let {
-                    SyncResolutionSelection(it.comparison, record?.pendingResolution)
+                presentation = loadedState?.first
+                selection = loadedState?.let { (loadedPresentation, initial) ->
+                    SyncResolutionSelection(loadedPresentation.comparison, initial)
                 }
                 expandedFolders.clear()
                 failed = false

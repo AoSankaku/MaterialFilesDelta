@@ -301,7 +301,36 @@ class SyncRepositoryTest {
         repository = SyncRepository(RuntimeEnvironment.getApplication())
         val restored = repository.get(task.id)!!
         assertNull(restored.pendingResolution)
+        assertTrue(restored.rememberedChoices.isEmpty())
         assertEquals(listOf("both.txt"), restored.conflicts)
+    }
+
+    @Test fun malformedRememberedChoicesDoNotLoseTheTaskOrGrantApproval() {
+        repository.insert(SyncRecord(task, status = SyncStatus.CONFLICT, conflicts = listOf("both.txt")))
+        repository.close()
+        val databaseFile = File(RuntimeEnvironment.getApplication().noBackupFilesDir, "folder-sync.db")
+        SQLiteDatabase.openDatabase(databaseFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { database ->
+            val state = database.rawQuery("SELECT state FROM tasks WHERE id=?", arrayOf(task.id)).use {
+                assertTrue(it.moveToFirst())
+                JSONObject(it.getString(0))
+            }
+            state.put("rememberedChoices", JSONObject().apply {
+                put("both.txt", JSONObject().put("side", "LEFT").put("scopeFingerprint", "a".repeat(64)))
+                put("invalid-side", JSONObject().put("side", "OTHER").put("scopeFingerprint", "b".repeat(64)))
+                put("invalid-digest", JSONObject().put("side", "RIGHT").put("scopeFingerprint", "bad"))
+                put("../escape", JSONObject().put("side", "LEFT").put("scopeFingerprint", "c".repeat(64)))
+                put("invalid-value", "bad")
+            })
+            database.execSQL("UPDATE tasks SET state=? WHERE id=?", arrayOf(state.toString(), task.id))
+        }
+        repository = SyncRepository(RuntimeEnvironment.getApplication())
+        val restored = repository.get(task.id)!!
+        assertEquals(SyncStatus.CONFLICT, restored.status)
+        assertEquals(listOf("both.txt"), restored.conflicts)
+        assertEquals(mapOf("both.txt" to SyncRememberedChoice(SyncSide.LEFT, "a".repeat(64))),
+            restored.rememberedChoices)
+        assertNull(restored.pendingResolution)
+        assertNull(restored.pendingPlanFingerprint)
     }
 
     @Test fun checkpointsReplaceOnlyChangedHistoryAndPersistDeletion() {

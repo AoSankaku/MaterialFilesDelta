@@ -8,6 +8,7 @@
     <string name="sync_eta_collecting">%1$s time left: calculating total work…</string>
     <string name="sync_eta_finished">%1$s complete</string>
     <string name="sync_eta_final_check_follows">A final folder check follows the transfer.</string>
+    <string name="sync_checking_resolution">Checking for changes before applying your choices. Counts show this verification pass.</string>
     <string name="sync_eta_finishing">finishing shortly</string>
     <string name="sync_eta_under_minute">about a minute or less</string>
     <plurals name="sync_eta_minutes">

@@ -78,17 +78,17 @@ internal class SyncDigestCache(
     private val excludedPaths = excludedPaths.toSet()
     private val files = TreeMap<String, SyncCachedDigest>().apply {
         initialState?.takeIf { it.rootUri == rootUri }?.files
-            ?.filter { (path, cached) -> cached.isValid() && isReusable(path, cached.strongEntityTag) }
+            ?.filter { (_, cached) -> cached.isValid() }
             ?.let { putAll(it) }
     }
 
     fun find(relativePath: String, attributes: BasicFileAttributes): String? {
         val modifiedTime = attributes.lastModifiedTime()
         val strongEntityTag = attributes.strongEntityTag?.rawValue
-        if (!isReusable(relativePath, strongEntityTag)) {
-            files.remove(relativePath)
-            return null
-        }
+        // A stricter review pass may need to rehash this file even though its digest remains a
+        // valid seed for a later ordinary scan. Keep it unless the file's own metadata proves it
+        // stale; policy alone must not discard useful cache state.
+        if (!isReusableForCurrentRun(relativePath, strongEntityTag)) return null
         if (modifiedTime.toMillis() <= 0 && strongEntityTag == null) {
             files.remove(relativePath)
             return null
@@ -106,7 +106,7 @@ internal class SyncDigestCache(
 
     fun remember(relativePath: String, attributes: BasicFileAttributes, digest: String): Boolean {
         val cached = SyncCachedDigest.create(attributes, digest)
-        if (cached == null || !isReusable(relativePath, cached.strongEntityTag)) {
+        if (cached == null) {
             files.remove(relativePath)
             return false
         }
@@ -135,7 +135,7 @@ internal class SyncDigestCache(
 
     fun snapshot(): SyncDigestCacheState = SyncDigestCacheState(rootUri, files.toMap())
 
-    private fun isReusable(relativePath: String, strongEntityTag: String?): Boolean =
+    private fun isReusableForCurrentRun(relativePath: String, strongEntityTag: String?): Boolean =
         (!requireStrongEntityTag || strongEntityTag != null) &&
             excludedPaths.none { relativePath == it || relativePath.startsWith("$it/") }
 }

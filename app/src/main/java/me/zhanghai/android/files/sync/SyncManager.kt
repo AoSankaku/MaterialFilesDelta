@@ -568,7 +568,8 @@ object SyncManager {
         mutateLocked(id) { it.copy(status = if (running) SyncStatus.SYNCING else SyncStatus.PAUSED,
             detail = if (running) "recovering" else if (resolved) "recovery_resolved" else "recovery_required",
             pendingDeletes = emptyList(), pendingPlanFingerprint = null, pendingResolution = null,
-            conflicts = emptyList(), scanProgress = null, estimatedRemainingMillis = null) }
+            conflicts = emptyList(), scanProgress = null, estimatedRemainingMillis = null,
+            rememberedChoices = emptyMap()) }
         SyncNotifications.clearAttention(application, id)
         SyncNotifications.clearPaused(application, id)
     }
@@ -576,7 +577,7 @@ object SyncManager {
     private fun restoreRecoveryStateLocked() {
         repository.list().filter { repository.hasRecoveryJournals(it.task.id) }.forEach {
             repository.update(it.copy(status = SyncStatus.PAUSED, detail = "recovery_required",
-                estimatedRemainingMillis = null))
+                estimatedRemainingMillis = null, rememberedChoices = emptyMap()))
         }
     }
     /** Returns the captured snapshots for a paused conflict, loading them only when requested. */
@@ -602,6 +603,21 @@ object SyncManager {
             resolution, comparison.identity)
     }
 
+    /** Returns only still-matching per-root drafts for the current persisted conflict. */
+    internal fun restoredResolution(id: String, comparison: SyncComparison): SyncResolution? =
+        synchronized(lock) {
+            val record = repository.get(id) ?: return@synchronized null
+            if (record.status != SyncStatus.CONFLICT || record.detail == "recovery_required" ||
+                repository.hasRecoveryJournals(id)
+            ) return@synchronized null
+            val currentComparison = repository.comparison(id) ?: return@synchronized null
+            if (currentComparison != comparison) return@synchronized null
+            val choices = SyncResolutionMemory.restore(record.task.mode, currentComparison,
+                record.rememberedChoices)
+            if (choices.isEmpty()) return@synchronized null
+            SyncResolution(currentComparison.originalPlanFingerprint, choices)
+        }
+
     /** Atomically records a one-time resolution approval only while the reviewed conflict is current. */
     fun approveResolution(id: String, resolution: SyncResolution, planFingerprint: String): Boolean =
         synchronized(lock) {
@@ -614,7 +630,8 @@ object SyncManager {
                 comparison.baseline, resolution, comparison.identity)
             if (preview.fingerprint != planFingerprint) return@synchronized false
             mutateLocked(id) { it.copy(pendingResolution = resolution,
-                pendingPlanFingerprint = preview.fingerprint) }
+                pendingPlanFingerprint = preview.fingerprint,
+                rememberedChoices = SyncResolutionMemory.capture(it.task.mode, comparison, resolution)) }
             true
         }
 
@@ -742,7 +759,7 @@ object SyncManager {
             SyncNotifications.clearAttention(application, id)
             SyncNotifications.clearPaused(application, id)
             mutateLocked(id) { it.copy(status = SyncStatus.SCANNING, completed = 0, total = 0,
-                bytes = 0, totalBytes = 0, detail = "",
+                bytes = 0, totalBytes = 0, detail = if (resolution != null) "checking_resolution" else "",
                 scanProgress = null,
                 estimatedRemainingMillis = null,
                 conflicts = emptyList(), pendingResolution = null, pendingPlanFingerprint = null) }
@@ -963,7 +980,14 @@ object SyncManager {
                             .map { op -> "${op.side.name}: ${op.relativePath}" } else emptyList(),
                     pendingPlanFingerprint = if (result.status == SyncStatus.DELETION_REVIEW ||
                         result.status == SyncStatus.CONFLICT) result.plan.fingerprint else null,
-                    conflicts = result.plan.conflicts, pendingResolution = null) }
+                    conflicts = result.plan.conflicts, pendingResolution = null,
+                    rememberedChoices = when {
+                        recoveryRequired -> emptyMap()
+                        !networkDeferred && result.status == SyncStatus.CONFLICT && result.comparison != null ->
+                            SyncResolutionMemory.prune(it.task.mode, result.comparison, it.rememberedChoices)
+                        !networkDeferred && result.status == SyncStatus.COMPLETE -> emptyMap()
+                        else -> it.rememberedChoices
+                    }) }
             }
             notifyRunAttention(run)
         } catch (_: InterruptedIOException) {
@@ -981,7 +1005,8 @@ object SyncManager {
                     SyncStatus.IDLE else SyncStatus.PAUSED, detail = if (recoveryRequired) "recovery_required"
                     else if (networkDeferred) "mobile_data" else "interrupted",
                     estimatedRemainingMillis = null,
-                    lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis) }
+                    lastRunMillis = if (networkDeferred) 0 else it.lastRunMillis,
+                    rememberedChoices = if (recoveryRequired) emptyMap() else it.rememberedChoices) }
             }
             if (recoveryRequired) notifyRunAttention(run)
         } catch (exception: Exception) {
@@ -1002,7 +1027,8 @@ object SyncManager {
                 } else SyncStatus.ERROR,
                     estimatedRemainingMillis = null,
                     detail = if (recoveryRequired) "recovery_required"
-                        else run.failure?.taskErrorDetail ?: "io_error") }
+                        else run.failure?.taskErrorDetail ?: "io_error",
+                    rememberedChoices = if (recoveryRequired) emptyMap() else it.rememberedChoices) }
             }
             notifyRunAttention(run)
         } finally {

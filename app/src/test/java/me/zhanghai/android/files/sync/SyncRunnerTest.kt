@@ -247,7 +247,10 @@ class SyncRunnerTest {
             assertNotEquals(comparison.originalPlanFingerprint, result.comparison?.originalPlanFingerprint)
             assertEquals("edit", left.readText())
             assertEquals("right", right.readText())
-            assertTrue(callbacks.cacheStates.values.all { it.files.isEmpty() })
+            // Keep the freshly verified digest for a later ordinary run, while the changed
+            // contents above must still reject this approval despite matching old metadata.
+            assertEquals(entry("edit").digest,
+                callbacks.cacheStates.getValue(SyncSide.LEFT).files.getValue("shared.txt").digest)
         } finally {
             fixture.close()
         }

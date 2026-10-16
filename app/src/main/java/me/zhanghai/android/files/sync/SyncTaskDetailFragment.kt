@@ -23,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
@@ -40,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.databinding.SyncIntervalInputBinding
 import me.zhanghai.android.files.databinding.SyncTaskDetailFragmentBinding
 import me.zhanghai.android.files.filelist.toUserFriendlyString
 import me.zhanghai.android.files.util.showToast
@@ -297,17 +299,48 @@ class SyncTaskDetailFragment : Fragment() {
 
     private fun showIntervalChoices() {
         val task = record?.task ?: return
-        val selected = INTERVAL_MINUTES.indexOf(task.intervalMinutes).coerceAtLeast(0)
+        val selected = SyncIntervals.selectedPosition(task.intervalMinutes)
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.sync_interval_title)
             .setSingleChoiceItems(R.array.sync_interval_entries, selected) { dialog, which ->
                 dialog.dismiss()
-                if (!SyncManager.setTaskIntervalMinutes(taskId, INTERVAL_MINUTES[which])) {
+                if (which == SyncIntervals.CUSTOM_INDEX) {
+                    showCustomIntervalDialog(task.intervalMinutes)
+                    return@setSingleChoiceItems
+                }
+                val minutes = SyncIntervals.PRESETS.getOrNull(which) ?: return@setSingleChoiceItems
+                if (!SyncManager.setTaskIntervalMinutes(taskId, minutes)) {
                     showToast(R.string.sync_task_setting_save_failed)
                 }
             }
             .setNegativeButton(android.R.string.cancel, null)
             .showWithLifecycle(viewLifecycleOwner)
+    }
+
+    private fun showCustomIntervalDialog(currentMinutes: Int) {
+        val inputBinding = SyncIntervalInputBinding.inflate(layoutInflater)
+        val intervalInput = SyncIntervalInputViews(inputBinding)
+        intervalInput.setMinutes(if (currentMinutes == 0) 15 else currentMinutes)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sync_interval_custom_title)
+            .setView(inputBinding.root)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                when (val input = intervalInput.parse()) {
+                    is SyncIntervalInput.Valid -> {
+                        if (!SyncManager.setTaskIntervalMinutes(taskId, input.minutes)) {
+                            showToast(R.string.sync_task_setting_save_failed)
+                        }
+                        dialog.dismiss()
+                    }
+                    is SyncIntervalInput.Error -> intervalInput.showError(input)
+                }
+            }
+        }
+        dialog.showWithLifecycle(viewLifecycleOwner)
     }
 
     private fun showBackgroundOverrideChoices() {
@@ -740,20 +773,9 @@ class SyncTaskDetailFragment : Fragment() {
         Paths.get(URI(uriString)).toUserFriendlyString()
     }.getOrElse { getString(R.string.sync_folder_unavailable) }
 
-    private fun intervalLabel(minutes: Int): String = when (minutes) {
-        0 -> getString(R.string.sync_interval_none)
-        15 -> getString(R.string.sync_interval_15_minutes)
-        30 -> getString(R.string.sync_interval_30_minutes)
-        60 -> getString(R.string.sync_interval_1_hour)
-        120 -> getString(R.string.sync_interval_2_hours)
-        360 -> getString(R.string.sync_interval_6_hours)
-        720 -> getString(R.string.sync_interval_12_hours)
-        1440 -> getString(R.string.sync_interval_24_hours)
-        else -> getString(R.string.sync_interval_15_minutes)
-    }
+    private fun intervalLabel(minutes: Int): String = SyncIntervals.label(requireContext(), minutes)
 
     companion object {
-        private val INTERVAL_MINUTES = listOf(15, 30, 60, 120, 360, 720, 1440, 0)
         private const val MAX_LOG_COPY_CHARACTERS = 100_000
         private const val ARG_TASK_ID = "sync.taskId"
         private const val STATE_HAS_PENDING_BACKGROUND_OVERRIDE = "sync.pendingBackgroundOverrideSet"

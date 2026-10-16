@@ -118,6 +118,13 @@
             android:minHeight="48dp"
             android:entries="@array/sync_interval_entries" />
 
+        <include
+            android:id="@+id/intervalInputContainer"
+            layout="@layout/sync_interval_input"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+
         <com.google.android.material.materialswitch.MaterialSwitch
             android:id="@+id/logSwitch"
             android:layout_width="match_parent"

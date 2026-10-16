@@ -43,7 +43,9 @@
         <item>6時間ごと</item>
         <item>12時間ごと</item>
         <item>24時間ごと</item>
+        <item>@string/sync_interval_72_hours_choice</item>
         <item>@string/sync_interval_none</item>
+        <item>@string/sync_interval_custom</item>
     </string-array>
     <string name="sync_logging_title">同期ログを保存</string>
     <string name="sync_logging_help">詳細な同期イベントを端末に30日間保存します（1タスク500件、全体2000件）。1回の実行でパス付きの操作詳細は最大100件です。ログはいつでも消去できます。</string>
@@ -315,6 +317,23 @@
     <string name="sync_interval_6_hours">6時間</string>
     <string name="sync_interval_12_hours">12時間</string>
     <string name="sync_interval_24_hours">24時間</string>
+    <string name="sync_interval_72_hours">72時間</string>
+    <string name="sync_interval_72_hours_choice">72時間ごと</string>
+    <string name="sync_interval_custom">カスタム…</string>
+    <string name="sync_interval_custom_title">確認間隔を設定</string>
+    <string name="sync_interval_hours_hint">時間</string>
+    <string name="sync_interval_minutes_hint">分</string>
+    <string name="sync_interval_duration_separator"></string>
+    <string name="sync_interval_error_invalid_number">整数を入力してください。</string>
+    <string name="sync_interval_error_minutes_range">分は0から59で入力してください。</string>
+    <string name="sync_interval_error_too_short">確認間隔は最短15分です。</string>
+    <string name="sync_interval_error_too_large">確認間隔が大きすぎます。</string>
+    <plurals name="sync_interval_hours">
+        <item quantity="other">%1$d時間</item>
+    </plurals>
+    <plurals name="sync_interval_minutes">
+        <item quantity="other">%1$d分</item>
+    </plurals>
     <string name="sync_interrupted_help">同期は完了前に停止しました。再試行する前に、両方のフォルダーと途中まで完了した転送を確認してください。</string>
     <string name="sync_recovery_help">転送中のファイルを保護するため、同期を一時停止しました。復旧画面で元のファイル、一時ステージ、退避コピーを比較してから、復元・続行・整理を選んでください。</string>
     <string name="sync_plan_changed_help">同期中にフォルダーの内容が変わったため、一時停止しました。両方のフォルダーと途中まで反映された変更を確認し、手動で解決してから再試行してください。削除が必要な場合は、新しい削除一覧を確認して承認してください。</string>

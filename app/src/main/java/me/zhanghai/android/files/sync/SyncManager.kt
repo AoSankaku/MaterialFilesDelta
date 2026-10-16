@@ -168,7 +168,7 @@ object SyncManager {
         name: String, left: Path, right: Path, mode: SyncMode,
         intervalMinutes: Int = 15, logEnabled: Boolean = true
     ) {
-        require(intervalMinutes == 0 || intervalMinutes in 15..1440)
+        require(SyncIntervals.isValid(intervalMinutes))
         SyncRunner.validateRoots(left, right)
         synchronized(lock) {
             val leftUri = left.toAbsolutePath().normalize().toUri().toString()
@@ -224,7 +224,7 @@ object SyncManager {
     }
 
     fun setTaskIntervalMinutes(id: String, minutes: Int): Boolean = synchronized(lock) {
-        require(minutes == 0 || minutes in 15..1440)
+        require(SyncIntervals.isValid(minutes))
         val record = currentRecordLocked(id) ?: return@synchronized false
         if (record.task.intervalMinutes == minutes) return@synchronized true
         // Keep accepted runs intact and update the latest record rather than a UI snapshot.

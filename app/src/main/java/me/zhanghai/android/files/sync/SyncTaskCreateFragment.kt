@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -32,6 +33,7 @@ import me.zhanghai.android.files.util.viewModels
 class SyncTaskCreateFragment : Fragment() {
     private val saveViewModel by viewModels { { SyncTaskSaveViewModel() } }
     private lateinit var binding: SyncTaskCreateFragmentBinding
+    private lateinit var intervalInputViews: SyncIntervalInputViews
     private var leftPath: Path? = null
     private var rightPath: Path? = null
     private var pendingFolderSide: SyncSide? = null
@@ -55,6 +57,13 @@ class SyncTaskCreateFragment : Fragment() {
         outState.putString(STATE_LEFT_URI, leftPath?.toUri()?.toString())
         outState.putString(STATE_RIGHT_URI, rightPath?.toUri()?.toString())
         outState.putString(STATE_FOLDER_SIDE, pendingFolderSide?.name)
+        if (::binding.isInitialized) {
+            outState.putInt(STATE_INTERVAL_POSITION, binding.intervalSpinner.selectedItemPosition)
+            outState.putString(STATE_INTERVAL_HOURS,
+                binding.intervalInputContainer.intervalHoursEdit.text?.toString())
+            outState.putString(STATE_INTERVAL_MINUTES,
+                binding.intervalInputContainer.intervalMinutesEdit.text?.toString())
+        }
     }
 
     override fun onCreateView(
@@ -70,12 +79,24 @@ class SyncTaskCreateFragment : Fragment() {
         binding.rightPathButton.setOnClickListener { chooseFolder(SyncSide.RIGHT) }
         binding.cancelFormButton.setOnClickListener { requireActivity().finish() }
         binding.saveTaskButton.setOnClickListener { saveTask() }
+        intervalInputViews = SyncIntervalInputViews(binding.intervalInputContainer)
+        binding.intervalSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: AdapterView<*>?, view: View?, position: Int, id: Long
+            ) {
+                intervalInputViews.clearErrors()
+                updateIntervalInputVisibility()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
         binding.modeGroup.setOnCheckedChangeListener { _, checkedId ->
             binding.modeHelpText.setText(
                 if (checkedId == R.id.twoWayRadio) R.string.sync_mode_two_way_help
                 else R.string.sync_mode_one_way_help
             )
         }
+        updateIntervalInputVisibility()
         renderSelectedFolders()
         renderSaveState(saveViewModel.state.value)
 
@@ -84,6 +105,22 @@ class SyncTaskCreateFragment : Fragment() {
                 saveViewModel.state.collect(::renderSaveState)
             }
         }
+    }
+
+    override fun onViewStateRestored(savedInstanceState: Bundle?) {
+        super.onViewStateRestored(savedInstanceState)
+        savedInstanceState ?: return
+        val position = savedInstanceState.getInt(STATE_INTERVAL_POSITION, -1)
+        if (position in SyncIntervals.PRESETS.indices.plus(SyncIntervals.CUSTOM_INDEX)) {
+            binding.intervalSpinner.setSelection(position)
+        }
+        savedInstanceState.getString(STATE_INTERVAL_HOURS)?.let {
+            binding.intervalInputContainer.intervalHoursEdit.setText(it)
+        }
+        savedInstanceState.getString(STATE_INTERVAL_MINUTES)?.let {
+            binding.intervalInputContainer.intervalMinutesEdit.setText(it)
+        }
+        updateIntervalInputVisibility()
     }
 
     private fun chooseFolder(side: SyncSide) {
@@ -134,9 +171,26 @@ class SyncTaskCreateFragment : Fragment() {
             getString(R.string.sync_default_task_name, left.name, right.name)
         }
         val mode = if (binding.twoWayRadio.isChecked) SyncMode.TWO_WAY else SyncMode.ONE_WAY
-        val interval = INTERVAL_MINUTES[binding.intervalSpinner.selectedItemPosition
-            .coerceIn(INTERVAL_MINUTES.indices)]
+        val selectedPosition = binding.intervalSpinner.selectedItemPosition
+        val interval = if (selectedPosition == SyncIntervals.CUSTOM_INDEX) {
+            when (val input = intervalInputViews.parse()) {
+                is SyncIntervalInput.Valid -> input.minutes
+                is SyncIntervalInput.Error -> {
+                    intervalInputViews.showError(input)
+                    return
+                }
+            }
+        } else {
+            SyncIntervals.PRESETS.getOrNull(selectedPosition) ?: 15
+        }
         saveViewModel.save(name, left, right, mode, interval, binding.logSwitch.isChecked)
+    }
+
+    private fun updateIntervalInputVisibility() {
+        if (!::intervalInputViews.isInitialized) return
+        val isCustom = binding.intervalSpinner.selectedItemPosition == SyncIntervals.CUSTOM_INDEX
+        intervalInputViews.setVisible(isCustom)
+        intervalInputViews.setEnabled(isCustom && !isSaving)
     }
 
     private fun renderSaveState(state: SyncTaskSaveViewModel.State) {
@@ -150,6 +204,7 @@ class SyncTaskCreateFragment : Fragment() {
         binding.oneWayRadio.isEnabled = !isSaving
         binding.twoWayRadio.isEnabled = !isSaving
         binding.intervalSpinner.isEnabled = !isSaving
+        updateIntervalInputVisibility()
         binding.logSwitch.isEnabled = !isSaving
         when (state) {
             SyncTaskSaveViewModel.State.Saved -> {
@@ -171,6 +226,8 @@ class SyncTaskCreateFragment : Fragment() {
         private const val STATE_LEFT_URI = "sync.leftUri"
         private const val STATE_RIGHT_URI = "sync.rightUri"
         private const val STATE_FOLDER_SIDE = "sync.pendingFolderSide"
-        private val INTERVAL_MINUTES = listOf(15, 30, 60, 120, 360, 720, 1440, 0)
+        private const val STATE_INTERVAL_POSITION = "sync.intervalPosition"
+        private const val STATE_INTERVAL_HOURS = "sync.intervalHours"
+        private const val STATE_INTERVAL_MINUTES = "sync.intervalMinutes"
     }
 }

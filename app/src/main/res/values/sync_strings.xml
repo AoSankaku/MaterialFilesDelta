@@ -43,7 +43,9 @@
         <item>Every 6 hours</item>
         <item>Every 12 hours</item>
         <item>Every 24 hours</item>
+        <item>@string/sync_interval_72_hours_choice</item>
         <item>@string/sync_interval_none</item>
+        <item>@string/sync_interval_custom</item>
     </string-array>
     <string name="sync_logging_title">Keep a sync log</string>
     <string name="sync_logging_help">Detailed sync events are stored on this device for up to 30 days (500 entries per task, 2000 total). At most 100 file operations per run include path details. You can clear the log at any time.</string>
@@ -315,6 +317,25 @@
     <string name="sync_interval_6_hours">6 hours</string>
     <string name="sync_interval_12_hours">12 hours</string>
     <string name="sync_interval_24_hours">24 hours</string>
+    <string name="sync_interval_72_hours">72 hours</string>
+    <string name="sync_interval_72_hours_choice">Every 72 hours</string>
+    <string name="sync_interval_custom">Custom…</string>
+    <string name="sync_interval_custom_title">Custom check interval</string>
+    <string name="sync_interval_hours_hint">Hours</string>
+    <string name="sync_interval_minutes_hint">Minutes</string>
+    <string name="sync_interval_duration_separator">" "</string>
+    <string name="sync_interval_error_invalid_number">Enter a whole number.</string>
+    <string name="sync_interval_error_minutes_range">Enter between 0 and 59 minutes.</string>
+    <string name="sync_interval_error_too_short">The shortest check interval is 15 minutes.</string>
+    <string name="sync_interval_error_too_large">This check interval is too large.</string>
+    <plurals name="sync_interval_hours">
+        <item quantity="one">%1$d hour</item>
+        <item quantity="other">%1$d hours</item>
+    </plurals>
+    <plurals name="sync_interval_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
     <string name="sync_interrupted_help">Sync stopped before it finished. Check both folders and any partially completed transfers before retrying.</string>
     <string name="sync_recovery_help">Sync paused to protect files after an interrupted transfer. Review the original, temporary stage, and saved backup in the recovery screen. Compare their versions before restoring, continuing, or cleaning them up.</string>
     <string name="sync_plan_changed_help">Folder contents changed while sync was running, so it paused before continuing. Review both folders and any partial changes, resolve them manually, then retry. If files would be deleted, review the new deletion list before approving.</string>

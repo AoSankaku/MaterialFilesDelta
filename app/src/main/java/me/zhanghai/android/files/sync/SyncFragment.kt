@@ -319,17 +319,7 @@ class SyncFragment : Fragment() {
         Paths.get(URI(uriString)).toUserFriendlyString()
     }.getOrElse { getString(R.string.sync_folder_unavailable) }
 
-    private fun intervalLabel(minutes: Int): String = when (minutes) {
-        0 -> getString(R.string.sync_interval_none)
-        15 -> getString(R.string.sync_interval_15_minutes)
-        30 -> getString(R.string.sync_interval_30_minutes)
-        60 -> getString(R.string.sync_interval_1_hour)
-        120 -> getString(R.string.sync_interval_2_hours)
-        360 -> getString(R.string.sync_interval_6_hours)
-        720 -> getString(R.string.sync_interval_12_hours)
-        1440 -> getString(R.string.sync_interval_24_hours)
-        else -> getString(R.string.sync_interval_15_minutes)
-    }
+    private fun intervalLabel(minutes: Int): String = SyncIntervals.label(requireContext(), minutes)
 
     private fun onBackgroundSettingChanged(enabled: Boolean) {
         if (!enabled) {

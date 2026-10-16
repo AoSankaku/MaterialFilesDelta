@@ -477,6 +477,10 @@ class SyncConflictUiTest {
             dialog?.dismiss()
             controller.pause().stop().destroy()
         }
+        assertTaskListIntervalLabel(label)
+    }
+
+    private fun assertTaskListIntervalLabel(label: String) {
         val listController = Robolectric.buildActivity(SyncActivity::class.java).create().start()
         try {
             val activity = listController.get()
@@ -550,6 +554,7 @@ class SyncConflictUiTest {
         } finally {
             controller.pause().stop().destroy()
         }
+        assertTaskListIntervalLabel(summary)
     }
 
     @Test fun customIntervalEditorValidatesAndPreservesLiveProgressInEnglish() {
@@ -574,6 +579,8 @@ class SyncConflictUiTest {
             intervalButton(activity).performClick()
             chooseInterval(org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog, choice)
             editor = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            // Dialog's onShow callback installs the validation listener on the main queue.
+            shadowOf(Looper.getMainLooper()).idle()
             val root = editor.window!!.decorView
             val hours = intervalInput(root, hoursLabel)
             val minutes = intervalInput(root, minutesLabel)
@@ -605,6 +612,7 @@ class SyncConflictUiTest {
             assertEquals(choice, choices.listView.adapter.getItem(choices.listView.checkedItemPosition).toString())
             chooseInterval(choices, choice)
             editor = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+            shadowOf(Looper.getMainLooper()).idle()
             assertEquals("1", intervalInput(editor.window!!.decorView, hoursLabel).editText!!.text.toString())
             assertEquals("7", intervalInput(editor.window!!.decorView, minutesLabel).editText!!.text.toString())
             editor.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
@@ -613,6 +621,7 @@ class SyncConflictUiTest {
             editor?.dismiss()
             controller.pause().stop().destroy()
         }
+        assertTaskListIntervalLabel(summary)
     }
 
     @Test fun customIntervalCreationRestoresInputsAndSavesTheExactDuration() {
@@ -630,9 +639,19 @@ class SyncConflictUiTest {
                 assertNotNull("Creation must offer a custom interval", custom)
                 spinner.setSelection(custom!!)
                 shadowOf(Looper.getMainLooper()).idle()
+                activity.findViewById<EditText>(R.id.taskNameEdit).setText("Custom creation")
+                intervalInput(activity.window.decorView, "Hours").editText!!.setText("0")
+                intervalInput(activity.window.decorView, "Minutes").editText!!.setText("14")
+                activity.findViewById<View>(R.id.saveTaskButton).performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue("Creation must show the minimum interval error",
+                    listOf("Hours", "Minutes").any {
+                        intervalInput(activity.window.decorView, it).error?.contains("15") == true
+                    })
+                assertTrue("An invalid custom interval must not create a task",
+                    SyncManager.records.value.none { it.task.name == "Custom creation" })
                 intervalInput(activity.window.decorView, "Hours").editText!!.setText("1")
                 intervalInput(activity.window.decorView, "Minutes").editText!!.setText("30")
-                activity.findViewById<EditText>(R.id.taskNameEdit).setText("Custom creation")
                 val state = Bundle()
                 controller.saveInstanceState(state).pause().stop().destroy()
                 controller = launchTaskActivity(intent, state)

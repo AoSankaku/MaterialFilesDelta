@@ -100,6 +100,38 @@ class SyncCopyVerificationRetryTest {
         }
     }
 
+    @Test fun retryRechecksTheSourceEvenWhenOnlyTheTargetReadFailed() {
+        SyncDavTestServer().use { dav ->
+            val (source, old) = files(dav)
+            val callbacks = Callbacks()
+            val injected = AtomicBoolean()
+            val sourceReadsAfterStaging = AtomicInteger()
+            dav.onRequest = { request ->
+                if (callbacks.staged.get() && request.method == "GET" && request.path == "/left/song.mp3") {
+                    sourceReadsAfterStaging.incrementAndGet()
+                }
+            }
+            dav.truncateGetResponse = { request ->
+                if (callbacks.staged.get() && request.path == "/right/song.mp3" &&
+                    injected.compareAndSet(false, true)) {
+                    dav.left.resolve("song.mp3").writeText(source.replace('l', 'x'))
+                    true
+                } else false
+            }
+            val result = run(dav, callbacks)
+
+            assertTrue(injected.get())
+            assertEquals(SyncStatus.PAUSED, result.status)
+            assertEquals("recovery_required", result.detail)
+            assertEquals(2, sourceReadsAfterStaging.get())
+            assertEquals(old, dav.right.resolve("song.mp3").readText())
+            val journal = callbacks.journals.values.single()
+            assertEquals(source, File(dav.right, journal.stageRelativePath!!).readText())
+            assertEquals(1, dav.requests.count { it.method == "PUT" })
+            assertTrue(dav.requests.none { it.method == "MOVE" || it.method == "DELETE" })
+        }
+    }
+
     private fun files(dav: SyncDavTestServer): Pair<String, String> {
         val source = "left-new-content".repeat(1024)
         val old = "right-old-content".repeat(1024)

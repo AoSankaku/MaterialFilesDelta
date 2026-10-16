@@ -3,9 +3,12 @@
 package me.zhanghai.android.files.sync
 
 import at.bitfire.dav4jvm.exception.HttpException
+import java.io.EOFException
 import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
+import java.net.ProtocolException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Collections
@@ -13,7 +16,7 @@ import java.util.IdentityHashMap
 import java.util.concurrent.CancellationException
 import javax.net.ssl.SSLException
 
-/** Retries only transient network failures during recovery's read-only inspection phases. */
+/** Retries transient network failures during read-only sync verification and recovery inspection. */
 internal object SyncRecoveryReadRetry {
     private val retryDelaysMillis = longArrayOf(2_000, 10_000)
 
@@ -58,11 +61,14 @@ internal object SyncRecoveryReadRetry {
                 is CancellationException,
                 is SSLException,
                 is HttpException,
-                is SyncRecoveryException -> return false
+                is SyncRecoveryException,
+                is StaleSyncPlanException,
+                is SyncCallbackFailure -> return false
                 is InterruptedIOException -> if (current !is SocketTimeoutException) return false
             }
             if (current is UnknownHostException || current is ConnectException ||
-                current is NoRouteToHostException || current is SocketTimeoutException
+                current is NoRouteToHostException || current is SocketTimeoutException ||
+                current is ProtocolException || current is EOFException || current is SocketException
             ) {
                 foundNetworkFailure = true
             }

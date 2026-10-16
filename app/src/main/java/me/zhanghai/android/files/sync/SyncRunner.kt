@@ -684,18 +684,24 @@ object SyncRunner {
             }
             setPhase(SyncRecoveryPhase.STAGED)
 
-            callbacks.checkCancelled()
-            validateStableRoot(sourceRoot)
-            validateStableRoot(targetRoot)
-            revalidate(sourceRoot, source, expectedSource, callbacks)
-            revalidate(targetRoot, target, expectedTarget, callbacks)
-            if (!isStageVerifiedByReceipt(stage, expectedSource, receipt, targetRoot, callbacks)) {
-                verifyEntry(stage, expectedSource, callbacks)
+            // Reprove every read-only prerequisite after a broken response. The staged upload
+            // and all journal transitions and file mutations stay outside this retry boundary.
+            SyncRecoveryReadRetry.run(callbacks) {
+                callbacks.checkCancelled()
+                validateStableRoot(sourceRoot)
+                validateStableRoot(targetRoot)
+                revalidate(sourceRoot, source, expectedSource, callbacks)
+                revalidate(targetRoot, target, expectedTarget, callbacks)
+                if (!isStageVerifiedByReceipt(stage, expectedSource, receipt, targetRoot, callbacks)) {
+                    verifyEntry(stage, expectedSource, callbacks)
+                }
+                if (expectedTarget != null) {
+                    revalidate(targetRoot, target, expectedTarget, callbacks)
+                }
             }
 
             var backupCreated = false
             if (expectedTarget != null) {
-                revalidate(targetRoot, target, expectedTarget, callbacks)
                 setPhase(SyncRecoveryPhase.CAPTURING_TARGET)
                 moveNoReplace(target, backup)
                 backupCreated = true

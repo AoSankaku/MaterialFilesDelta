@@ -533,6 +533,48 @@ class SyncConflictUiTest {
         return button!!
     }
 
+    @Test fun syncLogOpensTheLatestRunWithoutOldFailuresOrRoutineFileNoise() {
+        assertLatestSyncLogSummary()
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun syncLogOpensTheLatestRunWithoutOldFailuresOrRoutineFileNoiseInJapanese() {
+        assertLatestSyncLogSummary()
+    }
+
+    private fun assertLatestSyncLogSummary() {
+        val id = saveTask("Log overview")
+        val repository = taskRepository()
+        val now = System.currentTimeMillis()
+        fun entry(offset: Long, event: String, run: String, path: String = "", reason: String = "") =
+            SyncLog(now + offset, event, path, SyncLogData.encode("run" to run,
+                "trigger" to "manual", "mode" to "TWO_WAY", "reason" to reason))
+        repository.appendLogs(id, buildList {
+            add(entry(0, "STARTED", "old-run"))
+            add(entry(1, "FAILURE", "old-run", "old-problem.txt", "timeout"))
+            add(entry(2, "ERROR", "old-run", reason = "io_error"))
+            add(entry(3, "STARTED", "new-run"))
+            repeat(40) { add(entry(4L + it, "OPERATION", "new-run", "routine-file-$it.txt")) }
+            add(entry(44, "FAILURE", "new-run", "current-problem.txt", "connection"))
+            add(entry(45, "PAUSED", "new-run", reason = "recovery_required"))
+        })
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            controller.get().findViewById<View>(R.id.logsButton).performClick()
+            await { org.robolectric.shadows.ShadowDialog.getLatestDialog()?.isShowing == true }
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()!!
+            layout(dialog.window!!.decorView)
+            val visibleText = descendants(dialog.window!!.decorView).filterIsInstance<TextView>()
+                .filter { it.isShown }.joinToString("\n") { it.text }
+            assertTrue("Show the current problem immediately: $visibleText", visibleText.contains("current-problem.txt"))
+            assertFalse("Do not mix an old failure into the latest run: $visibleText", visibleText.contains("old-problem.txt"))
+            assertFalse("Keep routine file operations behind a details disclosure: $visibleText", visibleText.contains("routine-file-"))
+        } finally {
+            org.robolectric.shadows.ShadowDialog.getLatestDialog()?.dismiss()
+            controller.pause().stop().destroy()
+        }
+    }
+
     @Test fun disabledSchedulingDoesNotReplaceTheLastSyncStatusInEnglish() {
         assertDisabledSchedulingResult()
     }

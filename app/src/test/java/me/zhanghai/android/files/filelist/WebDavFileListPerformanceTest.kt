@@ -112,6 +112,7 @@ class WebDavFileListPerformanceTest {
             val release = CountDownLatch(1)
             server.onRequest = { request ->
                 if (request.path.startsWith("${server.davRoot}/right/") &&
+                    request.path != "${server.davRoot}/right/a/b/c/d/e/vault.cryptomator" &&
                     request.path.endsWith("/vault.cryptomator")
                 ) {
                     entered.countDown()
@@ -164,6 +165,31 @@ class WebDavFileListPerformanceTest {
                 assertTrue("Canceled work must not start another batch", checkedFolders.size <= 4)
             } finally {
                 release.countDown()
+                liveData.close()
+                executor.shutdownNow()
+                assertTrue(executor.awaitTermination(20, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test
+    fun openingVaultRootDoesNotWaitForUnneededAncestorChecks() {
+        SyncDavTestServer(nextcloudLayout = true).use { server ->
+            File(server.right, "vault").mkdir()
+            File(server.right, "vault/vault.cryptomator").writeText("marker")
+            val vault = server.rightPath.resolve("vault")
+            val executor = Executors.newSingleThreadExecutor()
+            val liveData = FileListLiveData(vault, null, executor)
+            try {
+                executor.submit {}.get(20, TimeUnit.SECONDS)
+                shadowOf(Looper.getMainLooper()).idle()
+                val launcher = (liveData.value as Success<List<FileItem>>).value.single()
+                assertTrue(launcher.isVaultLauncher)
+                assertEquals(vault, launcher.path)
+                assertFalse("Opening a known vault must not probe irrelevant ancestors",
+                    server.requests.any { !it.path.startsWith(vault.toString()) })
+                assertFalse(server.requests.any { it.depth == "1" })
+            } finally {
                 liveData.close()
                 executor.shutdownNow()
                 assertTrue(executor.awaitTermination(20, TimeUnit.SECONDS))

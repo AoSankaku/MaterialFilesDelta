@@ -168,7 +168,7 @@ object SyncManager {
         name: String, left: Path, right: Path, mode: SyncMode,
         intervalMinutes: Int = 15, logEnabled: Boolean = true
     ) {
-        require(intervalMinutes in 15..1440)
+        require(intervalMinutes == 0 || intervalMinutes in 15..1440)
         SyncRunner.validateRoots(left, right)
         synchronized(lock) {
             val leftUri = left.toAbsolutePath().normalize().toUri().toString()
@@ -224,12 +224,15 @@ object SyncManager {
     }
 
     fun setTaskIntervalMinutes(id: String, minutes: Int): Boolean = synchronized(lock) {
-        require(minutes in 15..1440)
+        require(minutes == 0 || minutes in 15..1440)
         val record = currentRecordLocked(id) ?: return@synchronized false
         if (record.task.intervalMinutes == minutes) return@synchronized true
-        // The shared scheduler reads each task's interval on its next check. Keep active runs
-        // and the shared job intact, and update the latest record rather than a UI snapshot.
+        // Keep accepted runs intact and update the latest record rather than a UI snapshot.
         mutateLocked(id) { it.copy(task = it.task.copy(intervalMinutes = minutes)) }
+        if (!reschedule(application)) {
+            mutateLocked(id) { it.copy(task = it.task.copy(intervalMinutes = record.task.intervalMinutes)) }
+            return@synchronized false
+        }
         true
     }
 
@@ -679,9 +682,15 @@ object SyncManager {
     }
 
     fun reschedule(context: Context): Boolean = synchronized(lock) {
-        val shouldSchedule = notificationsAllowed(context) && repository.list().any {
-            it.task.enabled && it.task.isBackgroundEnabled(repository.backgroundEnabled)
+        // Canceling the platform job would also stop the scheduled runs it currently owns.
+        // A newly manual-only task finishes its accepted run before the shared job is removed.
+        val hasAcceptedScheduledRun = runs.values.any { run ->
+            !run.manual && currentTaskLocked(run.id)?.let {
+                it.enabled && it.isBackgroundEnabled(repository.backgroundEnabled)
+            } == true
         }
+        val shouldSchedule = notificationsAllowed(context) && (hasAcceptedScheduledRun ||
+            repository.list().any { it.task.isSchedulingEnabled(repository.backgroundEnabled) })
         SyncScheduler.reschedule(context, shouldSchedule)
     }
 
@@ -739,7 +748,7 @@ object SyncManager {
                 return false
             }
             if (requireNotificationResume && !SyncNotifications.isNotificationResumable(record)) return false
-            if (!manual && (!record.task.isBackgroundEnabled(repository.backgroundEnabled) || !record.task.enabled ||
+            if (!manual && (!record.task.isSchedulingEnabled(repository.backgroundEnabled) ||
                     record.status !in setOf(SyncStatus.IDLE, SyncStatus.COMPLETE, SyncStatus.ERROR))) return false
             if (record.status == SyncStatus.DELETION_REVIEW && approval == null) return false
             if (approval != null && approval != record.pendingPlanFingerprint) return false
@@ -1043,6 +1052,7 @@ object SyncManager {
                 // Serialize retirement with callbacks: an old watch must not interrupt the next run.
                 Thread.interrupted()
             }
+            runCatching { reschedule(application) }
             handler.post(onFinished)
         }
     }

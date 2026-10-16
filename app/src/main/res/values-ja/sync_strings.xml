@@ -43,6 +43,7 @@
         <item>6時間ごと</item>
         <item>12時間ごと</item>
         <item>24時間ごと</item>
+        <item>@string/sync_interval_none</item>
     </string-array>
     <string name="sync_logging_title">同期ログを保存</string>
     <string name="sync_logging_help">詳細な同期イベントを端末に30日間保存します（1タスク500件、全体2000件）。1回の実行でパス付きの操作詳細は最大100件です。ログはいつでも消去できます。</string>
@@ -307,6 +308,7 @@
     <string name="sync_stale_conflicts">競合一覧が変わりました。最新の一覧を確認してから再試行してください。</string>
     <string name="sync_folder_unavailable">フォルダーを利用できません</string>
     <string name="sync_interval_15_minutes">15分</string>
+    <string name="sync_interval_none">なし（手動同期のみ）</string>
     <string name="sync_interval_30_minutes">30分</string>
     <string name="sync_interval_1_hour">1時間</string>
     <string name="sync_interval_2_hours">2時間</string>

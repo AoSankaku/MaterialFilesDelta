@@ -741,6 +741,7 @@ class SyncTaskDetailFragment : Fragment() {
     }.getOrElse { getString(R.string.sync_folder_unavailable) }
 
     private fun intervalLabel(minutes: Int): String = when (minutes) {
+        0 -> getString(R.string.sync_interval_none)
         15 -> getString(R.string.sync_interval_15_minutes)
         30 -> getString(R.string.sync_interval_30_minutes)
         60 -> getString(R.string.sync_interval_1_hour)
@@ -752,7 +753,7 @@ class SyncTaskDetailFragment : Fragment() {
     }
 
     companion object {
-        private val INTERVAL_MINUTES = listOf(15, 30, 60, 120, 360, 720, 1440)
+        private val INTERVAL_MINUTES = listOf(15, 30, 60, 120, 360, 720, 1440, 0)
         private const val MAX_LOG_COPY_CHARACTERS = 100_000
         private const val ARG_TASK_ID = "sync.taskId"
         private const val STATE_HAS_PENDING_BACKGROUND_OVERRIDE = "sync.pendingBackgroundOverrideSet"

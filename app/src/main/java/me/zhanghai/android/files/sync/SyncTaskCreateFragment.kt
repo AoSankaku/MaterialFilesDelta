@@ -171,6 +171,6 @@ class SyncTaskCreateFragment : Fragment() {
         private const val STATE_LEFT_URI = "sync.leftUri"
         private const val STATE_RIGHT_URI = "sync.rightUri"
         private const val STATE_FOLDER_SIDE = "sync.pendingFolderSide"
-        private val INTERVAL_MINUTES = listOf(15, 30, 60, 120, 360, 720, 1440)
+        private val INTERVAL_MINUTES = listOf(15, 30, 60, 120, 360, 720, 1440, 0)
     }
 }

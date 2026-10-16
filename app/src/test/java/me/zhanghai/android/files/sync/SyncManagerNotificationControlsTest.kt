@@ -897,6 +897,11 @@ class SyncManagerNotificationControlsTest {
             assertEquals(0, scheduledJobCount())
             assertTrue(dueTaskIds().isEmpty())
             assertTrue(SyncManager.runScheduled {}.isEmpty())
+            // Also reject a scheduler decision captured before the interval changed to None.
+            val enqueue = SyncManager::class.java.declaredMethods.single { it.name == "enqueue" }
+                .apply { isAccessible = true }
+            val onFinished: () -> Unit = {}
+            assertFalse(enqueue.invoke(SyncManager, task.id, false, null, onFinished, false) as Boolean)
             val reopened = SyncRepository(application)
             try {
                 assertEquals(0, reopened.get(task.id)!!.task.intervalMinutes)
@@ -942,6 +947,21 @@ class SyncManagerNotificationControlsTest {
             assertEquals(0, record().task.intervalMinutes)
             assertEquals(0, scheduledJobCount())
         }
+    }
+
+    @Test fun manualOnlyIntervalIsRestoredIfRestartingTheSchedulerFails() {
+        updateRecord(record().copy(task = task.copy(backgroundEnabledOverride = true),
+            status = SyncStatus.COMPLETE))
+        assertTrue(SyncManager.reschedule(application))
+        val scheduler = application.getSystemService(JobScheduler::class.java)
+        val jobId = scheduler.allPendingJobs.single { it.service.className == SyncJobService::class.java.name }.id
+        assertTrue(SyncManager.setTaskIntervalMinutes(task.id, 0))
+        val before = repository().get(task.id)!!
+        shadowOf(scheduler).failOnJob(jobId)
+
+        assertFalse(SyncManager.setTaskIntervalMinutes(task.id, 30))
+        assertEquals(before, repository().get(task.id))
+        assertEquals(0, scheduledJobCount())
     }
 
     @Test fun disablingAndReenablingPreservesAttentionAndRecoveryState() {

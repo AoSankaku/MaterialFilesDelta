@@ -71,6 +71,10 @@ data class SyncTask(
 ) {
     fun isBackgroundEnabled(global: Boolean): Boolean = backgroundEnabledOverride ?: global
 
+    /** Zero is the persisted manual-only interval; it never enables a scheduled start. */
+    fun isSchedulingEnabled(global: Boolean): Boolean =
+        enabled && intervalMinutes > 0 && isBackgroundEnabled(global)
+
     fun isMobileTwoWayBlocked(global: Boolean): Boolean = blockMobileTwoWayOverride ?: global
 }
 

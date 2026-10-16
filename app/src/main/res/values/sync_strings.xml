@@ -43,6 +43,7 @@
         <item>Every 6 hours</item>
         <item>Every 12 hours</item>
         <item>Every 24 hours</item>
+        <item>@string/sync_interval_none</item>
     </string-array>
     <string name="sync_logging_title">Keep a sync log</string>
     <string name="sync_logging_help">Detailed sync events are stored on this device for up to 30 days (500 entries per task, 2000 total). At most 100 file operations per run include path details. You can clear the log at any time.</string>
@@ -307,6 +308,7 @@
     <string name="sync_stale_conflicts">The conflict list changed. Review the current list before retrying.</string>
     <string name="sync_folder_unavailable">Folder unavailable</string>
     <string name="sync_interval_15_minutes">15 minutes</string>
+    <string name="sync_interval_none">None (manual sync only)</string>
     <string name="sync_interval_30_minutes">30 minutes</string>
     <string name="sync_interval_1_hour">1 hour</string>
     <string name="sync_interval_2_hours">2 hours</string>

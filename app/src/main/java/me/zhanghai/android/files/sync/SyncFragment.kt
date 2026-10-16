@@ -320,6 +320,7 @@ class SyncFragment : Fragment() {
     }.getOrElse { getString(R.string.sync_folder_unavailable) }
 
     private fun intervalLabel(minutes: Int): String = when (minutes) {
+        0 -> getString(R.string.sync_interval_none)
         15 -> getString(R.string.sync_interval_15_minutes)
         30 -> getString(R.string.sync_interval_30_minutes)
         60 -> getString(R.string.sync_interval_1_hour)

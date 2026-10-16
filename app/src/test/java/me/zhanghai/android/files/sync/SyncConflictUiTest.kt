@@ -399,8 +399,8 @@ class SyncConflictUiTest {
                     repository.get(id))
                 assertEquals("Changing one task must not change another", other, repository.get(otherId))
                 assertFalse(dialog.isShowing)
-                assertTrue(activity.findViewById<TextView>(R.id.modeText).text
-                    .contains(activity.getString(R.string.sync_interval_2_hours)))
+                // Interval values now live in the editable schedule row, apart from folder mode.
+                assertTrue(button.text.contains(activity.getString(R.string.sync_interval_2_hours)))
                 button.performClick()
                 dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
                 assertEquals(3, dialog.listView.checkedItemPosition)
@@ -471,7 +471,7 @@ class SyncConflictUiTest {
                 choices.adapter.getItemId(index))
             await { intervalButton(activity).text.contains(label) }
             assertEquals(initial.copy(task = initial.task.copy(intervalMinutes = 0)), repository.get(id))
-            assertTrue(activity.findViewById<TextView>(R.id.modeText).text.contains(label))
+            assertTrue(intervalButton(activity).text.contains(label))
             intervalButton(activity).performClick()
             dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
             assertEquals(index, dialog.listView.checkedItemPosition)
@@ -546,10 +546,12 @@ class SyncConflictUiTest {
         val context = RuntimeEnvironment.getApplication()
         val completedLabel = context.getString(R.string.sync_status_complete)
         val pausedLabel = context.getString(R.string.sync_status_paused)
+        val errorLabel = context.getString(R.string.sync_status_error)
         val id = saveTask("Result stays visible")
         val repository = taskRepository()
         for ((status, detail, expected) in listOf(
                 Triple(SyncStatus.COMPLETE, "", completedLabel),
+                Triple(SyncStatus.ERROR, "io_error", errorLabel),
                 Triple(SyncStatus.PAUSED, "user_pause", pausedLabel))) {
             repository.update(repository.get(id)!!.copy(task = repository.get(id)!!.task.copy(enabled = true),
                 status = status, detail = detail, lastRunMillis = 1_792_118_400_000L))
@@ -559,8 +561,190 @@ class SyncConflictUiTest {
             try {
                 val text = controller.get().findViewById<TextView>(R.id.statusText).text.toString()
                 assertTrue("Expected $expected while scheduling is disabled, got $text", text.contains(expected))
+                assertTrue(controller.get().findViewById<TextView>(R.id.scheduleStateText).text
+                    .contains(context.getString(R.string.sync_status_schedule_off)))
             } finally { controller.pause().stop().destroy() }
         }
+    }
+
+    @Test fun taskDetailShowsOnePrimaryActionForEveryRunState() {
+        val id = saveTask("One clear action")
+        val repository = taskRepository()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            val activity = controller.get()
+            val cases = listOf(
+                Triple(SyncStatus.IDLE, "", R.string.sync_now),
+                Triple(SyncStatus.COMPLETE, "", R.string.sync_now),
+                Triple(SyncStatus.ERROR, "io_error", R.string.sync_now),
+                Triple(SyncStatus.SCANNING, "", R.string.sync_pause),
+                Triple(SyncStatus.SYNCING, "", R.string.sync_pause),
+                Triple(SyncStatus.PAUSED, "user_pause", R.string.sync_resume),
+                Triple(SyncStatus.PAUSED, "recovery_required", R.string.sync_recovery_open),
+                Triple(SyncStatus.CONFLICT, "", R.string.sync_review_conflicts),
+                Triple(SyncStatus.DELETION_REVIEW, "", R.string.sync_review_deletions)
+            )
+            for ((status, detail, label) in cases) {
+                repository.update(repository.get(id)!!.copy(status = status, detail = detail))
+                SyncManager.refresh()
+                shadowOf(Looper.getMainLooper()).idle()
+                val buttons = listOf(R.id.syncNowButton, R.id.pauseButton)
+                    .map { activity.findViewById<MaterialButton>(it) }
+                val visible = buttons.filter { it.visibility == View.VISIBLE }
+                assertEquals("$status/$detail should have one primary action", 1, visible.size)
+                assertEquals(activity.getString(label), visible.single().text.toString())
+                assertTrue(activity.findViewById<MaterialButton>(R.id.logsButton).visibility == View.VISIBLE)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun advancedTaskSettingsStayExpandedAcrossProgressAndRecreation() {
+        val id = saveTask("Advanced settings")
+        val repository = taskRepository()
+        repository.update(repository.get(id)!!.copy(status = SyncStatus.SCANNING, completed = 2, total = 10))
+        SyncManager.refresh()
+        val intent = SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id)
+        var controller = launchTaskActivity(intent)
+        try {
+            controller.visible()
+            var activity = controller.get()
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.advancedSettingsContent).visibility)
+            activity.findViewById<View>(R.id.advancedSettingsButton).performClick()
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.advancedSettingsContent).visibility)
+            assertFalse(androidx.core.view.ViewCompat.getStateDescription(
+                activity.findViewById(R.id.advancedSettingsButton)).isNullOrBlank())
+            repository.update(repository.get(id)!!.copy(completed = 3))
+            SyncManager.refresh()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.advancedSettingsContent).visibility)
+            assertTrue(activity.findViewById<View>(R.id.intervalButton).isEnabled)
+            assertTrue(activity.findViewById<View>(R.id.scheduleAnchorButton).isEnabled)
+            assertFalse(activity.findViewById<View>(R.id.clearComparisonCacheButton).isEnabled)
+            val state = Bundle()
+            controller.saveInstanceState(state).pause().stop().destroy()
+            controller = launchTaskActivity(intent, state)
+            controller.visible()
+            activity = controller.get()
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.advancedSettingsContent).visibility)
+            for (control in listOf(R.id.backgroundOverrideButton, R.id.mobileOverrideButton,
+                    R.id.loggingSwitch, R.id.clearComparisonCacheButton, R.id.removeButton)) {
+                assertTrue("Advanced control $control remains reachable",
+                    activity.findViewById<View>(control).isShown)
+            }
+            for (control in listOf(R.id.backgroundOverrideButton, R.id.mobileOverrideButton)) {
+                activity.findViewById<View>(control).performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(latestSyncDialog().isShowing)
+                latestSyncDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+            }
+            val logging = activity.findViewById<MaterialSwitch>(R.id.loggingSwitch)
+            logging.performClick()
+            assertFalse(repository.get(id)!!.task.logEnabled)
+            logging.performClick()
+            assertTrue(repository.get(id)!!.task.logEnabled)
+            repository.update(repository.get(id)!!.copy(status = SyncStatus.COMPLETE))
+            SyncManager.refresh()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(activity.findViewById<View>(R.id.clearComparisonCacheButton).isEnabled)
+            activity.findViewById<View>(R.id.removeButton).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(latestSyncDialog().isShowing)
+            latestSyncDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNotNull(repository.get(id))
+            activity.findViewById<View>(R.id.advancedSettingsButton).performClick()
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.advancedSettingsContent).visibility)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test @Config(qualifiers = "en-w320dp-h640dp-mdpi", fontScale = 2f)
+    fun taskDetailControlsWrapAtLargeFontScale() {
+        val id = saveTask("Readable controls")
+        val repository = taskRepository()
+        val initial = repository.get(id)!!
+        repository.update(initial.copy(task = initial.task.copy(intervalMinutes = Int.MAX_VALUE,
+            scheduleAnchorOverride = true, scheduleAnchorMillis = 1_792_118_400_000L),
+            status = SyncStatus.ERROR, detail = "io_error"))
+        SyncManager.refresh()
+        val controller = launchTaskActivity(SyncTaskActivity.createIntent(RuntimeEnvironment.getApplication(), id))
+        try {
+            controller.visible()
+            val activity = controller.get()
+            activity.findViewById<View>(R.id.advancedSettingsButton).performClick()
+            val decor = activity.window.decorView
+            repeat(3) {
+                shadowOf(Looper.getMainLooper()).idle()
+                decor.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY))
+                decor.layout(0, 0, 320, 640)
+                decor.viewTreeObserver.dispatchOnPreDraw()
+            }
+            for (control in listOf(R.id.syncNowButton, R.id.logsButton, R.id.intervalButton,
+                    R.id.scheduleAnchorButton, R.id.backgroundOverrideButton, R.id.mobileOverrideButton,
+                    R.id.clearComparisonCacheButton, R.id.removeButton, R.id.advancedSettingsButton)) {
+                val button = activity.findViewById<MaterialButton>(control)
+                assertTrue("$control must have an accessible touch target", button.height >= 48)
+                assertTrue("$control must fit the narrow viewport", button.width in 1..320)
+                val textLayout = requireNotNull(button.layout) { "$control must lay out its label" }
+                for (line in 0 until textLayout.lineCount) {
+                    assertEquals("$control must not truncate its label", 0, textLayout.getEllipsisCount(line))
+                }
+                assertTrue("$control must have enough height for all label lines",
+                    textLayout.height <= button.height - button.compoundPaddingTop - button.compoundPaddingBottom)
+            }
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun taskListSeparatesResultsAndSchedulingInEnglish() {
+        assertTaskListSeparatesResultsAndScheduling("Previous result unavailable")
+    }
+
+    @Test @Config(qualifiers = "ja")
+    fun taskListSeparatesResultsAndSchedulingInJapanese() {
+        assertTaskListSeparatesResultsAndScheduling("前回の結果は記録されていません")
+    }
+
+    private fun assertTaskListSeparatesResultsAndScheduling(unknown: String) {
+        val repository = taskRepository()
+        val cases = listOf(
+            Triple(SyncStatus.COMPLETE, "", R.string.sync_status_complete),
+            Triple(SyncStatus.ERROR, "io_error", R.string.sync_status_error),
+            Triple(SyncStatus.PAUSED, "user_pause", R.string.sync_status_paused)
+        ).map { (status, detail, label) ->
+            val id = saveTask("Result-$status")
+            repository.update(repository.get(id)!!.copy(task = repository.get(id)!!.task.copy(enabled = false),
+                status = status, detail = detail, lastRunMillis = 1_792_118_400_000L))
+            "Result-$status" to label
+        }
+        val legacy = saveTask("Legacy unknown result")
+        repository.update(repository.get(legacy)!!.copy(task = repository.get(legacy)!!.task.copy(enabled = false),
+            status = SyncStatus.PAUSED, lastRunMillis = 1_792_118_400_000L))
+        SyncManager.refresh()
+        val controller = Robolectric.buildActivity(SyncActivity::class.java).create().start()
+        try {
+            val activity = controller.get()
+            activity.supportFragmentManager.executePendingTransactions()
+            activity.findViewById<MaterialSwitch>(R.id.backgroundSwitch).showText = false
+            activity.findViewById<MaterialSwitch>(R.id.blockMobileTwoWaySwitch).showText = false
+            controller.resume()
+            shadowOf(Looper.getMainLooper()).idle()
+            val cards = descendants(activity.findViewById(R.id.tasksContainer))
+                .filter { it.id == R.id.taskItemCard }.toList()
+            for ((name, label) in cases) {
+                val card = cards.single { it.findViewById<TextView>(R.id.taskNameText).text == name }
+                val result = activity.getString(label)
+                val schedule = activity.getString(R.string.sync_status_schedule_off)
+                assertTrue(card.findViewById<TextView>(R.id.statusText).text.contains(result))
+                assertTrue(card.findViewById<TextView>(R.id.scheduleStateText).text.contains(schedule))
+                assertTrue(card.contentDescription.contains(result))
+                assertTrue(card.contentDescription.contains(schedule))
+            }
+            val legacyCard = cards.single {
+                it.findViewById<TextView>(R.id.taskNameText).text == "Legacy unknown result"
+            }
+            assertTrue(legacyCard.findViewById<TextView>(R.id.statusText).text.contains(unknown))
+        } finally { controller.pause().stop().destroy() }
     }
 
     @Test fun extendedIntervalPresetSaves72HoursInEnglish() {
@@ -582,7 +766,7 @@ class SyncConflictUiTest {
             chooseInterval(dialog, choice)
             await { intervalButton(activity).text.contains(summary) }
             assertEquals(4320, taskRepository().get(id)!!.task.intervalMinutes)
-            assertTrue(activity.findViewById<TextView>(R.id.modeText).text.contains(summary))
+            assertTrue(intervalButton(activity).text.contains(summary))
         } finally {
             controller.pause().stop().destroy()
         }
@@ -1270,7 +1454,7 @@ class SyncConflictUiTest {
         }
     }
 
-    @Test fun recoveryRequiredTaskRoutesItsSyncAndResumeButtonsToRecoveryScreen() {
+    @Test fun recoveryRequiredTaskRoutesItsPrimaryActionToRecoveryScreen() {
         val application = RuntimeEnvironment.getApplication()
         val repository = (managerField("repository\$delegate").get(SyncManager) as Lazy<*>).value as SyncRepository
         val id = UUID.randomUUID().toString()
@@ -1278,7 +1462,7 @@ class SyncConflictUiTest {
         repository.insert(SyncRecord(task, status = SyncStatus.PAUSED, detail = "recovery_required"))
         SyncManager.refresh()
         try {
-            for (buttonId in listOf(R.id.recoveryButton, R.id.syncNowButton, R.id.pauseButton)) {
+            for (buttonId in listOf(R.id.syncNowButton)) {
                 val controller = Robolectric.buildActivity(
                     SyncTaskActivity::class.java, SyncTaskActivity.createIntent(application, id)
                 ).create().start()
@@ -1291,7 +1475,7 @@ class SyncConflictUiTest {
                     controller.resume().visible()
                     activity.supportFragmentManager.executePendingTransactions()
                     await {
-                        activity.findViewById<MaterialButton>(R.id.recoveryButton)?.visibility == View.VISIBLE
+                        activity.findViewById<MaterialButton>(R.id.syncNowButton)?.visibility == View.VISIBLE
                     }
                     val detailButton = activity.findViewById<MaterialButton>(buttonId)
                     assertEquals("button $buttonId should be visible", View.VISIBLE, detailButton.visibility)

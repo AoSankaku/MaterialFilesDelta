@@ -26,6 +26,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -54,6 +55,7 @@ class SyncTaskDetailFragment : Fragment() {
     private var isChangingEnabled = false
     private var isChangingLogging = false
     private var isClearingComparisonCache = false
+    private var isAdvancedSettingsExpanded = false
     private var hasPendingBackgroundOverride = false
     private var pendingBackgroundOverride: Boolean? = null
     private var pendingManualStart = false
@@ -79,6 +81,8 @@ class SyncTaskDetailFragment : Fragment() {
         pendingApprovedFingerprint = savedInstanceState?.getString(STATE_APPROVED_FINGERPRINT)
         awaitingNotificationSettings =
             savedInstanceState?.getBoolean(STATE_AWAITING_NOTIFICATION_SETTINGS) == true
+        isAdvancedSettingsExpanded =
+            savedInstanceState?.getBoolean(STATE_ADVANCED_SETTINGS_EXPANDED) == true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -92,6 +96,7 @@ class SyncTaskDetailFragment : Fragment() {
         outState.putBoolean(STATE_PENDING_MANUAL_START, pendingManualStart)
         outState.putString(STATE_APPROVED_FINGERPRINT, pendingApprovedFingerprint)
         outState.putBoolean(STATE_AWAITING_NOTIFICATION_SETTINGS, awaitingNotificationSettings)
+        outState.putBoolean(STATE_ADVANCED_SETTINGS_EXPANDED, isAdvancedSettingsExpanded)
     }
 
     override fun onCreateView(
@@ -110,10 +115,12 @@ class SyncTaskDetailFragment : Fragment() {
         }
         binding.intervalButton.setOnClickListener { showIntervalChoices() }
         binding.scheduleAnchorButton.setOnClickListener { showScheduleAnchorChoices() }
+        binding.advancedSettingsButton.setOnClickListener {
+            setAdvancedSettingsExpanded(!isAdvancedSettingsExpanded)
+        }
         binding.backgroundOverrideButton.setOnClickListener { showBackgroundOverrideChoices() }
         binding.mobileOverrideButton.setOnClickListener { showMobileOverrideChoices() }
         binding.syncNowButton.setOnClickListener { onStartNow() }
-        binding.recoveryButton.setOnClickListener { openRecovery() }
         binding.pauseButton.setOnClickListener {
             val current = record ?: return@setOnClickListener
             if (current.status == SyncStatus.PAUSED) startManualSync()
@@ -122,6 +129,7 @@ class SyncTaskDetailFragment : Fragment() {
         binding.logsButton.setOnClickListener { showLogs() }
         binding.clearComparisonCacheButton.setOnClickListener { clearComparisonCache() }
         binding.removeButton.setOnClickListener { confirmRemoveTask() }
+        setAdvancedSettingsExpanded(isAdvancedSettingsExpanded)
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -180,20 +188,22 @@ class SyncTaskDetailFragment : Fragment() {
         // Replacing selectable text resets its selection and scrolls the focused view into sight.
         if (!TextUtils.equals(binding.pathsText.text, paths)) binding.pathsText.text = paths
         binding.modeText.text = getString(
-            if (task.mode == SyncMode.ONE_WAY) R.string.sync_task_mode_interval_one_way
-            else R.string.sync_task_mode_interval_two_way,
-            intervalLabel(task.intervalMinutes)
+            if (task.mode == SyncMode.ONE_WAY) R.string.sync_task_mode_one_way
+            else R.string.sync_task_mode_two_way
         )
         binding.intervalButton.text = getString(
-            R.string.sync_task_interval_summary, intervalLabel(task.intervalMinutes)
+            R.string.sync_task_interval_row_summary, intervalLabel(task.intervalMinutes)
         )
-        binding.scheduleAnchorButton.text = task.scheduleAnchorSummary(
-            requireContext(), settings.scheduleAnchorMillis
+        binding.scheduleAnchorButton.text = getString(
+            R.string.sync_task_anchor_row_summary,
+            task.scheduleAnchorSummary(requireContext(), settings.scheduleAnchorMillis)
         )
-        binding.statusText.text = statusText(current)
+        binding.statusText.text = SyncStatusPresentation.resultLabel(requireContext(), current)
         binding.statusText.contentDescription = getString(
             R.string.sync_task_status_content_description, binding.statusText.text
         )
+        binding.scheduleStateText.text =
+            SyncStatusPresentation.scheduleLabel(requireContext(), task, settings)
         binding.statusIcon.setImageResource(statusIcon(current))
         binding.statusIcon.imageTintList = android.content.res.ColorStateList.valueOf(
             MaterialColors.getColor(binding.statusIcon, statusColorAttribute(current))
@@ -220,23 +230,16 @@ class SyncTaskDetailFragment : Fragment() {
         renderOverrides(task)
 
         val isRunning = current.status == SyncStatus.SCANNING || current.status == SyncStatus.SYNCING
-        binding.pauseButton.isVisible = isRunning ||
-            (current.status == SyncStatus.PAUSED && task.enabled)
-        binding.pauseButton.setText(
-            if (current.status == SyncStatus.PAUSED) R.string.sync_resume else R.string.sync_pause
-        )
+        binding.pauseButton.isVisible = isRunning
+        binding.syncNowButton.isVisible = !isRunning
         binding.syncNowButton.setText(when {
             current.status == SyncStatus.PAUSED && current.detail == "recovery_required" ->
                 R.string.sync_recovery_open
+            current.status == SyncStatus.PAUSED -> R.string.sync_resume
             current.status == SyncStatus.DELETION_REVIEW -> R.string.sync_review_deletions
             current.status == SyncStatus.CONFLICT -> R.string.sync_review_conflicts
             else -> R.string.sync_now
         })
-        binding.recoveryButton.isVisible = current.status == SyncStatus.PAUSED &&
-            current.detail == "recovery_required"
-        if (current.status == SyncStatus.PAUSED && current.detail == "recovery_required") {
-            binding.pauseButton.setText(R.string.sync_recovery_open)
-        }
         binding.syncNowButton.isEnabled = !isRunning && !isClearingComparisonCache
         binding.pauseButton.isEnabled = !isClearingComparisonCache
         binding.clearComparisonCacheButton.isEnabled = !isRunning && !isClearingComparisonCache
@@ -295,6 +298,21 @@ class SyncTaskDetailFragment : Fragment() {
         binding.mobileOverrideButton.text =
             getString(R.string.sync_task_mobile_override_summary, mobileValue)
         binding.mobileOverrideButton.isEnabled = task.mode == SyncMode.TWO_WAY
+    }
+
+    private fun setAdvancedSettingsExpanded(expanded: Boolean) {
+        isAdvancedSettingsExpanded = expanded
+        binding.advancedSettingsContent.isVisible = expanded
+        binding.advancedSettingsButton.setText(
+            if (expanded) R.string.sync_task_advanced_hide else R.string.sync_task_advanced_show
+        )
+        ViewCompat.setStateDescription(
+            binding.advancedSettingsButton,
+            getString(
+                if (expanded) R.string.sync_task_advanced_expanded
+                else R.string.sync_task_advanced_collapsed
+            )
+        )
     }
 
     private fun settingValue(value: Boolean): String = getString(
@@ -742,32 +760,6 @@ class SyncTaskDetailFragment : Fragment() {
         pendingBackgroundOverride = null
     }
 
-    private fun statusText(current: SyncRecord): String = getString(
-        when {
-            current.status == SyncStatus.ERROR && current.detail == "ambiguous_unicode_name" ->
-                R.string.sync_status_filename_collision
-            current.status == SyncStatus.PAUSED && current.detail == "recovery_required" ->
-                R.string.sync_status_recovery_required
-            current.status == SyncStatus.PAUSED && current.detail == "plan_changed" ->
-                R.string.sync_status_plan_changed
-            current.detail == "mobile_data" &&
-                (current.status == SyncStatus.IDLE || current.status == SyncStatus.PAUSED) ->
-                R.string.sync_status_mobile_data
-            !current.task.enabled && current.status == SyncStatus.PAUSED ->
-                R.string.sync_status_schedule_off
-            else -> when (current.status) {
-                SyncStatus.IDLE -> R.string.sync_status_idle
-                SyncStatus.SCANNING -> R.string.sync_status_scanning
-                SyncStatus.SYNCING -> R.string.sync_status_syncing
-                SyncStatus.COMPLETE -> R.string.sync_status_complete
-                SyncStatus.PAUSED -> R.string.sync_status_paused
-                SyncStatus.CONFLICT -> R.string.sync_status_conflict
-                SyncStatus.DELETION_REVIEW -> R.string.sync_status_deletion_review
-                SyncStatus.ERROR -> R.string.sync_status_error
-            }
-        }
-    )
-
     private fun needsAttention(current: SyncRecord): Boolean =
         current.status == SyncStatus.CONFLICT ||
             current.status == SyncStatus.DELETION_REVIEW ||
@@ -822,6 +814,7 @@ class SyncTaskDetailFragment : Fragment() {
         private const val STATE_PENDING_MANUAL_START = "sync.pendingManualStart"
         private const val STATE_APPROVED_FINGERPRINT = "sync.approvedFingerprint"
         private const val STATE_AWAITING_NOTIFICATION_SETTINGS = "sync.awaitingNotificationSettings"
+        private const val STATE_ADVANCED_SETTINGS_EXPANDED = "sync.advancedSettingsExpanded"
         private const val PENDING_BACKGROUND_INHERIT = -1
         private const val PENDING_BACKGROUND_OFF = 0
         private const val PENDING_BACKGROUND_ON = 1

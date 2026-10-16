@@ -74,6 +74,9 @@ class SyncFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        // The task list changes height as sync progress updates. Animating every layout pass
+        // moves the scroll position and can make the bottom of the list unreachable.
+        (binding.tasksContainer.parent as? ViewGroup)?.layoutTransition = null
         val activity = requireActivity() as AppCompatActivity
         activity.setSupportActionBar(binding.toolbar)
         activity.supportActionBar!!.setDisplayHomeAsUpEnabled(true)
@@ -195,14 +198,22 @@ class SyncFragment : Fragment() {
     }
 
     private fun renderTask(record: SyncRecord, item: SyncTaskItemBinding) {
+        val taskName = record.task.name.ifBlank { getString(R.string.sync_title) }
+        val resultLabel = SyncStatusPresentation.resultLabel(requireContext(), record)
+        val scheduleLabel = SyncStatusPresentation.scheduleLabel(
+            requireContext(), record.task, SyncManager.settings.value
+        )
+        val resultAndSchedule = getString(
+            R.string.sync_task_result_and_schedule, resultLabel, scheduleLabel
+        )
         item.taskItemCard.setOnClickListener {
             startActivity(SyncTaskActivity.createIntent(requireContext(), record.task.id))
         }
         item.taskItemCard.contentDescription = getString(
             R.string.sync_task_open_content_description,
-            record.task.name.ifBlank { getString(R.string.sync_title) }, statusText(record)
+            taskName, resultAndSchedule
         )
-        item.taskNameText.text = record.task.name.ifBlank { getString(R.string.sync_title) }
+        item.taskNameText.text = taskName
         item.taskEnabledSwitch.apply {
             setOnCheckedChangeListener(null)
             isChecked = record.task.enabled
@@ -227,7 +238,8 @@ class SyncFragment : Fragment() {
                 requireContext(), SyncManager.settings.value.scheduleAnchorMillis
             )
         )
-        item.statusText.text = statusText(record)
+        item.statusText.text = resultLabel
+        item.scheduleStateText.text = scheduleLabel
         val running = record.status == SyncStatus.SCANNING || record.status == SyncStatus.SYNCING
         item.progress.isVisible = running
         item.progressText.isVisible = running
@@ -239,8 +251,12 @@ class SyncFragment : Fragment() {
                 item.progress.progress = progress.progress
             }
             item.progressText.text = progress.text
-            item.taskItemCard.contentDescription = getString(R.string.sync_task_open_content_description,
-                item.taskNameText.text, progress.text)
+            item.taskItemCard.contentDescription = getString(
+                R.string.sync_task_open_content_description,
+                taskName,
+                getString(R.string.sync_task_result_schedule_progress,
+                    resultLabel, scheduleLabel, progress.text)
+            )
         } else item.progressText.text = ""
         item.statusIcon.setImageResource(statusIcon(record))
         item.statusIcon.imageTintList = android.content.res.ColorStateList.valueOf(
@@ -279,34 +295,6 @@ class SyncFragment : Fragment() {
                 }
             }
         }
-    }
-
-    private fun statusText(record: SyncRecord): String {
-        return getString(
-            when {
-                record.status == SyncStatus.ERROR && record.detail == "ambiguous_unicode_name" ->
-                    R.string.sync_status_filename_collision
-                record.status == SyncStatus.PAUSED && record.detail == "recovery_required" ->
-                    R.string.sync_status_recovery_required
-                record.status == SyncStatus.PAUSED && record.detail == "plan_changed" ->
-                    R.string.sync_status_plan_changed
-                record.detail == "mobile_data" &&
-                    (record.status == SyncStatus.IDLE || record.status == SyncStatus.PAUSED) ->
-                    R.string.sync_status_mobile_data
-                !record.task.enabled && record.status == SyncStatus.PAUSED ->
-                    R.string.sync_status_schedule_off
-                else -> when (record.status) {
-                    SyncStatus.IDLE -> R.string.sync_status_idle
-                    SyncStatus.SCANNING -> R.string.sync_status_scanning
-                    SyncStatus.SYNCING -> R.string.sync_status_syncing
-                    SyncStatus.COMPLETE -> R.string.sync_status_complete
-                    SyncStatus.PAUSED -> R.string.sync_status_paused
-                    SyncStatus.CONFLICT -> R.string.sync_status_conflict
-                    SyncStatus.DELETION_REVIEW -> R.string.sync_status_deletion_review
-                    SyncStatus.ERROR -> R.string.sync_status_error
-                }
-            }
-        )
     }
 
     private fun statusIcon(record: SyncRecord): Int = when {

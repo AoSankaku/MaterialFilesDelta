@@ -75,6 +75,10 @@
     <string name="sync_status_deletion_review">削除内容の確認が必要です</string>
     <string name="sync_status_error">同期できませんでした</string>
     <string name="sync_status_schedule_off">定期実行はオフです</string>
+    <string name="sync_status_previous_result_unavailable">前回の結果は記録されていません</string>
+    <string name="sync_schedule_on">定期実行はオンです</string>
+    <string name="sync_schedule_manual_only">手動同期のみ</string>
+    <string name="sync_schedule_background_off">バックグラウンド同期はオフです</string>
     <string name="sync_status_recovery_required">復旧が必要です</string>
     <string name="sync_recovery_title">同期ファイルを復旧</string>
     <string name="sync_recovery_open">復旧ファイルを確認</string>
@@ -338,6 +342,18 @@
     <string name="sync_schedule_anchor_date_time_invalid">この端末では存在しない日時です。別の時刻を選んでください。</string>
     <string name="sync_schedule_anchor_help">定期実行の間隔をこの日時から数えます。手動同期では基準日時はリセットされません。実行できなかった時刻はまとめられ、Androidの判断でバックグラウンド実行が遅れることがあります。</string>
     <string name="sync_task_mode_interval_anchor">%1$s・%2$s</string>
+    <string name="sync_task_interval_row_summary">確認間隔\n%1$s</string>
+    <string name="sync_task_anchor_row_summary">スケジュールの基準日時\n%1$s</string>
+    <string name="sync_task_advanced_show">詳細設定を表示</string>
+    <string name="sync_task_advanced_hide">詳細設定を非表示</string>
+    <string name="sync_task_advanced_expanded">展開</string>
+    <string name="sync_task_advanced_collapsed">折りたたみ</string>
+    <string name="sync_task_result_and_schedule">%1$s。定期実行：%2$s</string>
+    <string name="sync_task_result_schedule_progress">%1$s。定期実行：%2$s。%3$s</string>
+    <string name="sync_task_interval_row_summary_default">確認間隔\n15分</string>
+    <string name="sync_task_anchor_row_summary_default">スケジュールの基準日時\n全体設定を使用（前回の同期から）</string>
+    <string name="sync_task_mode_one_way">片方向（左から右）</string>
+    <string name="sync_task_mode_two_way">双方向</string>
     <plurals name="sync_interval_hours">
         <item quantity="other">%1$d時間</item>
     </plurals>

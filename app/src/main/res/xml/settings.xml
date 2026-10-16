@@ -95,6 +95,15 @@
             android:summary="@string/settings_expand_error_details_summary"
             android:defaultValue="@bool/pref_default_value_expand_error_details" />
 
+        <androidx.preference.SeekBarPreference
+            android:key="@string/pref_key_webdav_directory_parallelism"
+            android:title="@string/settings_webdav_directory_parallelism_title"
+            android:summary="@string/settings_webdav_directory_parallelism_summary"
+            android:defaultValue="@integer/pref_default_value_webdav_directory_parallelism"
+            android:max="@integer/pref_max_value_webdav_directory_parallelism"
+            app:min="@integer/pref_min_value_webdav_directory_parallelism"
+            app:showSeekBarValue="true" />
+
         <me.zhanghai.android.files.settings.CryptomatorAutoLockPreference
             android:key="cryptomator_auto_lock"
             android:title="@string/cryptomator_auto_lock_title" />

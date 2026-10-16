@@ -147,6 +147,12 @@ object Settings {
             R.bool.pref_default_value_file_list_refresh_on_pane_switch
         )
 
+    val WEBDAV_DIRECTORY_PARALLELISM: SettingLiveData<Int> =
+        IntegerSettingLiveData(
+            R.string.pref_key_webdav_directory_parallelism,
+            R.integer.pref_default_value_webdav_directory_parallelism
+        )
+
     val FILE_LIST_OPEN_ON_LONG_CLICK_WHILE_SELECTING: SettingLiveData<Boolean> =
         BooleanSettingLiveData(
             R.string.pref_key_file_list_open_on_long_click_while_selecting,

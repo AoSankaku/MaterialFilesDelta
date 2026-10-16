@@ -659,6 +659,8 @@
         <item>スクロール</item>
     </string-array>
     <string name="settings_behavior_title">動作</string>
+    <string name="settings_webdav_directory_parallelism_title">Nextcloud / WebDAV の並列確認数</string>
+    <string name="settings_webdav_directory_parallelism_summary">同時に確認するフォルダの数です。次にフォルダを開くか再読み込みすると適用されます。</string>
     <string name="settings_default_directory_title">デフォルトのフォルダ</string>
     <string name="settings_standard_directories_title">標準フォルダ</string>
     <string name="settings_standard_directories_summary_empty">標準フォルダが有効化されていません</string>

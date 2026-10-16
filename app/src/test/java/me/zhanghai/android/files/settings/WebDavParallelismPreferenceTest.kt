@@ -9,7 +9,6 @@ import androidx.preference.PreferenceManager
 import androidx.preference.SeekBarPreference
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.TestFileSystemProvider
-import me.zhanghai.android.files.app.defaultSharedPreferences
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -24,18 +23,22 @@ import org.xmlpull.v1.XmlPullParser
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])
 class WebDavParallelismPreferenceTest {
+    // The app singleton can refer to a preceding Robolectric application's preferences.
+    private val preferences
+        get() = PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication())
+
     @Before
     fun setUp() {
         TestFileSystemProvider.install()
         Class.forName("me.zhanghai.android.files.app.AppProviderKt")
             .getDeclaredField("application").apply { isAccessible = true }
             .set(null, RuntimeEnvironment.getApplication())
-        defaultSharedPreferences.edit().remove(KEY).commit()
+        preferences.edit().remove(KEY).commit()
     }
 
     @After
     fun tearDown() {
-        defaultSharedPreferences.edit().remove(KEY).commit()
+        preferences.edit().remove(KEY).commit()
     }
 
     @Test
@@ -52,6 +55,8 @@ class WebDavParallelismPreferenceTest {
                 val attributes = Xml.asAttributeSet(parser)
                 val preference = SeekBarPreference(context, attributes)
                 PreferenceManager(context).createPreferenceScreen(context).addPreference(preference)
+                assertEquals(KEY, preference.key)
+                assertTrue(preference.isPersistent)
                 assertEquals(1, preference.min)
                 assertEquals(16, preference.max)
                 assertEquals(4, preference.value)
@@ -60,7 +65,8 @@ class WebDavParallelismPreferenceTest {
                 assertTrue(preference.summary!!.isNotBlank())
 
                 preference.value = 8
-                assertEquals(8, defaultSharedPreferences.getInt(KEY, -1))
+                assertEquals(8, preference.sharedPreferences!!.getInt(KEY, -1))
+                assertEquals(8, preferences.getInt(KEY, -1))
                 val reloaded = SeekBarPreference(context, attributes)
                 PreferenceManager(context).createPreferenceScreen(context).addPreference(reloaded)
                 assertEquals(8, reloaded.value)

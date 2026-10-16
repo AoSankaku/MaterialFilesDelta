@@ -8,13 +8,23 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
+import me.zhanghai.android.files.R
+import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.FileItemMetadata
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.util.valueCompat
 import java.io.IOException
 
 /** Performs the bounded WebDAV reads that file-list loading would otherwise do serially. */
 internal class WebDavFileListLoader {
+    // Snapshot the setting once per listing; changing it must not resize an in-flight group.
+    private val parallelism = Settings.WEBDAV_DIRECTORY_PARALLELISM.valueCompat.coerceIn(
+        application.resources.getInteger(R.integer.pref_min_value_webdav_directory_parallelism),
+        application.resources.getInteger(R.integer.pref_max_value_webdav_directory_parallelism)
+    )
+
     fun findContainingVault(path: Path, checkActive: () -> Unit): Path? = runBlocking {
         checkActive()
         val isPathVaultRoot = runInterruptible(Dispatchers.IO) {
@@ -25,7 +35,7 @@ internal class WebDavFileListLoader {
         if (isPathVaultRoot) return@runBlocking path
 
         for (batch in generateSequence(path.parent) { it.parent }
-            .chunked(MAX_PENDING_READS)
+            .chunked(parallelism)
         ) {
             checkActive()
             val vaultRoot = coroutineScope {
@@ -67,7 +77,7 @@ internal class WebDavFileListLoader {
         onLoaded: (FileItem) -> Unit,
         onIOException: (IOException) -> Unit
     ) = runBlocking {
-        for (batch in metadata.asSequence().chunked(MAX_PENDING_READS)) {
+        for (batch in metadata.asSequence().chunked(parallelism)) {
             checkActive()
             coroutineScope {
                 val loads = batch.map { entry ->
@@ -102,9 +112,5 @@ internal class WebDavFileListLoader {
     private sealed interface FileItemLoadResult {
         data class Loaded(val fileItem: FileItem) : FileItemLoadResult
         data class Failed(val exception: IOException) : FileItemLoadResult
-    }
-
-    private companion object {
-        const val MAX_PENDING_READS = 4
     }
 }

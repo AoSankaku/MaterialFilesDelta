@@ -798,6 +798,8 @@
     <string name="settings_black_night_mode">Black night mode</string>
     <string name="settings_file_list_animation_title">File list animation</string>
     <string name="settings_file_list_refresh_on_pane_switch_title">Reload latest contents when switching panes</string>
+    <string name="settings_webdav_directory_parallelism_title">Nextcloud / WebDAV folder check parallelism</string>
+    <string name="settings_webdav_directory_parallelism_summary">Number of folders checked at once. Applies the next time you open or reload a folder.</string>
     <string name="settings_file_list_open_on_long_click_while_selecting_title">Long press to open while selecting</string>
     <string name="settings_file_list_open_on_long_click_while_selecting_summary">When on, long pressing a file or folder while items are selected opens it. When off, select all items between it and the nearest selected item.</string>
     <string name="settings_file_list_refresh_on_pane_switch_summary">When off, keep loaded folders until you refresh manually or restart the app. Creating, moving, and deleting items in Material Files still updates the list.</string>

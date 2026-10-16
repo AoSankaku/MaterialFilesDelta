@@ -32,8 +32,9 @@ Log: `build/task-verification/nextcloud-vault-fast-red.log`.
 
 ## Implementation
 
-Only the WebDAV file-list path uses bounded concurrent I/O. Each group contains
-at most four reads, and results retain input order. No vault classification cache
+Only the WebDAV file-list path uses bounded concurrent I/O. Each group uses the
+parallelism chosen at listing start (1–16, default four; originally fixed at four),
+and results retain input order. No vault classification cache
 survives a listing. Existing request cancellation, generation and cache revision
 checks continue to guard publication.
 
@@ -96,3 +97,43 @@ removes automatic subtree scans from WebDAV row rendering.
 No production Nextcloud server timing, numerical coverage percentage, full test
 suite or emulator run is claimed. Remote image thumbnails retain their existing
 behavior and setting.
+
+## Configurable parallelism
+
+The follow-up user journey is to change the folder-check parallelism in Settings.
+The Behavior category now has a SeekBarPreference with visible numeric value,
+minimum 1, maximum 16 and default 4. Japanese and English labels explain that
+changes apply on the next folder open or reload. Selection is persisted as an
+integer in the app's existing shared preferences.
+
+Each WebDAV listing snapshots the value once and clamps it to the resource-defined
+range before creating groups. Both ancestor and sibling probes use that snapshot.
+No running group is resized. Restored integers outside the range cannot create
+zero-sized groups or unbounded concurrency.
+
+RED checkpoint `20bfecf7` compiled and executed four new tests, all failing for the
+intended missing behavior: no reachable setting, limits remaining at four despite
+configuration, and restored out-of-range values not being bounded. Log:
+`build/task-verification/webdav-parallelism-red.log`.
+
+The 14 WebDAV runtime tests passed after implementation, including persisted
+limits of 1 and 8, restored limits of 0 and Int.MAX_VALUE clamped to 1 and 16,
+configured parent concurrency, ordering, cancellation and vault protections.
+Log: `build/task-verification/webdav-parallelism-green.log`. That run's remaining
+UI test initially compared against an app singleton retaining a previous
+Robolectric application's preferences. The slider passed in isolation; the
+fixture was corrected to obtain preferences from its current application.
+
+Final combined verification of the slider plus a preceding WebDAV load passed
+both tests, with zero failures, errors or skips. It proves default 4, visible
+numeric value, persistence and reload of 8, and UI clamping at 1 and 16 even when
+another test has already initialized the production singleton. Log:
+`build/task-verification/webdav-parallelism-preference-green.log`.
+
+The runtime command selected `*WebDavFileListPerformanceTest` and
+`*WebDavDirectoryLoadingTest`; the final focused command selected
+`*WebDavFileListPerformanceTest.siblingVaultChecksOverlapWithAtMostFourRequests`
+and `*WebDavParallelismPreferenceTest`, using the same toolchain options above.
+This reuses the unchanged loader's 14 passing results instead of rerunning the
+entire group after a test-fixture-only correction. Fifteen distinct relevant
+tests have passing evidence. No full suite or device launch was needed.

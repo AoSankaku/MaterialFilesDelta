@@ -645,6 +645,11 @@
     <string name="settings_file_list_refresh_on_pane_switch_title">paneを移動するときにも最新の内容を読み込む</string>
     <string name="settings_file_list_open_on_long_click_while_selecting_title">選択中に長押しで開く</string>
     <string name="settings_file_list_open_on_long_click_while_selecting_summary">ONの場合、項目の選択中にファイルやフォルダーを長押しすると開きます。OFFの場合は、最も近い選択済みの項目までをすべて選択します。</string>
+    <string name="settings_file_list_select_images_on_icon_tap_title">画像アイコンで選択を開始</string>
+    <string name="settings_file_list_select_videos_on_icon_tap_title">動画アイコンで選択を開始</string>
+    <string name="settings_file_list_select_other_files_on_icon_tap_title">その他のファイルアイコンで選択を開始</string>
+    <string name="settings_file_list_select_folders_on_icon_tap_title">フォルダーアイコンで選択を開始</string>
+    <string name="settings_file_list_select_on_icon_tap_summary">アイコンやグリッドのサムネイルをタップすると選択します。OFFの場合は通常の行タップと同じ動作になります。</string>
     <string name="settings_file_list_refresh_on_pane_switch_summary">OFFの場合、手動で再読込するかアプリを再起動するまで、読み込んだフォルダーを保持します。Material Filesでの作成・移動・削除は反映されます。</string>
     <string name="settings_file_list_use_storage_names_title">ストレージ名を表示</string>
     <string name="settings_file_list_use_storage_names_summary">上部の見出しに「0」やIDの代わりに「Internal Storage」やSDカードの名前を表示します。</string>

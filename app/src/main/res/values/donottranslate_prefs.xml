@@ -17,6 +17,14 @@
     <bool name="pref_default_value_file_list_persistent_drawer_open">true</bool>
     <string name="pref_key_file_list_show_hidden_files">key_file_list_show_hidden_files</string>
     <bool name="pref_default_value_file_list_show_hidden_files">false</bool>
+    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
+    <bool name="pref_default_value_file_list_select_images_on_icon_tap">true</bool>
+    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
+    <bool name="pref_default_value_file_list_select_videos_on_icon_tap">true</bool>
+    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
+    <bool name="pref_default_value_file_list_select_other_files_on_icon_tap">true</bool>
+    <string name="pref_key_file_list_select_folders_on_icon_tap">key_file_list_select_folders_on_icon_tap</string>
+    <bool name="pref_default_value_file_list_select_folders_on_icon_tap">true</bool>
     <string name="pref_key_file_list_view_type">key_file_list_view_type</string>
     <string name="pref_default_value_file_list_view_type">0</string>
     <string name="pref_key_file_list_sort_options">key_file_list_sort_options</string>

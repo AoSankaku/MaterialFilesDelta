@@ -2,7 +2,12 @@
 
 package me.zhanghai.android.files.filelist
 
+import android.app.Activity
 import android.app.Application
+import android.graphics.Rect
+import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import androidx.appcompat.view.ContextThemeWrapper
@@ -32,8 +37,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.`when`
 import org.mockito.Mockito.mock
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -71,6 +78,65 @@ class FileListIconTapSelectionTest {
         preview(fixture.bind(folder)).performClick()
         assertEquals(listOf(folder), fixture.listener.selected.toList())
         assertTrue(fixture.listener.opened.isEmpty())
+    }
+
+    @Test
+    fun touchEventsOnTheLargeIconReachSelectionThroughThumbnailOverlays() {
+        for (kind in KINDS) {
+            val item = file(kind)
+            val fixture = fixture(listOf(item), FileViewType.GRID)
+            val holder = fixture.bind(item)
+            val root = holder.itemLayout
+            Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+                // Attached views post the click to the main queue, as on a real screen.
+                controller.get().setContentView(root)
+                root.measure(View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+                val iconArea = preview(holder)
+                assertTrue(iconArea.width > 0 && iconArea.height > 0)
+                val bounds = Rect(0, 0, iconArea.width, iconArea.height)
+                root.offsetDescendantRectToMyCoords(iconArea, bounds)
+                val now = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(now, now + 20, action,
+                        bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                    try { root.dispatchTouchEvent(event) } finally { event.recycle() }
+                }
+                shadowOf(Looper.getMainLooper()).idle()
+                assertEquals(listOf(item), fixture.listener.selected.toList())
+                assertTrue(fixture.listener.opened.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun iconTargetsExposeTheirCurrentFilenameAndPickerEnabledState() {
+        for (viewType in FileViewType.entries) {
+            val image = file(IMAGE)
+            val folder = file(FOLDER)
+            val fixture = fixture(listOf(image, folder), viewType)
+            val holder = fixture.bind(image)
+            Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
+                // Android only initializes accessibility nodes for attached views.
+                controller.get().setContentView(holder.itemLayout)
+                for (area in areas(holder, viewType)) {
+                    assertEquals(IMAGE.name, area.createAccessibilityNodeInfo().contentDescription)
+                    assertTrue(area.createAccessibilityNodeInfo().isEnabled)
+                }
+                fixture.adapter.pickOptions = pickOptions()
+                // Partial updates must also refresh disabled accessibility states.
+                fixture.adapter.onBindViewHolder(holder, fixture.adapter.list.indexOf(image), listOf(Any()))
+                for (area in areas(holder, viewType)) {
+                    assertFalse(area.createAccessibilityNodeInfo().isEnabled)
+                }
+                fixture.rebind(holder, folder)
+                for (area in areas(holder, viewType)) {
+                    assertEquals(FOLDER.name, area.createAccessibilityNodeInfo().contentDescription)
+                    assertTrue(area.createAccessibilityNodeInfo().isEnabled)
+                }
+            }
+        }
     }
 
     @Test

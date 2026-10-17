@@ -16,6 +16,7 @@
     android:orientation="vertical">
 
     <me.zhanghai.android.files.ui.AspectRatioFrameLayout
+        android:id="@+id/previewLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginStart="@dimen/screen_edge_margin"

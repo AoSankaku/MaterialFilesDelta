@@ -59,6 +59,30 @@ object Settings {
             R.bool.pref_default_value_file_list_show_hidden_files
         )
 
+    val FILE_LIST_SELECT_IMAGES_ON_ICON_TAP: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_file_list_select_images_on_icon_tap,
+            R.bool.pref_default_value_file_list_select_images_on_icon_tap
+        )
+
+    val FILE_LIST_SELECT_VIDEOS_ON_ICON_TAP: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_file_list_select_videos_on_icon_tap,
+            R.bool.pref_default_value_file_list_select_videos_on_icon_tap
+        )
+
+    val FILE_LIST_SELECT_OTHER_FILES_ON_ICON_TAP: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_file_list_select_other_files_on_icon_tap,
+            R.bool.pref_default_value_file_list_select_other_files_on_icon_tap
+        )
+
+    val FILE_LIST_SELECT_FOLDERS_ON_ICON_TAP: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_file_list_select_folders_on_icon_tap,
+            R.bool.pref_default_value_file_list_select_folders_on_icon_tap
+        )
+
     val FILE_LIST_VIEW_TYPE: SettingLiveData<FileViewType> =
         EnumSettingLiveData(
             R.string.pref_key_file_list_view_type, R.string.pref_default_value_file_list_view_type,

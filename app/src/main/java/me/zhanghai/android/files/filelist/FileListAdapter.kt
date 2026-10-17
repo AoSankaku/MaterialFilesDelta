@@ -41,6 +41,8 @@ import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.file.iconRes
 import me.zhanghai.android.files.file.isApk
+import me.zhanghai.android.files.file.isImage
+import me.zhanghai.android.files.file.isVideo
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.isEncrypted
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
@@ -425,6 +427,14 @@ class FileListAdapter(
         if (holder in attachedHolders) updateVisibleDirectories()
         val isEnabled = isFileSelectable(file) || isDirectory
         holder.itemLayout.isEnabled = isEnabled
+        holder.iconLayout.apply {
+            contentDescription = file.name
+            this.isEnabled = isEnabled
+        }
+        holder.previewLayout?.apply {
+            contentDescription = file.name
+            this.isEnabled = isEnabled
+        }
         holder.menuButton.isEnabled = isEnabled
         val menu = holder.popupMenu.menu
         val path = file.path
@@ -477,7 +487,8 @@ class FileListAdapter(
                 true
             }
         }
-        holder.iconLayout.setOnClickListener { selectFile(file) }
+        holder.iconLayout.setIconTapListeners(holder, file)
+        holder.previewLayout?.setIconTapListeners(holder, file)
         val iconRes = if (file.isCryptomatorVault) R.drawable.cryptomator_vault_icon_24dp else file.mimeType.iconRes
         holder.iconImage.apply {
             isVisible = true
@@ -680,6 +691,27 @@ class FileListAdapter(
         holder.descriptionText.text = description
     }
 
+    private fun View.setIconTapListeners(holder: ViewHolder, file: FileItem) {
+        setOnClickListener {
+            if (!holder.itemLayout.isEnabled) return@setOnClickListener
+            val selectOnTap = when {
+                file.attributes.isDirectory ->
+                    Settings.FILE_LIST_SELECT_FOLDERS_ON_ICON_TAP.valueCompat
+                file.mimeType.isImage -> Settings.FILE_LIST_SELECT_IMAGES_ON_ICON_TAP.valueCompat
+                file.mimeType.isVideo -> Settings.FILE_LIST_SELECT_VIDEOS_ON_ICON_TAP.valueCompat
+                else -> Settings.FILE_LIST_SELECT_OTHER_FILES_ON_ICON_TAP.valueCompat
+            }
+            if (selectOnTap && isFileSelectable(file)) {
+                selectFile(file)
+            } else {
+                holder.itemLayout.performClick()
+            }
+        }
+        setOnLongClickListener {
+            holder.itemLayout.isEnabled && holder.itemLayout.performLongClick()
+        }
+    }
+
     override fun getPopupText(view: View, position: Int): CharSequence {
         val file = getItem(position)
         return when (sortOptions.by) {
@@ -711,6 +743,7 @@ class FileListAdapter(
         root: View,
         val itemLayout: CheckableForegroundLinearLayout,
         val iconLayout: View,
+        val previewLayout: View?,
         val iconImage: ImageView,
         val directoryThumbnailImage: ImageView?,
         val thumbnailOutlineView: View?,
@@ -726,6 +759,7 @@ class FileListAdapter(
             binding.root,
             binding.itemLayout,
             binding.iconLayout,
+            null,
             binding.iconImage,
             null,
             null,
@@ -742,6 +776,7 @@ class FileListAdapter(
             binding.root,
             binding.itemLayout,
             binding.iconLayout,
+            binding.previewLayout,
             binding.iconImage,
             binding.directoryThumbnailImage,
             binding.thumbnailOutlineView,

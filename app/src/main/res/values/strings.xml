@@ -802,6 +802,11 @@
     <string name="settings_webdav_directory_parallelism_summary">Number of folders checked at once. Applies the next time you open or reload a folder.</string>
     <string name="settings_file_list_open_on_long_click_while_selecting_title">Long press to open while selecting</string>
     <string name="settings_file_list_open_on_long_click_while_selecting_summary">When on, long pressing a file or folder while items are selected opens it. When off, select all items between it and the nearest selected item.</string>
+    <string name="settings_file_list_select_images_on_icon_tap_title">Start selection with image icons</string>
+    <string name="settings_file_list_select_videos_on_icon_tap_title">Start selection with video icons</string>
+    <string name="settings_file_list_select_other_files_on_icon_tap_title">Start selection with other file icons</string>
+    <string name="settings_file_list_select_folders_on_icon_tap_title">Start selection with folder icons</string>
+    <string name="settings_file_list_select_on_icon_tap_summary">Tap an icon or grid thumbnail to select. When off, taps follow the normal row action.</string>
     <string name="settings_file_list_refresh_on_pane_switch_summary">When off, keep loaded folders until you refresh manually or restart the app. Creating, moving, and deleting items in Material Files still updates the list.</string>
     <string name="file_list_internal_storage_title" translatable="false">Internal Storage</string>
     <string name="settings_file_list_use_storage_names_title">Show storage names</string>

@@ -84,6 +84,30 @@
             android:defaultValue="@bool/pref_default_value_file_list_open_on_long_click_while_selecting" />
 
         <SwitchPreferenceCompat
+            android:key="@string/pref_key_file_list_select_images_on_icon_tap"
+            android:title="@string/settings_file_list_select_images_on_icon_tap_title"
+            android:summary="@string/settings_file_list_select_on_icon_tap_summary"
+            android:defaultValue="@bool/pref_default_value_file_list_select_images_on_icon_tap" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_file_list_select_videos_on_icon_tap"
+            android:title="@string/settings_file_list_select_videos_on_icon_tap_title"
+            android:summary="@string/settings_file_list_select_on_icon_tap_summary"
+            android:defaultValue="@bool/pref_default_value_file_list_select_videos_on_icon_tap" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_file_list_select_other_files_on_icon_tap"
+            android:title="@string/settings_file_list_select_other_files_on_icon_tap_title"
+            android:summary="@string/settings_file_list_select_on_icon_tap_summary"
+            android:defaultValue="@bool/pref_default_value_file_list_select_other_files_on_icon_tap" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_file_list_select_folders_on_icon_tap"
+            android:title="@string/settings_file_list_select_folders_on_icon_tap_title"
+            android:summary="@string/settings_file_list_select_on_icon_tap_summary"
+            android:defaultValue="@bool/pref_default_value_file_list_select_folders_on_icon_tap" />
+
+        <SwitchPreferenceCompat
             android:key="@string/pref_key_file_list_refresh_on_pane_switch"
             android:title="@string/settings_file_list_refresh_on_pane_switch_title"
             android:summary="@string/settings_file_list_refresh_on_pane_switch_summary"

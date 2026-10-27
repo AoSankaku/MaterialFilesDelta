@@ -20,13 +20,17 @@ data class BatchRenameOptions(
     val useRegex: Boolean = false,
     val matchCase: Boolean = true,
     val matchAll: Boolean = true,
-    val keepExtension: Boolean = true
+    val keepExtension: Boolean = true,
+    val counterStart: String = "1",
+    val counterIncrement: String = "1",
+    val counterPadding: String = "3"
 )
 
 data class BatchRenameItem(val name: String, val isDirectory: Boolean = false, val dateMillis: Long = 0)
 
 enum class BatchRenameError {
-    INVALID_REGEX, INVALID_REPLACEMENT, INVALID_COUNTER, INVALID_NAME, DUPLICATE_NAME, NAME_EXISTS
+    INVALID_REGEX, INVALID_REPLACEMENT, INVALID_COUNTER, INVALID_COUNTER_START,
+    INVALID_COUNTER_INCREMENT, INVALID_COUNTER_PADDING, INVALID_NAME, DUPLICATE_NAME, NAME_EXISTS
 }
 
 class BatchRenameException(val error: BatchRenameError, val detail: String? = null) :
@@ -50,7 +54,7 @@ fun previewBatchRename(
     } else null
     val groupCount = pattern?.matcher("")?.groupCount() ?: 0
     val tokens = parseRenameTemplate(options.replacement,
-        options.mode == BatchRenameMode.REPLACE && options.useRegex, groupCount)
+        options.mode == BatchRenameMode.REPLACE && options.useRegex, groupCount, options)
     var counterIndex = 0
     val results = items.map { item ->
         val baseName = if (options.keepExtension && !item.isDirectory) {
@@ -60,14 +64,15 @@ fun previewBatchRename(
         val matcher = pattern?.matcher(baseName)
         val matches = matcher?.find() == true
         val newBaseName = when {
-            options.mode == BatchRenameMode.TEMPLATE -> renderRenameTemplate(tokens, item, counterIndex, null)
+            options.mode == BatchRenameMode.TEMPLATE ->
+                renderRenameTemplate(tokens, item, counterIndex, null, baseName)
             !matches -> baseName
             else -> {
                 val result = StringBuilder()
                 var end = 0
                 do {
                     result.append(baseName, end, matcher!!.start())
-                    result.append(renderRenameTemplate(tokens, item, counterIndex, matcher))
+                    result.append(renderRenameTemplate(tokens, item, counterIndex, matcher, baseName))
                     end = matcher.end()
                 } while (options.matchAll && matcher.find())
                 result.append(baseName, end, baseName.length).toString()
@@ -95,9 +100,12 @@ private sealed interface RenameToken {
     data class Group(val index: Int) : RenameToken
     data class DateField(val pattern: String) : RenameToken
     data class Counter(val start: BigInteger, val increment: BigInteger, val padding: Int) : RenameToken
+    data object OriginalName : RenameToken
 }
 
-private fun parseRenameTemplate(value: String, useGroups: Boolean, groupCount: Int): List<RenameToken> {
+private fun parseRenameTemplate(
+    value: String, useGroups: Boolean, groupCount: Int, options: BatchRenameOptions
+): List<RenameToken> {
     val tokens = mutableListOf<RenameToken>()
     val literal = StringBuilder()
     fun flushLiteral() {
@@ -112,6 +120,45 @@ private fun parseRenameTemplate(value: String, useGroups: Boolean, groupCount: I
         if (character == '\\' && useGroups) {
             if (++index == value.length) throw BatchRenameException(BatchRenameError.INVALID_REPLACEMENT)
             literal.append(value[index++])
+            continue
+        }
+        if (character == '[') {
+            if (value.startsWith("[[", index)) {
+                literal.append('[')
+                index += 2
+                continue
+            }
+            val end = value.indexOf(']', index + 1)
+            if (end != -1) {
+                val token = value.substring(index + 1, end)
+                val renameToken = when (token) {
+                    "n" -> RenameToken.Counter(
+                        parseSimpleCounterValue(options.counterStart,
+                            BatchRenameError.INVALID_COUNTER_START),
+                        parseSimpleCounterValue(options.counterIncrement,
+                            BatchRenameError.INVALID_COUNTER_INCREMENT).takeIf { it != BigInteger.ZERO }
+                            ?: throw BatchRenameException(BatchRenameError.INVALID_COUNTER_INCREMENT),
+                        parseSimpleCounterPadding(options.counterPadding)
+                    )
+                    "name" -> RenameToken.OriginalName
+                    "date" -> RenameToken.DateField("yyyy-MM-dd")
+                    "time" -> RenameToken.DateField("HH-mm-ss")
+                    else -> null
+                }
+                if (renameToken != null) {
+                    flushLiteral()
+                    tokens += renameToken
+                    index = end + 1
+                    continue
+                }
+            }
+            literal.append(character)
+            ++index
+            continue
+        }
+        if (character == ']' && value.startsWith("]]", index)) {
+            literal.append(']')
+            index += 2
             continue
         }
         if (character != '$' || index + 1 == value.length) {
@@ -194,8 +241,21 @@ private fun parseRenameCounter(parameters: String): RenameToken.Counter {
     return RenameToken.Counter(start, increment, padding)
 }
 
+private fun parseSimpleCounterValue(value: String, error: BatchRenameError): BigInteger {
+    if (!value.matches(Regex("[+-]?\\d{1,20}"))) throw BatchRenameException(error)
+    return value.toBigInteger()
+}
+
+private fun parseSimpleCounterPadding(value: String): Int {
+    val padding = parseSimpleCounterValue(value, BatchRenameError.INVALID_COUNTER_PADDING)
+    if (padding < BigInteger.ZERO || padding > BigInteger.valueOf(20)) {
+        throw BatchRenameException(BatchRenameError.INVALID_COUNTER_PADDING)
+    }
+    return padding.toInt()
+}
+
 private fun renderRenameTemplate(
-    tokens: List<RenameToken>, item: BatchRenameItem, index: Int, matcher: Matcher?
+    tokens: List<RenameToken>, item: BatchRenameItem, index: Int, matcher: Matcher?, originalName: String
 ): String = buildString {
     for (token in tokens) {
         when (token) {
@@ -215,6 +275,7 @@ private fun renderRenameTemplate(
                     else -> formatted
                 })
             }
+            RenameToken.OriginalName -> append(originalName)
         }
     }
 }

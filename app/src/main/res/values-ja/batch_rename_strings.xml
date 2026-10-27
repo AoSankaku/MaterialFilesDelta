@@ -12,7 +12,13 @@
     <string name="batch_rename_match_all">一致する箇所をすべて置換</string>
     <string name="batch_rename_keep_extension">拡張子を維持</string>
     <string name="batch_rename_insert_counter">連番</string>
+    <string name="batch_rename_insert_name">元の名前</string>
     <string name="batch_rename_insert_date">日付</string>
+    <string name="batch_rename_insert_time">時刻</string>
+    <string name="batch_rename_counter_settings">連番の設定（桁数0でゼロ埋めなし）</string>
+    <string name="batch_rename_counter_start">開始番号</string>
+    <string name="batch_rename_counter_increment">増やす数（負数可）</string>
+    <string name="batch_rename_counter_padding">最小桁数 (0～20)</string>
     <string name="batch_rename_preview">プレビュー・ファイルを上下に動かすと連番の順番が変わります</string>
     <string name="batch_rename_choose_directory">一括リネームするファイルを同じフォルダーから選択してください。</string>
     <string name="batch_rename_move_up">%1$sを上へ移動</string>
@@ -20,8 +26,11 @@
     <string name="batch_rename_error_invalid_regex">正規表現が正しくありません。</string>
     <string name="batch_rename_error_invalid_replacement">置換式が正しくありません。</string>
     <string name="batch_rename_error_invalid_counter">連番の指定が正しくありません。</string>
+    <string name="batch_rename_error_invalid_counter_start">20桁以内の整数を入力してください。</string>
+    <string name="batch_rename_error_invalid_counter_increment">20桁以内の0以外の整数を入力してください。</string>
+    <string name="batch_rename_error_invalid_counter_padding">0～20の値を入力してください。</string>
     <string name="batch_rename_error_invalid_name">生成されるファイル名が正しくありません。</string>
     <string name="batch_rename_error_duplicate_name">複数のファイルが同じ名前になります。</string>
     <string name="batch_rename_error_name_exists">同じ名前のファイルがすでにあります。</string>
-    <string name="batch_rename_syntax_help">連番: ${} または ${start=1;padding=3;increment=1}。日時: $YYYY $MM $DD $hh $mm $ss。Java正規表現の置換グループ: $1、ドル記号そのもの: $$。日時は作成日時を使い、取得できない場合は更新日時を使います。</string>
+    <string name="batch_rename_syntax_help">ボタンで挿入できます。[n] をそのまま使うときは [[n]] と入力してください。日付と時刻は作成日時を使い、取得できない場合は更新日時を使います。</string>
 </resources>

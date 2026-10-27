@@ -12,8 +12,30 @@ name with a pattern. File extensions are kept by default, including compound ext
 as `.tar.gz`. Disable **Keep file extension** to work on the entire name. Directory names are
 always handled as a whole.
 
-The **Counter** and **Date** buttons insert common patterns at the cursor. Variables are based
-on [PowerRename](https://learn.microsoft.com/en-us/windows/powertoys/powerrename).
+The **Counter**, **Name**, **Date**, and **Time** buttons insert patterns at the cursor. The
+simple tokens work in both replacement text and templates:
+
+| Pattern | Meaning |
+| --- | --- |
+| `[name]` | Original name (without the extension when **Keep file extension** is on) |
+| `[n]` | Counter using the number fields (default start: 1) |
+| `[date]` | File date as `yyyy-MM-dd` |
+| `[time]` | File time as `HH-mm-ss` |
+| `[[n]]` | The literal text `[n]` |
+
+The number fields set `[n]`'s start, increment, and digit padding. Defaults produce `001`, `002`,
+`003`, … . Use padding 0 for no leading zeroes. Dates and times use each file's creation time
+when available; otherwise, they use its last modified time, in the device's time zone.
+
+For example, `[date]_[n]` produces names such as `2026-10-06_001.jpg`,
+`2026-10-06_002.jpg`, and so on.
+
+### Advanced syntax
+
+The patterns below remain available for advanced templates and regular-expression replacement
+strings. Legacy counter settings accept signed integers, a nonzero increment, and padding from
+0 to 20. Each legacy counter has its own settings; all matches in a file share its counter value.
+Legacy dates also support the device's locale for month and weekday names.
 
 | Pattern | Meaning |
 | --- | --- |
@@ -33,12 +55,7 @@ on [PowerRename](https://learn.microsoft.com/en-us/windows/powertoys/powerrename
 | `$fff`, `$ff`, `$f` | Three, two, or one leading digits of milliseconds |
 | `$$` | Literal dollar sign |
 
-Counter settings accept signed integers, with a nonzero increment and padding from 0 to 20.
-Each counter in a pattern has its own settings; multiple matches in one filename share the
-same counter value. Dates use each file's creation time when available, otherwise its last
-modified time, in the device's time zone. Month and weekday names use the device's locale.
-
-For example, the template `Photo_$YYYY-$MM-$DD_${start=1;padding=3}` can produce
+An advanced template such as `Photo_$YYYY-$MM-$DD_${start=1;padding=3}` produces
 `Photo_2026-10-06_001.jpg`, `Photo_2026-10-06_002.jpg`, and so on.
 
 Enable **Use regular expressions** for Android's Java regular-expression syntax. Replacement

@@ -104,6 +104,11 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
             outState.putString(STATE_SEARCH, binding.searchEdit.text?.toString().orEmpty())
             outState.putString(STATE_REPLACEMENT, binding.replacementEdit.text?.toString().orEmpty())
             outState.putString(STATE_TEMPLATE, binding.templateEdit.text?.toString().orEmpty())
+            outState.putString(STATE_COUNTER_START, binding.counterStartEdit.text?.toString().orEmpty())
+            outState.putString(STATE_COUNTER_INCREMENT,
+                binding.counterIncrementEdit.text?.toString().orEmpty())
+            outState.putString(STATE_COUNTER_PADDING,
+                binding.counterPaddingEdit.text?.toString().orEmpty())
             outState.putInt(STATE_MODE, binding.modeGroup.checkedRadioButtonId)
             outState.putBoolean(STATE_REGEX, binding.regexCheck.isChecked)
             outState.putBoolean(STATE_MATCH_CASE, binding.matchCaseCheck.isChecked)
@@ -119,6 +124,15 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
         binding.templateEdit.setText(
             savedInstanceState?.getString(STATE_TEMPLATE) ?: DEFAULT_TEMPLATE
         )
+        binding.counterStartEdit.setText(
+            savedInstanceState?.getString(STATE_COUNTER_START) ?: DEFAULT_COUNTER_START
+        )
+        binding.counterIncrementEdit.setText(
+            savedInstanceState?.getString(STATE_COUNTER_INCREMENT) ?: DEFAULT_COUNTER_INCREMENT
+        )
+        binding.counterPaddingEdit.setText(
+            savedInstanceState?.getString(STATE_COUNTER_PADDING) ?: DEFAULT_COUNTER_PADDING
+        )
         binding.modeGroup.check(
             savedInstanceState?.getInt(STATE_MODE, R.id.replaceModeRadio)
                 ?: R.id.replaceModeRadio
@@ -132,26 +146,45 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
     }
 
     private fun bindControls() {
-        val textWatcher = { updatePreview() }
+        val textWatcher = {
+            updateModeVisibility()
+            updatePreview()
+        }
         binding.searchEdit.addTextChangedListener(SimpleTextWatcher(textWatcher))
         binding.replacementEdit.addTextChangedListener(SimpleTextWatcher(textWatcher))
         binding.templateEdit.addTextChangedListener(SimpleTextWatcher(textWatcher))
+        binding.counterStartEdit.addTextChangedListener(SimpleTextWatcher(textWatcher))
+        binding.counterIncrementEdit.addTextChangedListener(SimpleTextWatcher(textWatcher))
+        binding.counterPaddingEdit.addTextChangedListener(SimpleTextWatcher(textWatcher))
         binding.modeGroup.setOnCheckedChangeListener { _, _ ->
             updateModeVisibility()
             updatePreview()
         }
-        binding.regexCheck.setOnCheckedChangeListener { _, _ -> updatePreview() }
+        binding.regexCheck.setOnCheckedChangeListener { _, _ ->
+            updateModeVisibility()
+            updatePreview()
+        }
         binding.matchCaseCheck.setOnCheckedChangeListener { _, _ -> updatePreview() }
         binding.matchAllCheck.setOnCheckedChangeListener { _, _ -> updatePreview() }
         binding.keepExtensionCheck.setOnCheckedChangeListener { _, _ -> updatePreview() }
         binding.insertCounterButton.setOnClickListener { insertToken(COUNTER_TOKEN) }
+        binding.insertNameButton.setOnClickListener { insertToken(NAME_TOKEN) }
         binding.insertDateButton.setOnClickListener { insertToken(DATE_TOKEN) }
+        binding.insertTimeButton.setOnClickListener { insertToken(TIME_TOKEN) }
     }
 
     private fun updateModeVisibility() {
         val isReplaceMode = binding.modeGroup.checkedRadioButtonId == R.id.replaceModeRadio
         binding.replaceFields.isVisible = isReplaceMode
         binding.templateFields.isVisible = !isReplaceMode
+        val replacement = if (isReplaceMode) {
+            binding.replacementEdit.text?.toString().orEmpty()
+        } else {
+            binding.templateEdit.text?.toString().orEmpty()
+        }
+        binding.counterFields.isVisible = containsCounterToken(
+            replacement, isReplaceMode && binding.regexCheck.isChecked
+        )
     }
 
     private fun options(): BatchRenameOptions {
@@ -167,7 +200,10 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
             useRegex = isReplaceMode && binding.regexCheck.isChecked,
             matchCase = binding.matchCaseCheck.isChecked,
             matchAll = binding.matchAllCheck.isChecked,
-            keepExtension = binding.keepExtensionCheck.isChecked
+            keepExtension = binding.keepExtensionCheck.isChecked,
+            counterStart = binding.counterStartEdit.text?.toString().orEmpty(),
+            counterIncrement = binding.counterIncrementEdit.text?.toString().orEmpty(),
+            counterPadding = binding.counterPaddingEdit.text?.toString().orEmpty()
         )
     }
 
@@ -187,6 +223,7 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
         val existingNames = listener.getBatchRenameExistingNames()
         isPreviewCurrent = false
         (dialog as? AlertDialog)?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+        clearCounterErrors()
         previewJob = lifecycleScope.launch {
             if (debounce) delay(PREVIEW_DEBOUNCE_MILLIS)
             val result = withContext(Dispatchers.Default) {
@@ -207,8 +244,14 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
             previewAdapter.submit(
                 files.zip(result.previews).map { (file, preview) -> Row(file, preview) }
             )
-            binding.inputError.isVisible = result.globalError != null
+            val hasCounterError = result.globalError in setOf(
+                BatchRenameError.INVALID_COUNTER_START,
+                BatchRenameError.INVALID_COUNTER_INCREMENT,
+                BatchRenameError.INVALID_COUNTER_PADDING
+            )
+            binding.inputError.isVisible = result.globalError != null && !hasCounterError
             result.globalError?.let { binding.inputError.setText(it.toMessageRes()) }
+            showCounterError(result.globalError)
             val hasRowError = result.previews.any { it.error != null }
             val hasChanges = files.zip(result.previews)
                 .any { (file, preview) -> file.name != preview.name }
@@ -234,8 +277,8 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
         } else {
             binding.templateEdit
         }
-        val start = edit.selectionStart.coerceAtLeast(0)
-        val end = edit.selectionEnd.coerceAtLeast(start)
+        val start = minOf(edit.selectionStart, edit.selectionEnd).coerceAtLeast(0)
+        val end = maxOf(edit.selectionStart, edit.selectionEnd).coerceAtLeast(start)
         edit.text?.replace(start, end, token)
         edit.setSelection(start + token.length)
         edit.requestFocus()
@@ -250,6 +293,42 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
         dismiss()
     }
 
+    private fun clearCounterErrors() {
+        binding.counterStartLayout.error = null
+        binding.counterIncrementLayout.error = null
+        binding.counterPaddingLayout.error = null
+    }
+
+    private fun showCounterError(error: BatchRenameError?) {
+        val (layout, message) = when (error) {
+            BatchRenameError.INVALID_COUNTER_START ->
+                binding.counterStartLayout to R.string.batch_rename_error_invalid_counter_start
+            BatchRenameError.INVALID_COUNTER_INCREMENT ->
+                binding.counterIncrementLayout to R.string.batch_rename_error_invalid_counter_increment
+            BatchRenameError.INVALID_COUNTER_PADDING ->
+                binding.counterPaddingLayout to R.string.batch_rename_error_invalid_counter_padding
+            else -> null to null
+        }
+        if (layout != null && message != null) layout.error = getString(message)
+    }
+
+    private fun containsCounterToken(value: String, useGroups: Boolean): Boolean {
+        var index = 0
+        while (index < value.length) {
+            if (useGroups && value[index] == '\\') {
+                index += 2
+                continue
+            }
+            if (value.startsWith("[[", index)) {
+                index += 2
+                continue
+            }
+            if (value.startsWith(COUNTER_TOKEN, index)) return true
+            ++index
+        }
+        return false
+    }
+
     private fun fileDateMillis(file: FileItem): Long {
         val attributes = file.attributes
         val created = runCatching { attributes.creationTime().toMillis() }.getOrDefault(0L)
@@ -261,6 +340,9 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
         BatchRenameError.INVALID_REGEX -> R.string.batch_rename_error_invalid_regex
         BatchRenameError.INVALID_REPLACEMENT -> R.string.batch_rename_error_invalid_replacement
         BatchRenameError.INVALID_COUNTER -> R.string.batch_rename_error_invalid_counter
+        BatchRenameError.INVALID_COUNTER_START -> R.string.batch_rename_error_invalid_counter
+        BatchRenameError.INVALID_COUNTER_INCREMENT -> R.string.batch_rename_error_invalid_counter
+        BatchRenameError.INVALID_COUNTER_PADDING -> R.string.batch_rename_error_invalid_counter
         BatchRenameError.INVALID_NAME -> R.string.batch_rename_error_invalid_name
         BatchRenameError.DUPLICATE_NAME -> R.string.batch_rename_error_duplicate_name
         BatchRenameError.NAME_EXISTS -> R.string.batch_rename_error_name_exists
@@ -316,6 +398,9 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
             BatchRenameError.INVALID_REGEX -> R.string.batch_rename_error_invalid_regex
             BatchRenameError.INVALID_REPLACEMENT -> R.string.batch_rename_error_invalid_replacement
             BatchRenameError.INVALID_COUNTER -> R.string.batch_rename_error_invalid_counter
+            BatchRenameError.INVALID_COUNTER_START -> R.string.batch_rename_error_invalid_counter
+            BatchRenameError.INVALID_COUNTER_INCREMENT -> R.string.batch_rename_error_invalid_counter
+            BatchRenameError.INVALID_COUNTER_PADDING -> R.string.batch_rename_error_invalid_counter
             BatchRenameError.INVALID_NAME -> R.string.batch_rename_error_invalid_name
             BatchRenameError.DUPLICATE_NAME -> R.string.batch_rename_error_duplicate_name
             BatchRenameError.NAME_EXISTS -> R.string.batch_rename_error_name_exists
@@ -335,15 +420,23 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
         private const val STATE_SEARCH = "search"
         private const val STATE_REPLACEMENT = "replacement"
         private const val STATE_TEMPLATE = "template"
+        private const val STATE_COUNTER_START = "counter_start"
+        private const val STATE_COUNTER_INCREMENT = "counter_increment"
+        private const val STATE_COUNTER_PADDING = "counter_padding"
         private const val STATE_MODE = "mode"
         private const val STATE_REGEX = "regex"
         private const val STATE_MATCH_CASE = "match_case"
         private const val STATE_MATCH_ALL = "match_all"
         private const val STATE_KEEP_EXTENSION = "keep_extension"
         private const val PREVIEW_DEBOUNCE_MILLIS = 150L
-        private const val DEFAULT_TEMPLATE = "File_\${start=1;padding=3}"
-        private const val COUNTER_TOKEN = "\${start=1;padding=3}"
-        private const val DATE_TOKEN = "\$YYYY-\$MM-\$DD"
+        private const val DEFAULT_TEMPLATE = "File_[n]"
+        private const val DEFAULT_COUNTER_START = "1"
+        private const val DEFAULT_COUNTER_INCREMENT = "1"
+        private const val DEFAULT_COUNTER_PADDING = "3"
+        private const val COUNTER_TOKEN = "[n]"
+        private const val NAME_TOKEN = "[name]"
+        private const val DATE_TOKEN = "[date]"
+        private const val TIME_TOKEN = "[time]"
 
         fun show(files: FileItemSet, fragment: Fragment) {
             BatchRenameDialogFragment().putArgs(Args(files.copyOrdered())).show(fragment)

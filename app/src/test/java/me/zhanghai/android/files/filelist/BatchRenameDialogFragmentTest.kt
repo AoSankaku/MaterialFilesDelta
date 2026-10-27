@@ -6,11 +6,13 @@ import android.app.Application
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
+import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.textfield.TextInputLayout
 import java.net.URI
 import java.text.Collator
 import java.util.concurrent.TimeUnit
@@ -78,6 +80,117 @@ class BatchRenameDialogFragmentTest {
             assertEquals("Trip_[n]", edit.text.toString())
         }
     }
+
+    @Test
+    fun counterFieldsUpdatePreviewAndSurviveRecreation() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            var parent = RenameHostFragment()
+            controller.get().supportFragmentManager.beginTransaction()
+                .add(parent, "rename-host").commitNow()
+            var dialog = showDialog(parent, fileItemSetOf(file("alpha.txt"), file("beta.txt")))
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            edit(dialog, R.id.counterStartEdit).setText("10")
+            edit(dialog, R.id.counterIncrementEdit).setText("2")
+            edit(dialog, R.id.counterPaddingEdit).setText("4")
+            await(dialog) { isApplyEnabled(dialog) }
+            assertEquals(listOf("File_0010.txt", "File_0012.txt"), previewNames(dialog))
+
+            controller.recreate()
+            parent = controller.get().supportFragmentManager.findFragmentByTag("rename-host")
+                as RenameHostFragment
+            dialog = parent.childFragmentManager.findFragmentByTag(DIALOG_TAG)
+                as BatchRenameDialogFragment
+            await(dialog) { isApplyEnabled(dialog) }
+            assertEquals("10", edit(dialog, R.id.counterStartEdit).text.toString())
+            assertEquals("2", edit(dialog, R.id.counterIncrementEdit).text.toString())
+            assertEquals("4", edit(dialog, R.id.counterPaddingEdit).text.toString())
+            assertEquals(listOf("File_0010.txt", "File_0012.txt"), previewNames(dialog))
+            (dialog.requireDialog() as AlertDialog)
+                .getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(listOf("File_0010.txt", "File_0012.txt"), parent.renamed?.second)
+        }
+    }
+
+    @Test
+    fun invalidCounterFieldsBlockApplyAndRecoverOrAreIgnoredWithoutCounter() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = RenameHostFragment()
+            controller.get().supportFragmentManager.beginTransaction()
+                .add(parent, "rename-host").commitNow()
+            val dialog = showDialog(parent, fileItemSetOf(file("alpha.txt"), file("beta.txt")))
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            await(dialog) { isApplyEnabled(dialog) }
+            val invalidFields = listOf(
+                Triple(R.id.counterStartEdit, R.id.counterStartLayout, ""),
+                Triple(R.id.counterIncrementEdit, R.id.counterIncrementLayout, "0"),
+                Triple(R.id.counterPaddingEdit, R.id.counterPaddingLayout, "21")
+            )
+            for ((editId, layoutId, invalidText) in invalidFields) {
+                val field = edit(dialog, editId)
+                val previousText = field.text.toString()
+                field.setText(invalidText)
+                assertFalse("An edited preview must not be applied", isApplyEnabled(dialog))
+                await(dialog) {
+                    dialog.requireDialog().findViewById<TextInputLayout>(layoutId).error != null
+                }
+                assertFalse(isApplyEnabled(dialog))
+                field.setText(previousText)
+                await(dialog) { isApplyEnabled(dialog) }
+                assertEquals(null,
+                    dialog.requireDialog().findViewById<TextInputLayout>(layoutId).error)
+            }
+            edit(dialog, R.id.counterStartEdit).setText("")
+            edit(dialog, R.id.templateEdit).setText("[name]_renamed")
+            await(dialog) { isApplyEnabled(dialog) }
+            assertEquals(View.GONE,
+                dialog.requireDialog().findViewById<View>(R.id.counterFields).visibility)
+            assertEquals(listOf("alpha_renamed.txt", "beta_renamed.txt"), previewNames(dialog))
+            edit(dialog, R.id.templateEdit).setText("[n]")
+            await(dialog) {
+                dialog.requireDialog().findViewById<TextInputLayout>(R.id.counterStartLayout)
+                    .error != null
+            }
+            assertFalse(isApplyEnabled(dialog))
+        }
+    }
+
+    @Test
+    fun tokenButtonsReplaceSelectionInActiveModeAndDoNotWriteIntoCounterField() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = RenameHostFragment()
+            controller.get().supportFragmentManager.beginTransaction()
+                .add(parent, "rename-host").commitNow()
+            val dialog = showDialog(parent, fileItemSetOf(file("alpha.txt"), file("beta.txt")))
+            val buttons = listOf(R.id.insertCounterButton to "[n]",
+                R.id.insertNameButton to "[name]", R.id.insertDateButton to "[date]",
+                R.id.insertTimeButton to "[time]")
+            for ((buttonId, token) in buttons) {
+                for ((start, end) in listOf(7 to 10, 10 to 7)) {
+                    val replacement = edit(dialog, R.id.replacementEdit)
+                    replacement.setText("prefix_old_suffix")
+                    replacement.setSelection(start, end)
+                    dialog.requireDialog().findViewById<View>(buttonId).performClick()
+                    assertEquals("prefix_${token}_suffix", replacement.text.toString())
+                    assertEquals(7 + token.length, replacement.selectionStart)
+                }
+            }
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            val template = edit(dialog, R.id.templateEdit)
+            template.setText("Trip_[n]")
+            template.setSelection(0, 4)
+            edit(dialog, R.id.counterStartEdit).requestFocus()
+            dialog.requireDialog().findViewById<View>(R.id.insertNameButton).performClick()
+            assertEquals("[name]_[n]", template.text.toString())
+            assertEquals("1", edit(dialog, R.id.counterStartEdit).text.toString())
+            edit(dialog, R.id.counterStartEdit).setText("7")
+            dialog.requireDialog().findViewById<View>(R.id.replaceModeRadio).performClick()
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            assertEquals("7", edit(dialog, R.id.counterStartEdit).text.toString())
+        }
+    }
+
+    private fun edit(dialog: BatchRenameDialogFragment, id: Int): EditText =
+        dialog.requireDialog().findViewById(id)
 
     @Test
     fun reorderUpdatesCounterOrderAndSurvivesStopStartAndRecreation() {

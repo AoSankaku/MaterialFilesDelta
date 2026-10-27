@@ -138,59 +138,141 @@
                         android:layout_height="wrap_content"
                         android:inputType="textNoSuggestions" />
                 </com.google.android.material.textfield.TextInputLayout>
+
             </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/counterFields"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:orientation="vertical"
+                android:paddingStart="?dialogPreferredPadding"
+                android:paddingEnd="?dialogPreferredPadding"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/batch_rename_counter_settings"
+                    android:textAppearance="?textAppearanceListItemSecondary" />
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/counterStartLayout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/batch_rename_counter_start">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/counterStartEdit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="numberSigned"
+                        android:text="1" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/counterIncrementLayout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/batch_rename_counter_increment">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/counterIncrementEdit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="numberSigned"
+                        android:text="1" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/counterPaddingLayout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/batch_rename_counter_padding">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/counterPaddingEdit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="number"
+                        android:text="3" />
+                </com.google.android.material.textfield.TextInputLayout>
+            </LinearLayout>
+
+            <CheckBox
+                android:id="@+id/keepExtensionCheck"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:minHeight="@dimen/touch_target_size"
+                android:paddingStart="?dialogPreferredPadding"
+                android:paddingEnd="?dialogPreferredPadding"
+                android:text="@string/batch_rename_keep_extension" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="?dialogPreferredPadding"
                 android:paddingEnd="?dialogPreferredPadding">
-
-                <CheckBox
-                    android:id="@+id/keepExtensionCheck"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:checked="true"
-                    android:minHeight="@dimen/touch_target_size"
-                    android:text="@string/batch_rename_keep_extension" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/insertCounterButton"
                     style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="48dp"
-                    android:minWidth="0dp"
+                    android:layout_weight="1"
+                    android:minWidth="48dp"
                     android:text="@string/batch_rename_insert_counter" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/insertNameButton"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:minWidth="48dp"
+                    android:text="@string/batch_rename_insert_name" />
             </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="?dialogPreferredPadding"
                 android:paddingEnd="?dialogPreferredPadding">
 
-                <TextView
-                    android:id="@+id/syntaxHelp"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:paddingEnd="8dp"
-                    android:text="@string/batch_rename_syntax_help"
-                    android:textAppearance="?textAppearanceListItemSecondary" />
-
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/insertDateButton"
                     style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="48dp"
-                    android:minWidth="0dp"
+                    android:layout_weight="1"
+                    android:minWidth="48dp"
                     android:text="@string/batch_rename_insert_date" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/insertTimeButton"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:minWidth="48dp"
+                    android:text="@string/batch_rename_insert_time" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/syntaxHelp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="?dialogPreferredPadding"
+                android:paddingTop="4dp"
+                android:paddingEnd="?dialogPreferredPadding"
+                android:text="@string/batch_rename_syntax_help"
+                android:textAppearance="?textAppearanceListItemSecondary" />
 
             <TextView
                 android:id="@+id/previewTitle"

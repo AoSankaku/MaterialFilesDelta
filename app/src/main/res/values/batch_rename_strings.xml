@@ -12,7 +12,13 @@
     <string name="batch_rename_match_all">Replace all matches</string>
     <string name="batch_rename_keep_extension">Keep file extension</string>
     <string name="batch_rename_insert_counter">Counter</string>
+    <string name="batch_rename_insert_name">Name</string>
     <string name="batch_rename_insert_date">Date</string>
+    <string name="batch_rename_insert_time">Time</string>
+    <string name="batch_rename_counter_settings">Numbering: start · step · minimum digits (0 = no padding)</string>
+    <string name="batch_rename_counter_start">Start number</string>
+    <string name="batch_rename_counter_increment">Step (negative allowed)</string>
+    <string name="batch_rename_counter_padding">Minimum digits (0–20)</string>
     <string name="batch_rename_preview">Preview · move files to change numbering order</string>
     <string name="batch_rename_choose_directory">Select files from the same directory to batch rename.</string>
     <string name="batch_rename_move_up">Move %1$s up</string>
@@ -20,8 +26,11 @@
     <string name="batch_rename_error_invalid_regex">The regular expression is invalid.</string>
     <string name="batch_rename_error_invalid_replacement">The replacement expression is invalid.</string>
     <string name="batch_rename_error_invalid_counter">The counter expression is invalid.</string>
+    <string name="batch_rename_error_invalid_counter_start">Enter a signed integer with up to 20 digits.</string>
+    <string name="batch_rename_error_invalid_counter_increment">Enter a nonzero signed integer with up to 20 digits.</string>
+    <string name="batch_rename_error_invalid_counter_padding">Enter a value from 0 to 20.</string>
     <string name="batch_rename_error_invalid_name">The generated file name is invalid.</string>
     <string name="batch_rename_error_duplicate_name">Two files would have the same name.</string>
     <string name="batch_rename_error_name_exists">A file with this name already exists.</string>
-    <string name="batch_rename_syntax_help">Counter: ${} or ${start=1;padding=3;increment=1}. Date/time: $YYYY $MM $DD $hh $mm $ss. Java regex replacement groups: $1; literal dollar: $$. Dates use creation time when available, otherwise last modified time.</string>
+    <string name="batch_rename_syntax_help">Insert with the buttons. Type [[n]] to use [n] literally. Dates and times use each file’s creation or last modified time.</string>
 </resources>

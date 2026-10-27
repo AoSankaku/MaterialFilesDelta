@@ -53,6 +53,77 @@ class BatchRenameTest {
     }
 
     @Test
+    fun counterFieldsControlEveryShortCounterAndAllowDescendingLargeNumbers() {
+        val options = BatchRenameOptions(mode = BatchRenameMode.TEMPLATE,
+            replacement = "[n]_[name]_[n]", counterStart = "3", counterIncrement = "-2",
+            counterPadding = "3")
+        assertEquals(listOf("003_a_003.txt", "001_b_001.txt", "-001_c_-001.txt"),
+            previewBatchRename(names("a.txt", "b.txt", "c.txt"), options).map { it.name })
+        assertEquals(listOf("99999999999999999999.txt", "100000000000000000001.txt"),
+            previewBatchRename(names("a.txt", "b.txt"), options.copy(replacement = "[n]",
+                counterStart = "99999999999999999999", counterIncrement = "2",
+                counterPadding = "0")).map { it.name })
+        assertEquals("-00000000000000000001.txt", previewBatchRename(names("a.txt"),
+            options.copy(replacement = "[n]", counterStart = "-1",
+                counterPadding = "20")).single().name)
+    }
+
+    @Test
+    fun invalidCounterFieldsReportTheFieldAndAreIgnoredWhenUnused() {
+        val options = BatchRenameOptions(mode = BatchRenameMode.TEMPLATE, replacement = "[n]")
+        val invalidOptions = listOf(
+            options.copy(counterStart = "") to BatchRenameError.INVALID_COUNTER_START,
+            options.copy(counterStart = "-") to BatchRenameError.INVALID_COUNTER_START,
+            options.copy(counterStart = "1.5") to BatchRenameError.INVALID_COUNTER_START,
+            options.copy(counterStart = "100000000000000000000") to BatchRenameError.INVALID_COUNTER_START,
+            options.copy(counterIncrement = "0") to BatchRenameError.INVALID_COUNTER_INCREMENT,
+            options.copy(counterIncrement = "-") to BatchRenameError.INVALID_COUNTER_INCREMENT,
+            options.copy(counterIncrement = "100000000000000000000") to BatchRenameError.INVALID_COUNTER_INCREMENT,
+            options.copy(counterPadding = "") to BatchRenameError.INVALID_COUNTER_PADDING,
+            options.copy(counterPadding = "-1") to BatchRenameError.INVALID_COUNTER_PADDING,
+            options.copy(counterPadding = "21") to BatchRenameError.INVALID_COUNTER_PADDING,
+            options.copy(counterPadding = "99999999999999999999") to BatchRenameError.INVALID_COUNTER_PADDING
+        )
+        for ((invalid, error) in invalidOptions) {
+            assertEquals(error, assertThrows(BatchRenameException::class.java) {
+                previewBatchRename(names("a.txt"), invalid)
+            }.error)
+            assertEquals("literal.txt", previewBatchRename(names("a.txt"),
+                invalid.copy(replacement = "literal")).single().name)
+            assertEquals("[n].txt", previewBatchRename(names("a.txt"),
+                invalid.copy(replacement = "[[n]]")).single().name)
+        }
+    }
+
+    @Test
+    fun simpleAndLegacyCountersRetainIndependentSettings() {
+        val options = BatchRenameOptions(mode = BatchRenameMode.TEMPLATE,
+            replacement = "[n]_\${start=5;padding=2;increment=3}_\${}",
+            counterStart = "+10", counterIncrement = "2", counterPadding = "0")
+        assertEquals(listOf("10_05_0.txt", "12_08_1.txt"),
+            previewBatchRename(names("a.txt", "b.txt"), options).map { it.name })
+        assertEquals("0.txt", previewBatchRename(names("a.txt"), options.copy(
+            replacement = "\${}", counterStart = "", counterIncrement = "0",
+            counterPadding = "-1")).single().name)
+    }
+
+    @Test
+    fun originalNameHandlesDotFilesDirectoriesCompoundExtensionsAndGroups() {
+        val options = BatchRenameOptions(mode = BatchRenameMode.TEMPLATE,
+            replacement = "[name]_[n]")
+        assertEquals(listOf(".nomedia_001", "dir.txt_002", "photo_003.tar.gz"),
+            previewBatchRename(listOf(BatchRenameItem(".nomedia"),
+                BatchRenameItem("dir.txt", true), BatchRenameItem("photo.tar.gz")), options)
+                .map { it.name })
+        assertEquals("[n]_[n]_001.txt", previewBatchRename(names("[n].txt"),
+            BatchRenameOptions(search = "(.*)", replacement = "\$1_[name]_[n]",
+                useRegex = true, matchAll = false)).single().name)
+        assertEquals("[n].txt", previewBatchRename(names("a.txt"),
+            BatchRenameOptions(search = "a", replacement = "\\[n]", useRegex = true,
+                counterStart = "")).single().name)
+    }
+
+    @Test
     fun literalReplacementPreservesExtensionsAndHonorsCaseAndOccurrenceOptions() {
         val items = names("Cat_cat.tar.gz", "cat.txt", "other.txt")
         val options = BatchRenameOptions(search = "cat", replacement = "dog", matchCase = false,

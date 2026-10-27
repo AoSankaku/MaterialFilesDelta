@@ -14,6 +14,45 @@ class BatchRenameTest {
     private fun names(vararg names: String) = names.map { BatchRenameItem(it) }
 
     @Test
+    fun shortTokensUseOriginalNamesAndOneBasedPaddedCounters() {
+        val options = BatchRenameOptions(mode = BatchRenameMode.TEMPLATE,
+            replacement = "[name]_[n]")
+        assertEquals(listOf("photo_001.jpg", "notes_002.txt"),
+            previewBatchRename(names("photo.jpg", "notes.txt"), options).map { it.name })
+        assertEquals("photo.jpg_001", previewBatchRename(names("photo.jpg"),
+            options.copy(keepExtension = false)).single().name)
+    }
+
+    @Test
+    fun shortTokensSupportDatesTimesEscapingAndLiteralFileNameText() {
+        val previousZone = TimeZone.getDefault()
+        val previousLocale = Locale.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            Locale.setDefault(Locale.US)
+            val calendar = Calendar.getInstance().apply {
+                clear()
+                set(2024, Calendar.FEBRUARY, 3, 14, 5, 6)
+            }
+            val options = BatchRenameOptions(mode = BatchRenameMode.TEMPLATE,
+                replacement = "[date]_[time]_[name]_[[n]]_[unknown]")
+            assertEquals("2024-02-03_14-05-06_[n]_[n]_[unknown].txt",
+                previewBatchRename(listOf(BatchRenameItem("[n].txt",
+                    dateMillis = calendar.timeInMillis)), options).single().name)
+        } finally {
+            TimeZone.setDefault(previousZone)
+            Locale.setDefault(previousLocale)
+        }
+    }
+
+    @Test
+    fun shortCounterWorksInReplacementModeWithoutConsumingUnmatchedItems() {
+        assertEquals(listOf("other.txt", "001001.txt", "002.txt"),
+            previewBatchRename(names("other.txt", "aa.txt", "a.txt"),
+                BatchRenameOptions(search = "a", replacement = "[n]")).map { it.name })
+    }
+
+    @Test
     fun literalReplacementPreservesExtensionsAndHonorsCaseAndOccurrenceOptions() {
         val items = names("Cat_cat.tar.gz", "cat.txt", "other.txt")
         val options = BatchRenameOptions(search = "cat", replacement = "dog", matchCase = false,

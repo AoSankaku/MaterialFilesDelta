@@ -61,6 +61,25 @@ class BatchRenameDialogFragmentTest {
     }
 
     @Test
+    fun defaultTemplateAndCounterButtonUseShortSyntax() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = RenameHostFragment()
+            controller.get().supportFragmentManager.beginTransaction()
+                .add(parent, "rename-host").commitNow()
+            val dialog = showDialog(parent, fileItemSetOf(file("alpha.txt"), file("beta.txt")))
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            val edit = dialog.requireDialog().findViewById<android.widget.EditText>(R.id.templateEdit)
+            assertEquals("File_[n]", edit.text.toString())
+            await(dialog) { isApplyEnabled(dialog) }
+            assertEquals(listOf("File_001.txt", "File_002.txt"), previewNames(dialog))
+            edit.setText("Trip_")
+            edit.setSelection(edit.length())
+            dialog.requireDialog().findViewById<View>(R.id.insertCounterButton).performClick()
+            assertEquals("Trip_[n]", edit.text.toString())
+        }
+    }
+
+    @Test
     fun reorderUpdatesCounterOrderAndSurvivesStopStartAndRecreation() {
         Robolectric.buildActivity(Host::class.java).setup().use { controller ->
             val host = controller.get()

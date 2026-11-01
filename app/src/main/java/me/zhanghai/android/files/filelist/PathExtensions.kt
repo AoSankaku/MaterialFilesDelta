@@ -52,7 +52,7 @@ fun Path.toUserFriendlyString(): String = when {
 }
 
 fun Path.isArchiveFile(mimeType: MimeType): Boolean =
-    !isArchivePath && mimeType != MimeType.DIRECTORY && (
+    mimeType != MimeType.DIRECTORY && (
         mimeType.isSupportedArchive ||
             fileName?.toString()?.let { RarArchiveVolumes.parseName(it) != null } == true
         )

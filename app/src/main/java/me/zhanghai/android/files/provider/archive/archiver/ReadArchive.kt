@@ -142,11 +142,15 @@ class ReadArchive : Closeable {
     }
 
     @Throws(ArchiveException::class)
-    constructor(volumes: List<java8.nio.file.Path>, passwords: List<String>) {
+    constructor(
+        volumes: List<java8.nio.file.Path>,
+        passwords: List<String>,
+        openChannel: (java8.nio.file.Path) -> SeekableByteChannel = { it.newByteChannel() }
+    ) {
         var successful = false
         try {
             require(volumes.isNotEmpty())
-            val inputs = MultiVolumeInputs(volumes)
+            val inputs = MultiVolumeInputs(volumes, openChannel)
             callbackInputs = inputs
             Archive.setCharset(archive, StandardCharsets.UTF_8.name().toByteArray())
             Archive.readSupportFilterAll(archive)
@@ -376,12 +380,15 @@ class ReadArchive : Closeable {
         }
     }
 
-    private inner class MultiVolumeInputs(private val paths: List<java8.nio.file.Path>) : Closeable {
+    private inner class MultiVolumeInputs(
+        private val paths: List<java8.nio.file.Path>,
+        private val openChannel: (java8.nio.file.Path) -> SeekableByteChannel
+    ) : Closeable {
         val allVolumesSeekable: Boolean = probeSeekableChannels()
         private val volumeInputs = mutableListOf<VolumeInput>()
 
         fun newVolumeInput(path: java8.nio.file.Path): VolumeInput =
-            VolumeInput(path, allVolumesSeekable).also { volumeInputs += it }
+            VolumeInput(path, allVolumesSeekable, openChannel).also { volumeInputs += it }
 
         private fun probeSeekableChannels(): Boolean {
             for (path in paths) {
@@ -394,7 +401,7 @@ class ReadArchive : Closeable {
             var channel: SeekableByteChannel? = null
             var result = true
             try {
-                val openedChannel = path.newByteChannel()
+                val openedChannel = openChannel(path)
                 channel = openedChannel
                 val position = openedChannel.position()
                 openedChannel.position(position)
@@ -435,7 +442,8 @@ class ReadArchive : Closeable {
 
     private inner class VolumeInput(
         private val path: java8.nio.file.Path,
-        private val useChannel: Boolean
+        private val useChannel: Boolean,
+        private val openChannel: (java8.nio.file.Path) -> SeekableByteChannel
     ) : Closeable {
         private var channel: SeekableByteChannel? = null
         private var inputStream: InputStream? = null
@@ -446,7 +454,7 @@ class ReadArchive : Closeable {
             if (channel != null || inputStream != null) return
             try {
                 if (useChannel) {
-                    channel = path.newByteChannel()
+                    channel = openChannel(path)
                 } else {
                     inputStream = path.newInputStream()
                 }

@@ -17,6 +17,7 @@ class FileSystemCache<K : Any, FS : FileSystem?> {
 
     fun create(key: K, fileSystemCreator: () -> FS): FS {
         synchronized(lock) {
+            removeStaleEntriesLocked()
             var fileSystem = fileSystems[key]?.get()
             if (fileSystem != null) {
                 throw FileSystemAlreadyExistsException(key.toString())
@@ -29,6 +30,7 @@ class FileSystemCache<K : Any, FS : FileSystem?> {
 
     fun getOrCreate(key: K, fileSystemCreator: () -> FS): FS {
         synchronized(lock) {
+            removeStaleEntriesLocked()
             var fileSystem = fileSystems[key]?.get()
             if (fileSystem != null) {
                 return fileSystem
@@ -41,6 +43,7 @@ class FileSystemCache<K : Any, FS : FileSystem?> {
 
     operator fun get(key: K): FS {
         synchronized(lock) {
+            removeStaleEntriesLocked()
             val fileSystem = fileSystems[key]?.get()
             if (fileSystem == null) {
                 fileSystems.remove(key)
@@ -57,6 +60,15 @@ class FileSystemCache<K : Any, FS : FileSystem?> {
             if (currentFileSystem == null || currentFileSystem == fileSystem) {
                 fileSystems.remove(key)
             }
+        }
+    }
+
+    private fun removeStaleEntriesLocked() {
+        // A path key can retain its parent filesystem (and a nested archive's disk cache)
+        // even after this entry's weakly referenced filesystem has been collected.
+        val iterator = fileSystems.values.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().get() == null) iterator.remove()
         }
     }
 }

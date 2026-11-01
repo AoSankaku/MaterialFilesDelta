@@ -36,10 +36,11 @@ object ArchiveReader {
     fun readEntries(
         file: Path,
         passwords: List<String>,
-        rootPath: Path
+        rootPath: Path,
+        openChannel: (Path) -> SeekableByteChannel = { it.newByteChannel() }
     ): Pair<Map<Path, ReadArchive.Entry>, Map<Path, List<Path>>> {
         val entries = mutableMapOf<Path, ReadArchive.Entry>()
-        val rawEntries = readEntries(file, passwords)
+        val rawEntries = readEntries(file, passwords, openChannel)
         for (entry in rawEntries) {
             validateSymbolicLinkTarget(entry)
             var path = rootPath.resolve(entry.name)
@@ -105,12 +106,14 @@ object ArchiveReader {
     }
 
     @Throws(IOException::class)
-    private fun readEntries(file: Path, passwords: List<String>): List<ReadArchive.Entry> {
+    private fun readEntries(
+        file: Path, passwords: List<String>, openChannel: (Path) -> SeekableByteChannel
+    ): List<ReadArchive.Entry> {
         val charset = archiveFileNameCharset
-        if (isIncompleteZip(file)) {
-            return IncompleteZipArchive.readEntries(file.newInputStream(), charset)
+        if (isIncompleteZip { openChannel(file) }) {
+            return IncompleteZipArchive.readEntries(openChannel(file).newInputStream(), charset)
         }
-        val (archive, closeable) = openArchive(file, passwords)
+        val (archive, closeable) = openArchive(file, passwords, openChannel)
         return closeable.use {
             val entries = ArrayList<ReadArchive.Entry>()
             val budget = ArchiveMetadataBudget()
@@ -129,16 +132,18 @@ object ArchiveReader {
         passwords: List<String>,
         entry: ReadArchive.Entry,
         maxExpandedSize: Long = ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE,
-        expansionBudget: ArchiveExpansionBudget = ArchiveExpansionBudget()
+        expansionBudget: ArchiveExpansionBudget = ArchiveExpansionBudget(),
+        openChannel: (Path) -> SeekableByteChannel = { it.newByteChannel() }
     ): InputStream? {
         require(maxExpandedSize in 0..ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE)
         val charset = archiveFileNameCharset
-        if (isIncompleteZip(file)) {
+        if (isIncompleteZip { openChannel(file) }) {
             return IncompleteZipArchive.newInputStream(
-                file.newInputStream(), charset, entry.name, maxExpandedSize, expansionBudget
+                openChannel(file).newInputStream(), charset, entry.name, maxExpandedSize,
+                expansionBudget
             )
         }
-        val (archive, closeable) = openArchive(file, passwords)
+        val (archive, closeable) = openArchive(file, passwords, openChannel)
         var successful = false
         return try {
             val budget = ArchiveMetadataBudget()
@@ -164,9 +169,9 @@ object ArchiveReader {
         }
     }
 
-    private fun isIncompleteZip(file: Path): Boolean {
+    private fun isIncompleteZip(openChannel: () -> SeekableByteChannel): Boolean {
         val channel = try {
-            file.newByteChannel()
+            openChannel()
         } catch (e: InterruptedIOException) {
             throw e
         } catch (_: IOException) {
@@ -188,16 +193,17 @@ object ArchiveReader {
     @Throws(IOException::class)
     private fun openArchive(
         file: Path,
-        passwords: List<String>
+        passwords: List<String>,
+        openChannel: (Path) -> SeekableByteChannel
     ): Pair<ArchiveSession, ArchiveCloseable> {
         val volumes = RarArchiveVolumes.resolve(file)
         if (volumes.size > 1) {
-            val archive = ReadArchive(volumes, passwords)
+            val archive = ReadArchive(volumes, passwords, openChannel)
             val session = LibarchiveSession(archive)
             return session to ArchiveCloseable(session)
         }
         var channelToClose = try {
-            CacheSizeSeekableByteChannel(file.newByteChannel())
+            CacheSizeSeekableByteChannel(openChannel(file))
         } catch (e: InterruptedIOException) {
             throw e
         } catch (e: Exception) {
@@ -220,7 +226,7 @@ object ArchiveReader {
                     } catch (_: IOException) {
                         initialChannel.close()
                         channelToClose = null
-                        channelToClose = openSeekableChannel(file)
+                        channelToClose = openSeekableChannel { openChannel(file) }
                         null
                     }
                     if (sevenZArchive != null && sevenZArchive.hasEncryptedEntries) {
@@ -234,7 +240,7 @@ object ArchiveReader {
                         channelToClose = null
                     }
                     if (channelToClose == null) {
-                        channelToClose = openSeekableChannel(file)
+                        channelToClose = openSeekableChannel { openChannel(file) }
                     }
                 }
                 val archiveChannel = channelToClose
@@ -290,8 +296,8 @@ object ArchiveReader {
         }
     }
 
-    private fun openSeekableChannel(file: Path): SeekableByteChannel? = try {
-        CacheSizeSeekableByteChannel(file.newByteChannel())
+    private fun openSeekableChannel(openChannel: () -> SeekableByteChannel): SeekableByteChannel? = try {
+        CacheSizeSeekableByteChannel(openChannel())
     } catch (e: InterruptedIOException) {
         throw e
     } catch (e: Exception) {

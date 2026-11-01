@@ -7,6 +7,7 @@ package me.zhanghai.android.files.provider.archive
 
 import android.os.Parcel
 import android.os.Parcelable
+import java8.nio.channels.SeekableByteChannel
 import java8.nio.file.ClosedFileSystemException
 import java8.nio.file.FileStore
 import java8.nio.file.FileSystem
@@ -18,6 +19,7 @@ import java8.nio.file.PathMatcher
 import java8.nio.file.WatchService
 import java8.nio.file.attribute.UserPrincipalLookupService
 import java8.nio.file.spi.FileSystemProvider
+import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveExpansionBudget
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveReader
 import me.zhanghai.android.files.provider.archive.archiver.ReadArchive
@@ -25,7 +27,11 @@ import me.zhanghai.android.files.provider.common.ByteString
 import me.zhanghai.android.files.provider.common.ByteStringBuilder
 import me.zhanghai.android.files.provider.common.ByteStringListPathCreator
 import me.zhanghai.android.files.provider.common.IsDirectoryException
+import me.zhanghai.android.files.provider.common.newByteChannel
+import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.common.toByteString
+import me.zhanghai.android.files.provider.root.isRunningAsRoot
+import me.zhanghai.android.files.provider.root.rootContext
 import me.zhanghai.android.libarchive.ArchiveException
 import java.io.IOException
 import java.io.InputStream
@@ -62,6 +68,23 @@ internal class ArchiveFileSystem(
 
     private var tree: Map<Path, List<Path>>? = null
 
+    // Keep one materialized source per volume for this nested filesystem, rather than
+    // re-expanding its parent for every signature check, directory listing and file preview.
+    private val archiveFileCaches = mutableMapOf<Path, ArchiveEntryCache>()
+
+    private fun newArchiveByteChannel(source: Path): SeekableByteChannel = synchronized(lock) {
+        if (!isOpen) throw ClosedFileSystemException()
+        if (!source.isArchivePath) {
+            source.newByteChannel()
+        } else {
+            val cache = archiveFileCaches.getOrPut(source) {
+                val context = if (isRunningAsRoot) rootContext else application
+                ArchiveEntryCache.open(context.cacheDir) { source.newInputStream() }
+            }
+            cache.newChannel()
+        }
+    }
+
     @Throws(IOException::class)
     fun getEntry(path: Path): ReadArchive.Entry =
         synchronized(lock) {
@@ -85,7 +108,8 @@ internal class ArchiveFileSystem(
             }
             val inputStream = try {
                 ArchiveReader.newInputStream(
-                    archiveFile, passwords, entry, expansionBudget = expansionBudget
+                    archiveFile, passwords, entry, expansionBudget = expansionBudget,
+                    openChannel = ::newArchiveByteChannel
                 )
             } catch (e: ArchiveException) {
                 throw e.toFileSystemOrInterruptedIOException(file)
@@ -130,6 +154,8 @@ internal class ArchiveFileSystem(
                 throw ClosedFileSystemException()
             }
             isRefreshNeeded = true
+            archiveFileCaches.values.forEach { it.close() }
+            archiveFileCaches.clear()
             expansionBudget = ArchiveExpansionBudget()
         }
     }
@@ -141,7 +167,9 @@ internal class ArchiveFileSystem(
         }
         if (isRefreshNeeded) {
             val entriesAndTree = try {
-                ArchiveReader.readEntries(archiveFile, passwords, rootDirectory)
+                ArchiveReader.readEntries(
+                    archiveFile, passwords, rootDirectory, ::newArchiveByteChannel
+                )
             } catch (e: ArchiveException) {
                 throw e.toFileSystemOrInterruptedIOException(file)
             }
@@ -163,6 +191,8 @@ internal class ArchiveFileSystem(
             entries = null
             tree = null
             isOpen = false
+            archiveFileCaches.values.forEach { it.close() }
+            archiveFileCaches.clear()
         }
     }
 

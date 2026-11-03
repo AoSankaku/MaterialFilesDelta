@@ -109,7 +109,8 @@ internal class ArchiveFileSystem(
             val inputStream = try {
                 ArchiveReader.newInputStream(
                     archiveFile, passwords, entry, expansionBudget = expansionBudget,
-                    openChannel = ::newArchiveByteChannel
+                    openChannel = ::newArchiveByteChannel,
+                    passwordRequiredPath = file
                 )
             } catch (e: ArchiveException) {
                 throw e.toFileSystemOrInterruptedIOException(file)
@@ -168,7 +169,8 @@ internal class ArchiveFileSystem(
         if (isRefreshNeeded) {
             val entriesAndTree = try {
                 ArchiveReader.readEntries(
-                    archiveFile, passwords, rootDirectory, ::newArchiveByteChannel
+                    archiveFile, passwords, rootDirectory, ::newArchiveByteChannel,
+                    rootDirectory
                 )
             } catch (e: ArchiveException) {
                 throw e.toFileSystemOrInterruptedIOException(file)

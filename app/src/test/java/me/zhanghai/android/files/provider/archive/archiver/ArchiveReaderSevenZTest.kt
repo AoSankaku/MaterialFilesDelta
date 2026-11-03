@@ -13,6 +13,8 @@ import java8.nio.channels.SeekableByteChannel
 import java8.nio.file.Paths
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.provider.archive.ArchivePasswordRequiredException
+import me.zhanghai.android.files.provider.archive.archiveFile
+import me.zhanghai.android.files.provider.archive.isArchivePath
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,6 +62,8 @@ class ArchiveReaderSevenZTest {
             }
         }
         assertNotNull(missingPasswordException.message)
+        assertTrue(missingPasswordException.path.isArchivePath)
+        assertEquals(Paths.get(archiveFile.path), missingPasswordException.path.archiveFile)
 
         val incorrectPasswordException = assertThrows(ArchivePasswordRequiredException::class.java) {
             newReader(archiveFile, listOf("incorrect")).use { reader ->
@@ -70,6 +74,8 @@ class ArchiveReaderSevenZTest {
             }
         }
         assertNotNull(incorrectPasswordException.message)
+        assertTrue(incorrectPasswordException.path.isArchivePath)
+        assertEquals(Paths.get(archiveFile.path), incorrectPasswordException.path.archiveFile)
 
         newReader(archiveFile, listOf("correct")).use { reader ->
             assertTrue(reader.hasEncryptedEntries)

@@ -22,6 +22,8 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import java8.nio.file.Path
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import me.zhanghai.android.files.fileaction.ArchivePasswordPrompt
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.TextEditorFragmentBinding
@@ -54,6 +56,9 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
     private lateinit var onBackPressedCallback: OnBackPressedCallback
 
     private var isSettingText = false
+
+    private val archivePasswordPrompt by lazy { ArchivePasswordPrompt(this) }
+    private var archivePasswordJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -208,6 +213,21 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
                 }
             }
             is DataState.Error -> {
+                if (ArchivePasswordPrompt.findPasswordRequest(state.throwable) != null) {
+                    binding.errorText.clear()
+                    binding.progress.fadeInUnsafe()
+                    if (archivePasswordJob == null) {
+                        archivePasswordJob = viewLifecycleOwner.lifecycleScope.launch {
+                            try {
+                                if (archivePasswordPrompt.request(state.throwable)) viewModel.reload()
+                                else requireActivity().finish()
+                            } finally {
+                                archivePasswordJob = null
+                            }
+                        }
+                    }
+                    return
+                }
                 state.throwable.printStackTrace()
                 binding.progress.fadeOutUnsafe()
                 binding.errorText.showError(state.throwable, ErrorContext.TEXT)

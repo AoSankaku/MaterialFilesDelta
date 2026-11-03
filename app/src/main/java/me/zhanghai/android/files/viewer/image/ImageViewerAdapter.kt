@@ -42,6 +42,7 @@ import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.guessFromPath
 import me.zhanghai.android.files.file.isImage
 import me.zhanghai.android.files.file.isVideo
+import me.zhanghai.android.files.fileaction.ArchivePasswordPrompt
 import me.zhanghai.android.files.provider.common.AndroidFileTypeDetector
 import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.common.readAttributes
@@ -65,7 +66,8 @@ internal class ImageViewerAdapter(
     private val listener: (View) -> Unit,
     private val onNavigateToPosition: (Int) -> Unit,
     private val onVideoControlsVisibilityChanged: (Boolean) -> Unit,
-    initialPosition: Int
+    initialPosition: Int,
+    private val requestArchivePassword: suspend (Throwable) -> Boolean = { false }
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
     private val boundHolders = linkedSetOf<ViewHolder>()
     private val videoBrightnessSession = VideoBrightnessSession()
@@ -84,6 +86,7 @@ internal class ImageViewerAdapter(
         holder.imageLoadJob?.cancel()
         disposeNativeViews(holder)
         val generation = ++holder.bindingGeneration
+        holder.passwordPending = false
         val path = getItem(position)
         holder.path = path
         val binding = holder.binding
@@ -155,6 +158,10 @@ internal class ImageViewerAdapter(
             val isActive = foreground && position == currentPosition
             holder.videoPlayer?.setActive(isActive)
             val path = holder.path ?: continue
+            if (isActive && holder.passwordPending) {
+                onBindViewHolder(holder, position)
+                continue
+            }
             if (path.isCryptomatorPath && mimeTypeFor(path).isImage) {
                 if (isActive && holder.securePreview == null) {
                     loadVaultImage(holder, path, holder.bindingGeneration)
@@ -194,7 +201,8 @@ internal class ImageViewerAdapter(
         binding.videoContainer.isVisible = true
         holder.imageLoadJob = lifecycleOwner.lifecycleScope.launch {
             val resolvedPath = try {
-                if (path.isCryptomatorPath) path else fileCache.resolve(path)
+                if (path.isCryptomatorPath) path else resolveWithPassword(holder, path, generation)
+                    ?: return@launch
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -306,7 +314,7 @@ internal class ImageViewerAdapter(
             val resolvedPath: Path
             val imageInfo: ImageInfo
             try {
-                resolvedPath = fileCache.resolve(path)
+                resolvedPath = resolveWithPassword(holder, path, generation) ?: return@launch
                 imageInfo = runInterruptible(Dispatchers.IO) { resolvedPath.loadImageInfo() }
             } catch (e: CancellationException) {
                 throw e
@@ -322,6 +330,30 @@ internal class ImageViewerAdapter(
                 loadImageWithInfo(holder, resolvedPath, imageInfo, generation)
             }
         }
+
+    private suspend fun resolveWithPassword(
+        holder: ViewHolder, path: Path, generation: Int
+    ): Path? {
+        while (holder.isBoundTo(generation)) {
+            try {
+                return fileCache.resolve(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (ArchivePasswordPrompt.findPasswordRequest(e) == null) throw e
+                if (!holder.isBoundTo(generation)) return null
+                // Neighboring pages preload too. Only the page the user is viewing may prompt.
+                if (!foreground || holder.bindingAdapterPosition != currentPosition) {
+                    holder.passwordPending = true
+                    holder.binding.progress.isVisible = false
+                    return null
+                }
+                if (!requestArchivePassword(e)) return null
+            }
+        }
+        return null
+    }
 
     private fun Path.loadImageInfo(): ImageInfo {
         val attributes = readAttributes(BasicFileAttributes::class.java)
@@ -429,6 +461,7 @@ internal class ImageViewerAdapter(
         internal var imageLoadJob: Job? = null
         internal var bindingGeneration = 0
         internal var path: Path? = null
+        internal var passwordPending = false
         internal var videoPlayer: VideoPlaybackView? = null
         internal var securePreview: SecureImagePreview? = null
 

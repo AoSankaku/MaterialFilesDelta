@@ -14,6 +14,7 @@ import java8.nio.channels.SeekableByteChannel
 import java8.nio.file.Path
 import me.zhanghai.android.files.compat.toJavaSeekableByteChannel
 import me.zhanghai.android.files.provider.archive.ArchivePasswordRequiredException
+import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import org.apache.commons.compress.PasswordRequiredException
 import org.apache.commons.compress.archivers.sevenz.SevenZArchiveEntry
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
@@ -23,7 +24,8 @@ import org.apache.commons.compress.archivers.sevenz.SevenZMethod
 internal class SevenZArchiveReader @Throws(IOException::class) constructor(
     private val file: Path,
     channel: SeekableByteChannel,
-    private val passwords: List<String>
+    private val passwords: List<String>,
+    private val passwordRequiredPath: Path = file.createArchiveRootPath()
 ) : java.io.Closeable {
     private val archive: SevenZFile
     private val entries: Iterator<SevenZArchiveEntry>
@@ -72,7 +74,7 @@ internal class SevenZArchiveReader @Throws(IOException::class) constructor(
         currentEntry = entry
         currentEntryEncrypted = entry?.isEncrypted() == true
         if (currentEntryEncrypted && passwords.isEmpty()) {
-            throw ArchivePasswordRequiredException(file, PASSWORD_REQUIRED_REASON)
+            throw ArchivePasswordRequiredException(passwordRequiredPath, PASSWORD_REQUIRED_REASON)
         }
         return entry
     }
@@ -93,7 +95,9 @@ internal class SevenZArchiveReader @Throws(IOException::class) constructor(
             throw e
         } catch (e: IOException) {
             if (!currentEntryEncrypted) throw e
-            throw ArchivePasswordRequiredException(file, e.message).also { it.initCause(e) }
+            throw ArchivePasswordRequiredException(passwordRequiredPath, e.message).also {
+                it.initCause(e)
+            }
         }
     }
 
@@ -104,7 +108,7 @@ internal class SevenZArchiveReader @Throws(IOException::class) constructor(
         hasStream() && contentMethods?.any { it.method == SevenZMethod.AES256SHA256 } == true
 
     private fun PasswordRequiredException.toPasswordRequiredException() =
-        ArchivePasswordRequiredException(file, message).also { it.initCause(this) }
+        ArchivePasswordRequiredException(passwordRequiredPath, message).also { it.initCause(this) }
 
     private inner class PasswordAwareInputStream(inputStream: InputStream) :
         InputStream() {
@@ -127,7 +131,9 @@ internal class SevenZArchiveReader @Throws(IOException::class) constructor(
             } catch (e: PasswordRequiredException) {
                 throw e.toPasswordRequiredException()
             } catch (e: IOException) {
-                throw ArchivePasswordRequiredException(file, e.message).also { it.initCause(e) }
+                throw ArchivePasswordRequiredException(passwordRequiredPath, e.message).also {
+                    it.initCause(e)
+                }
             }
     }
 

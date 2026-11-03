@@ -5,6 +5,8 @@
 
 package me.zhanghai.android.files.viewer.image
 
+import me.zhanghai.android.files.fileaction.ArchivePasswordPrompt
+
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.Drawable
@@ -170,6 +172,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         // This will set up window flags.
         systemUiHelper.show()
         fileCache = ImageViewerFileCache(requireContext())
+        val archivePasswordPrompt = ArchivePasswordPrompt(this)
         adapter = ImageViewerAdapter(
             viewLifecycleOwner,
             fileCache,
@@ -177,7 +180,8 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             { systemUiHelper.toggle() },
             { position -> binding.viewPager.setCurrentItem(position, true) },
             ::onVideoControlsVisibilityChanged,
-            args.position
+            args.position,
+            { error -> archivePasswordPrompt.request(error).also { if (!it) finish() } }
         ).apply {
             replace(paths)
         }

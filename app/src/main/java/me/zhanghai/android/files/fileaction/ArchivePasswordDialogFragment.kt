@@ -13,27 +13,23 @@ import android.os.Parcel
 import android.os.Parcelable
 import android.util.SparseArray
 import android.view.WindowManager
-import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialogFragment
-import androidx.core.widget.NestedScrollView
+import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java8.nio.file.Path
 import kotlinx.parcelize.Parceler
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
-import me.zhanghai.android.files.compat.requireViewByIdCompat
 import me.zhanghai.android.files.databinding.ArchivePasswordDialogBinding
 import me.zhanghai.android.files.provider.archive.archiveAddPassword
 import me.zhanghai.android.files.provider.archive.archiveFile
-import me.zhanghai.android.files.ui.AllowSoftInputHackAlertDialogCustomView
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.ParcelableState
 import me.zhanghai.android.files.util.RemoteCallback
 import me.zhanghai.android.files.util.args
-import me.zhanghai.android.files.util.finish
 import me.zhanghai.android.files.util.getArgs
 import me.zhanghai.android.files.util.getState
 import me.zhanghai.android.files.util.hideTextInputLayoutErrorOnTextChange
@@ -42,6 +38,7 @@ import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.util.putState
 import me.zhanghai.android.files.util.readParcelable
 import me.zhanghai.android.files.util.setOnEditorConfirmActionListener
+import me.zhanghai.android.files.util.show
 
 class ArchivePasswordDialogFragment : AppCompatDialogFragment() {
     private val args by args<Args>()
@@ -49,6 +46,9 @@ class ArchivePasswordDialogFragment : AppCompatDialogFragment() {
     private lateinit var binding: ArchivePasswordDialogBinding
 
     private var isListenerNotified = false
+    private var requestListener: ((Boolean) -> Unit)? = null
+    internal var requestToken: Long? = null
+        private set
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
@@ -62,7 +62,7 @@ class ArchivePasswordDialogFragment : AppCompatDialogFragment() {
         val context = requireContext()
         return MaterialAlertDialogBuilder(requireContext(), theme)
             .setTitle(getTitle(context))
-            .setMessage(getMessage(args.path.archiveFile.fileName, context))
+            .setMessage(args.message ?: getMessage(args.path.archiveFile.fileName, context))
             .apply {
                 binding = ArchivePasswordDialogBinding.inflate(context.layoutInflater)
                 binding.passwordEdit.hideTextInputLayoutErrorOnTextChange(binding.passwordLayout)
@@ -71,10 +71,13 @@ class ArchivePasswordDialogFragment : AppCompatDialogFragment() {
                     val state = savedInstanceState.getState<State>()
                     binding.root.restoreHierarchyState(state.hierarchyState)
                 }
-                setView(AllowSoftInputHackAlertDialogCustomView(context))
+                setView(binding.root)
             }
             .setPositiveButton(android.R.string.ok, null)
-            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                notifyListenerOnce(false)
+                closeDialog()
+            }
             .create()
             .apply {
                 setCanceledOnTouchOutside(false)
@@ -88,14 +91,7 @@ class ArchivePasswordDialogFragment : AppCompatDialogFragment() {
 
     override fun onStart() {
         super.onStart()
-
-        val dialog = requireDialog() as AlertDialog
-        if (binding.root.parent == null) {
-            val scrollView = dialog.requireViewByIdCompat<NestedScrollView>(R.id.scrollView)
-            val linearLayout = scrollView.getChildAt(0) as LinearLayout
-            linearLayout.addView(binding.root)
-            binding.passwordEdit.requestFocus()
-        }
+        binding.passwordEdit.requestFocus()
     }
 
     private fun onOk() {
@@ -107,29 +103,74 @@ class ArchivePasswordDialogFragment : AppCompatDialogFragment() {
         }
         args.path.archiveAddPassword(password)
         notifyListenerOnce(true)
-        finish()
+        closeDialog()
     }
 
     override fun onCancel(dialog: DialogInterface) {
         super.onCancel(dialog)
 
         notifyListenerOnce(false)
-        finish()
+        closeDialog()
     }
 
     fun onFinish() {
         notifyListenerOnce(false)
     }
 
+    internal fun setRequestListener(token: Long, listener: (Boolean) -> Unit) {
+        requestToken = token
+        requestListener = listener
+        isListenerNotified = false
+    }
+
+    internal fun cancelRequest(token: Long) {
+        if (requestToken != token || !isAdded) return
+        notifyListenerOnce(false)
+        closeDialog()
+    }
+
+    private fun closeDialog() {
+        if (args.finishActivity) {
+            if (isAdded) activity?.finish()
+        } else {
+            if (isAdded) dismissAllowingStateLoss()
+        }
+    }
+
     private fun notifyListenerOnce(successful: Boolean) {
         if (isListenerNotified) {
             return
         }
-        args.listener(successful)
+        (requestListener ?: args.listener)(successful)
         isListenerNotified = true
     }
 
     companion object {
+        private const val INLINE_DIALOG_TAG = "archive-password-dialog"
+
+        internal fun showInline(
+            fragment: Fragment,
+            path: Path,
+            message: String? = null,
+            requestToken: Long = 0L,
+            listener: (Boolean) -> Unit
+        ): ArchivePasswordDialogFragment? {
+            val manager = fragment.childFragmentManager
+            if (manager.isStateSaved) return null
+            val existing = manager.findFragmentByTag(INLINE_DIALOG_TAG)
+                as? ArchivePasswordDialogFragment
+            if (existing != null) {
+                existing.setRequestListener(requestToken, listener)
+                return existing
+            }
+            val dialog = ArchivePasswordDialogFragment().putArgs(
+                Args(path, listener, finishActivity = false, message = message)
+            )
+            dialog.show(manager, INLINE_DIALOG_TAG)
+            dialog.setRequestListener(requestToken, listener)
+            return dialog
+        }
+
         fun getTitle(context: Context): String =
             context.getString(R.string.file_action_archive_password_title)
 
@@ -143,7 +184,9 @@ class ArchivePasswordDialogFragment : AppCompatDialogFragment() {
     class Args(
         val path: @WriteWith<ParcelableParceler> Path,
         val listener: @WriteWith<ListenerParceler>()
-        (Boolean) -> Unit
+        (Boolean) -> Unit,
+        val finishActivity: Boolean = true,
+        val message: String? = null
     ) : ParcelableArgs {
         object ListenerParceler : Parceler<(Boolean) -> Unit> {
             override fun create(parcel: Parcel): (Boolean) -> Unit =

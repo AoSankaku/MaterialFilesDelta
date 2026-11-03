@@ -14,6 +14,7 @@ import java8.nio.charset.StandardCharsets
 import java8.nio.file.Path
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.provider.archive.ArchivePasswordRequiredException
+import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.common.DelegateForceableSeekableByteChannel
 import me.zhanghai.android.files.provider.common.DelegateInputStream
 import me.zhanghai.android.files.provider.common.DelegateNonForceableSeekableByteChannel
@@ -37,10 +38,11 @@ object ArchiveReader {
         file: Path,
         passwords: List<String>,
         rootPath: Path,
-        openChannel: (Path) -> SeekableByteChannel = { it.newByteChannel() }
+        openChannel: (Path) -> SeekableByteChannel = { it.newByteChannel() },
+        passwordRequiredPath: Path = rootPath
     ): Pair<Map<Path, ReadArchive.Entry>, Map<Path, List<Path>>> {
         val entries = mutableMapOf<Path, ReadArchive.Entry>()
-        val rawEntries = readEntries(file, passwords, openChannel)
+        val rawEntries = readEntries(file, passwords, openChannel, passwordRequiredPath)
         for (entry in rawEntries) {
             validateSymbolicLinkTarget(entry)
             var path = rootPath.resolve(entry.name)
@@ -107,13 +109,16 @@ object ArchiveReader {
 
     @Throws(IOException::class)
     private fun readEntries(
-        file: Path, passwords: List<String>, openChannel: (Path) -> SeekableByteChannel
+        file: Path,
+        passwords: List<String>,
+        openChannel: (Path) -> SeekableByteChannel,
+        passwordRequiredPath: Path
     ): List<ReadArchive.Entry> {
         val charset = archiveFileNameCharset
         if (isIncompleteZip { openChannel(file) }) {
             return IncompleteZipArchive.readEntries(openChannel(file).newInputStream(), charset)
         }
-        val (archive, closeable) = openArchive(file, passwords, openChannel)
+        val (archive, closeable) = openArchive(file, passwords, openChannel, passwordRequiredPath)
         return closeable.use {
             val entries = ArrayList<ReadArchive.Entry>()
             val budget = ArchiveMetadataBudget()
@@ -133,7 +138,8 @@ object ArchiveReader {
         entry: ReadArchive.Entry,
         maxExpandedSize: Long = ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE,
         expansionBudget: ArchiveExpansionBudget = ArchiveExpansionBudget(),
-        openChannel: (Path) -> SeekableByteChannel = { it.newByteChannel() }
+        openChannel: (Path) -> SeekableByteChannel = { it.newByteChannel() },
+        passwordRequiredPath: Path = file.createArchiveRootPath()
     ): InputStream? {
         require(maxExpandedSize in 0..ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE)
         val charset = archiveFileNameCharset
@@ -143,7 +149,7 @@ object ArchiveReader {
                 expansionBudget
             )
         }
-        val (archive, closeable) = openArchive(file, passwords, openChannel)
+        val (archive, closeable) = openArchive(file, passwords, openChannel, passwordRequiredPath)
         var successful = false
         return try {
             val budget = ArchiveMetadataBudget()
@@ -194,7 +200,8 @@ object ArchiveReader {
     private fun openArchive(
         file: Path,
         passwords: List<String>,
-        openChannel: (Path) -> SeekableByteChannel
+        openChannel: (Path) -> SeekableByteChannel,
+        passwordRequiredPath: Path
     ): Pair<ArchiveSession, ArchiveCloseable> {
         val volumes = RarArchiveVolumes.resolve(file)
         if (volumes.size > 1) {
@@ -204,6 +211,9 @@ object ArchiveReader {
         }
         var channelToClose = try {
             CacheSizeSeekableByteChannel(openChannel(file))
+        } catch (e: ArchivePasswordRequiredException) {
+            // The containing archive may require a password to read this archive file.
+            throw e
         } catch (e: InterruptedIOException) {
             throw e
         } catch (e: Exception) {
@@ -218,7 +228,7 @@ object ArchiveReader {
                     initialChannel.isSevenZArchive()
                 ) {
                     val sevenZArchive = try {
-                        SevenZArchiveReader(file, initialChannel, passwords)
+                        SevenZArchiveReader(file, initialChannel, passwords, passwordRequiredPath)
                     } catch (e: ArchivePasswordRequiredException) {
                         throw e
                     } catch (e: InterruptedIOException) {
@@ -296,7 +306,9 @@ object ArchiveReader {
         }
     }
 
-    private fun openSeekableChannel(openChannel: () -> SeekableByteChannel): SeekableByteChannel? = try {
+    private fun openSeekableChannel(
+        openChannel: () -> SeekableByteChannel
+    ): SeekableByteChannel? = try {
         CacheSizeSeekableByteChannel(openChannel())
     } catch (e: InterruptedIOException) {
         throw e

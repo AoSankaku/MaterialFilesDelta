@@ -5,6 +5,8 @@
 
 package me.zhanghai.android.files.filelist
 
+import me.zhanghai.android.files.fileaction.ArchivePasswordPrompt
+
 import android.app.Activity
 import android.annotation.SuppressLint
 import android.content.ClipData
@@ -342,6 +344,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onDestroyView() {
+        archivePasswordJob?.cancel()
+        archivePasswordJob = null
         dismissViewSortMenu()
         isFileListInitialized = false
         invalidatePendingPickRequest()
@@ -894,6 +898,34 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
+        if (archivePasswordPath != null && archivePasswordPath != currentPath) {
+            archivePasswordJob?.cancel()
+            archivePasswordJob = null
+            archivePasswordPath = null
+        }
+        if (stateful is Failure &&
+            ArchivePasswordPrompt.findPasswordRequest(stateful.throwable) != null) {
+            binding.errorText.clear()
+            binding.emptyView.fadeToVisibilityUnsafe(false)
+            binding.progress.fadeToVisibilityUnsafe(true)
+            setListSubtitle(getString(R.string.loading))
+            if (archivePasswordJob == null) {
+                val requestedPath = currentPath
+                archivePasswordPath = requestedPath
+                archivePasswordJob = viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        val accepted = archivePasswordPrompt.request(stateful.throwable)
+                        if (currentPath == requestedPath) {
+                            if (accepted) viewModel.reload() else navigateUp()
+                        }
+                    } finally {
+                        archivePasswordJob = null
+                        archivePasswordPath = null
+                    }
+                }
+            }
+            return
+        }
         adapter.setDirectoryContentsSharedCacheEnabled(viewModel.rawVaultScope == null)
         if (stateful is Success) initialPanePath = null
         if (stateful is Failure) {
@@ -941,6 +973,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             updateListStateAfterCommit(stateful, emptyList(), isSearching)
         }
     }
+
+    private val archivePasswordPrompt by lazy { ArchivePasswordPrompt(this) }
+    private var archivePasswordJob: Job? = null
+    private var archivePasswordPath: Path? = null
 
     private fun updateListStateAfterCommit(
         stateful: Stateful<List<FileItem>>,

@@ -17,17 +17,17 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 
 class ArchivePasswordRequiredException(
-    private val file: Path,
+    val path: Path,
     reason: String?
 ) :
-    UserActionRequiredException(file.toString(), null, reason) {
+    UserActionRequiredException(path.toString(), null, reason) {
 
     override fun getUserAction(continuation: Continuation<Boolean>, context: Context): UserAction {
         return UserAction(
             ArchivePasswordDialogActivity::class.createIntent().putArgs(
-                ArchivePasswordDialogFragment.Args(file) { continuation.resume(it) }
+                ArchivePasswordDialogFragment.Args(path, listener = { continuation.resume(it) })
             ), ArchivePasswordDialogFragment.getTitle(context),
-            ArchivePasswordDialogFragment.getMessage(file, context)
+            ArchivePasswordDialogFragment.getMessage(path, context)
         )
     }
 }

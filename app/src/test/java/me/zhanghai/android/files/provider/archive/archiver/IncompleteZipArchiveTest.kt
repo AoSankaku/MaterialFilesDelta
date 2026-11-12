@@ -256,6 +256,62 @@ class IncompleteZipArchiveTest {
     }
 
     @Test
+    fun positivelyRecognizesCompleteZipAndRestoresChannelPosition() {
+        val complete = MemoryChannel(zip(StoredEntry("file.txt", byteArrayOf(1))))
+        complete.position(7)
+        assertTrue(IncompleteZipArchive.isComplete(complete))
+        assertEquals(7L, complete.position())
+        complete.close()
+
+        val empty = MemoryChannel(ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).close()
+        }.toByteArray())
+        empty.position(2)
+        assertTrue(IncompleteZipArchive.isComplete(empty))
+        assertEquals(2L, empty.position())
+        empty.close()
+
+        val zip64 = MemoryChannel(ByteArrayOutputStream().also { buffer ->
+            ZipArchiveOutputStream(buffer).use { output ->
+                output.setUseZip64(Zip64Mode.Always)
+                output.putArchiveEntry(ZipArchiveEntry("file.txt"))
+                output.write("zip64".toByteArray())
+                output.closeArchiveEntry()
+            }
+        }.toByteArray())
+        zip64.position(4)
+        assertTrue(IncompleteZipArchive.isComplete(zip64))
+        assertEquals(4L, zip64.position())
+        zip64.close()
+    }
+
+    @Test
+    fun rejectsNonZipTruncatedAndEmbeddedEndRecordsAsComplete() {
+        val nonZip = MemoryChannel("not a zip".toByteArray())
+        nonZip.position(2)
+        assertFalse(IncompleteZipArchive.isComplete(nonZip))
+        assertEquals(2L, nonZip.position())
+        nonZip.close()
+
+        val complete = zip(StoredEntry("file.txt", "payload".toByteArray()))
+        val truncated = MemoryChannel(withoutCentralDirectory(complete))
+        truncated.position(3)
+        assertFalse(IncompleteZipArchive.isComplete(truncated))
+        assertEquals(3L, truncated.position())
+        truncated.close()
+
+        val inner = zip(StoredEntry("inside.txt", "inside".toByteArray()))
+        val outer = withoutCentralDirectory(
+            zip(StoredEntry("first.txt", "first".toByteArray()), StoredEntry("nested.zip", inner))
+        )
+        val embeddedEndRecord = MemoryChannel(outer)
+        embeddedEndRecord.position(5)
+        assertFalse(IncompleteZipArchive.isComplete(embeddedEndRecord))
+        assertEquals(5L, embeddedEndRecord.position())
+        embeddedEndRecord.close()
+    }
+
+    @Test
     @Config(sdk = [23])
     fun supportsUtf8OnAndroid23AndClosesInputForUnsupportedCharset() {
         val bytes = withoutCentralDirectory(

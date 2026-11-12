@@ -35,6 +35,11 @@ class ZipFileNameEncodingDetectorTest {
         }
     }
 
+    @Test fun recognizesJapaneseBackslashBytePairsAndWindowsSpecificCharacters() {
+        val name = "表紙ソフト/①㈱.jpg"
+        assertEquals(name, detect(zip(name.toByteArray(cp932)))!!.repairedName)
+    }
+
     @Test fun preservesValidUnflaggedUtf8AndDeliberateReplacementCharacters() {
         for (name in listOf(japanese, "�T���l.jpg", "normal/file.jpg")) {
             assertNull(detect(zip(name.toByteArray(Charsets.UTF_8))))
@@ -75,6 +80,12 @@ class ZipFileNameEncodingDetectorTest {
         MemoryChannel(zip(japanese.toByteArray(cp932))).use {
             assertNull(ZipFileNameEncodingDetector.detect(it, cp932))
         }
+    }
+
+    @Test
+    @Config(sdk = [23])
+    fun olderAndroidKeepsTheExistingArchiveReaderAvailable() {
+        assertNull(detect(zip(japanese.toByteArray(cp932))))
     }
 
     @Test fun interruptionIsNotTreatedAsAnUnrecognizedArchive() {

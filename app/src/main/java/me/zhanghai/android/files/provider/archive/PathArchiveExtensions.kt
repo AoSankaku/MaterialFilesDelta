@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.provider.archive
 
+import java.nio.charset.Charset
 import java8.nio.file.Path
 import java8.nio.file.ProviderMismatchException
 
@@ -18,6 +19,26 @@ val Path.archiveFile: Path
         this as? ArchivePath ?: throw ProviderMismatchException(toString())
         return fileSystem.archiveFile
     }
+
+/** The legacy name encoding selected for this archive, or null for the configured default. */
+internal val Path.archiveFileNameCharset: Charset?
+    get() {
+        this as? ArchivePath ?: throw ProviderMismatchException(toString())
+        return fileSystem.fileNameEncoding
+    }
+
+/** Whether the user has resolved the suggested filename encoding for this archive. */
+internal val Path.archiveHasNameEncodingDecision: Boolean
+    get() {
+        this as? ArchivePath ?: throw ProviderMismatchException(toString())
+        return fileSystem.hasFileNameEncodingDecision
+    }
+
+/** Applies an encoding suggestion or records that the configured encoding should be kept. */
+internal fun Path.archiveResolveNameEncoding(charsetName: String?) {
+    this as? ArchivePath ?: throw ProviderMismatchException(toString())
+    fileSystem.resolveFileNameEncoding(charsetName)
+}
 
 fun Path.archiveRefresh() {
     this as? ArchivePath ?: throw ProviderMismatchException(toString())
@@ -51,6 +72,7 @@ internal fun prepareArchiveSourceReplacement(
         if (mapped == path) return
         val target = (mapped as ArchivePath).fileSystem
         path.fileSystem.copyPasswordsTo(target)
+        path.fileSystem.copyFileNameEncodingTo(target)
         // Discard indexes left by an earlier download using the same final filename.
         target.refresh()
     }

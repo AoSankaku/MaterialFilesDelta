@@ -15,12 +15,14 @@ import androidx.lifecycle.lifecycleScope
 import java.nio.charset.Charset
 import java8.nio.file.Path
 import java8.nio.file.Paths
+import java8.nio.file.spi.FileSystemProvider
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingRequiredException
+import me.zhanghai.android.files.provider.archive.ArchiveFileSystemProvider
 import me.zhanghai.android.files.provider.archive.archiveFileNameCharset
 import me.zhanghai.android.files.provider.archive.archiveHasNameEncodingDecision
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveNameEncodingSuggestion
@@ -57,6 +59,9 @@ class ArchiveNameEncodingPromptTest {
 
     @Before fun setUp() {
         TestFileSystemProvider.install()
+        if (FileSystemProvider.installedProviders().none { it.scheme == "archive" }) {
+            FileSystemProvider.installProvider(ArchiveFileSystemProvider)
+        }
         Class.forName("me.zhanghai.android.files.app.AppProviderKt")
             .getDeclaredField("application").apply { isAccessible = true }
             .set(null, RuntimeEnvironment.getApplication())
@@ -109,13 +114,14 @@ class ArchiveNameEncodingPromptTest {
                 }
             }
             parent.childFragmentManager.executePendingTransactions()
-            val dialog = parent.childFragmentManager.findFragmentByTag("archive-name-encoding-dialog")
-                as ArchiveNameEncodingDialogFragment
+            val dialog = parent.childFragmentManager.fragments
+                .filterIsInstance<ArchiveNameEncodingDialogFragment>().single()
             (dialog.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             parent.childFragmentManager.executePendingTransactions()
             assertEquals(listOf(true, true), results)
-            assertNull(parent.childFragmentManager.findFragmentByTag("archive-name-encoding-dialog"))
+            assertTrue(parent.childFragmentManager.fragments
+                .filterIsInstance<ArchiveNameEncodingDialogFragment>().isEmpty())
         }
     }
 
@@ -165,8 +171,8 @@ class ArchiveNameEncodingPromptTest {
                 prompt.request(request())
             }
             parent.childFragmentManager.executePendingTransactions()
-            val dialog = parent.childFragmentManager.findFragmentByTag("archive-name-encoding-dialog")
-                as ArchiveNameEncodingDialogFragment
+            val dialog = parent.childFragmentManager.fragments
+                .filterIsInstance<ArchiveNameEncodingDialogFragment>().single()
             val oldToken = dialog.requestToken!!
             dialog.setRequestListener(oldToken + 1) {}
             job.cancel()

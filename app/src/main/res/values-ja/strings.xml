@@ -688,6 +688,10 @@
         <item>Root アクセスのみ</item>
     </string-array>
     <string name="settings_archive_file_name_encoding_title">アーカイブのファイル名のエンコーディング</string>
+    <string name="archive_name_encoding_title">ZIPのファイル名を修復しますか？</string>
+    <string name="archive_name_encoding_message">%1$s 内の名前は、日本語（Shift_JIS）の文字コードで保存されている可能性があります。\n\n現在：%2$s\n修復後の例：%3$s\n\n「自動修復」を選ぶと、このZIPを開いている間、閲覧・解凍に使用する文字コードを補正します。元のZIPは変更しません。</string>
+    <string name="archive_name_encoding_repair">自動修復</string>
+    <string name="archive_name_encoding_keep">そのまま開く</string>
     <string name="settings_open_apk_default_action_title">Android パッケージを開く</string>
     <string-array name="settings_open_apk_default_action_entries">
         <item>インストール</item>

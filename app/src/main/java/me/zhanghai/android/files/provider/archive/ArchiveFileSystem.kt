@@ -18,11 +18,14 @@ import java8.nio.file.Path
 import java8.nio.file.PathMatcher
 import java8.nio.file.WatchService
 import java8.nio.file.attribute.UserPrincipalLookupService
+import java.nio.charset.Charset
+import java8.nio.charset.StandardCharsets
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveExpansionBudget
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveReader
 import me.zhanghai.android.files.provider.archive.archiver.ReadArchive
+import me.zhanghai.android.files.provider.archive.archiver.ZipFileNameEncodingDetector
 import me.zhanghai.android.files.provider.common.ByteString
 import me.zhanghai.android.files.provider.common.ByteStringBuilder
 import me.zhanghai.android.files.provider.common.ByteStringListPathCreator
@@ -59,6 +62,12 @@ internal class ArchiveFileSystem(
     private var isOpen = true
 
     private var passwords = listOf<String>()
+
+    private var hasNameEncodingDecision = false
+
+    private var nameEncoding: Charset? = null
+
+    private var indexedFileNameCharset: Charset? = null
 
     private var expansionBudget = ArchiveExpansionBudget()
 
@@ -110,7 +119,9 @@ internal class ArchiveFileSystem(
                 ArchiveReader.newInputStream(
                     archiveFile, passwords, entry, expansionBudget = expansionBudget,
                     openChannel = ::newArchiveByteChannel,
-                    passwordRequiredPath = file
+                    passwordRequiredPath = file,
+                    fileNameCharset = indexedFileNameCharset,
+                    zipHeaderCharset = nameEncoding
                 )
             } catch (e: ArchiveException) {
                 throw e.toFileSystemOrInterruptedIOException(file)
@@ -156,16 +167,51 @@ internal class ArchiveFileSystem(
         }
     }
 
+    internal val fileNameEncoding: Charset?
+        get() = synchronized(lock) { nameEncoding }
+
+    internal val hasFileNameEncodingDecision: Boolean
+        get() = synchronized(lock) { hasNameEncodingDecision }
+
+    internal fun resolveFileNameEncoding(charsetName: String?) {
+        val charset = charsetName?.let(Charset::forName)
+        synchronized(lock) {
+            if (!isOpen) throw ClosedFileSystemException()
+            hasNameEncodingDecision = true
+            nameEncoding = charset
+            clearArchiveStateLocked()
+        }
+    }
+
+    internal fun copyFileNameEncodingTo(target: ArchiveFileSystem) {
+        val (hasDecision, charset) = synchronized(lock) {
+            hasNameEncodingDecision to nameEncoding
+        }
+        synchronized(target.lock) {
+            if (!target.isOpen) throw ClosedFileSystemException()
+            target.hasNameEncodingDecision = hasDecision
+            target.nameEncoding = charset
+            target.clearArchiveStateLocked()
+        }
+    }
+
     fun refresh() {
         synchronized(lock) {
             if (!isOpen) {
                 throw ClosedFileSystemException()
             }
-            isRefreshNeeded = true
-            archiveFileCaches.values.forEach { it.close() }
-            archiveFileCaches.clear()
-            expansionBudget = ArchiveExpansionBudget()
+            clearArchiveStateLocked()
         }
+    }
+
+    private fun clearArchiveStateLocked() {
+        isRefreshNeeded = true
+        entries = null
+        tree = null
+        indexedFileNameCharset = null
+        archiveFileCaches.values.forEach { it.close() }
+        archiveFileCaches.clear()
+        expansionBudget = ArchiveExpansionBudget()
     }
 
     @Throws(IOException::class)
@@ -174,16 +220,29 @@ internal class ArchiveFileSystem(
             throw ClosedFileSystemException()
         }
         if (isRefreshNeeded) {
+            val charset = nameEncoding ?: ArchiveReader.archiveFileNameCharset
             val entriesAndTree = try {
                 ArchiveReader.readEntries(
                     archiveFile, passwords, rootDirectory, ::newArchiveByteChannel,
-                    rootDirectory
+                    rootDirectory, charset, nameEncoding
                 )
             } catch (e: ArchiveException) {
                 throw e.toFileSystemOrInterruptedIOException(file)
             }
+            if (!hasNameEncodingDecision && charset ==
+                StandardCharsets.UTF_8 && android.os.Build.VERSION.SDK_INT >=
+                android.os.Build.VERSION_CODES.N
+            ) {
+                val suggestion = ZipFileNameEncodingDetector.detect(charset) {
+                    newArchiveByteChannel(archiveFile)
+                }
+                if (suggestion != null) {
+                    throw ArchiveNameEncodingRequiredException(rootDirectory, suggestion)
+                }
+            }
             entries = entriesAndTree.first
             tree = entriesAndTree.second
+            indexedFileNameCharset = charset
             isRefreshNeeded = false
         }
     }

@@ -850,6 +850,10 @@
         <item>Root access only</item>
     </string-array>
     <string name="settings_archive_file_name_encoding_title">Archive file name encoding</string>
+    <string name="archive_name_encoding_title">Repair ZIP file names?</string>
+    <string name="archive_name_encoding_message">File names in %1$s may use Japanese (Shift_JIS) encoding.\n\nCurrent: %2$s\nRepair preview: %3$s\n\nAutomatic repair uses the detected encoding for browsing and extraction while this ZIP is open. The original ZIP will remain unchanged.</string>
+    <string name="archive_name_encoding_repair">Repair automatically</string>
+    <string name="archive_name_encoding_keep">Keep current names</string>
     <string name="settings_open_apk_default_action_title">Open Android package</string>
     <string-array name="settings_open_apk_default_action_entries">
         <item>Install</item>

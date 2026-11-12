@@ -39,10 +39,15 @@ object ArchiveReader {
         passwords: List<String>,
         rootPath: Path,
         openChannel: (Path) -> SeekableByteChannel = { it.newByteChannel() },
-        passwordRequiredPath: Path = rootPath
+        passwordRequiredPath: Path = rootPath,
+        fileNameCharset: Charset? = null,
+        zipHeaderCharset: Charset? = null
     ): Pair<Map<Path, ReadArchive.Entry>, Map<Path, List<Path>>> {
         val entries = mutableMapOf<Path, ReadArchive.Entry>()
-        val rawEntries = readEntries(file, passwords, openChannel, passwordRequiredPath)
+        val rawEntries = readEntries(
+            file, passwords, openChannel, passwordRequiredPath,
+            fileNameCharset ?: archiveFileNameCharset, zipHeaderCharset
+        )
         for (entry in rawEntries) {
             validateSymbolicLinkTarget(entry)
             var path = rootPath.resolve(entry.name)
@@ -112,13 +117,16 @@ object ArchiveReader {
         file: Path,
         passwords: List<String>,
         openChannel: (Path) -> SeekableByteChannel,
-        passwordRequiredPath: Path
+        passwordRequiredPath: Path,
+        charset: Charset,
+        zipHeaderCharset: Charset?
     ): List<ReadArchive.Entry> {
-        val charset = archiveFileNameCharset
         if (isIncompleteZip { openChannel(file) }) {
             return IncompleteZipArchive.readEntries(openChannel(file).newInputStream(), charset)
         }
-        val (archive, closeable) = openArchive(file, passwords, openChannel, passwordRequiredPath)
+        val (archive, closeable) = openArchive(
+            file, passwords, openChannel, passwordRequiredPath, charset, zipHeaderCharset
+        )
         return closeable.use {
             val entries = ArrayList<ReadArchive.Entry>()
             val budget = ArchiveMetadataBudget()
@@ -139,17 +147,21 @@ object ArchiveReader {
         maxExpandedSize: Long = ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE,
         expansionBudget: ArchiveExpansionBudget = ArchiveExpansionBudget(),
         openChannel: (Path) -> SeekableByteChannel = { it.newByteChannel() },
-        passwordRequiredPath: Path = file.createArchiveRootPath()
+        passwordRequiredPath: Path = file.createArchiveRootPath(),
+        fileNameCharset: Charset? = null,
+        zipHeaderCharset: Charset? = null
     ): InputStream? {
         require(maxExpandedSize in 0..ArchiveLimits.MAX_ENTRY_EXPANDED_SIZE)
-        val charset = archiveFileNameCharset
+        val charset = fileNameCharset ?: archiveFileNameCharset
         if (isIncompleteZip { openChannel(file) }) {
             return IncompleteZipArchive.newInputStream(
                 openChannel(file).newInputStream(), charset, entry.name, maxExpandedSize,
                 expansionBudget
             )
         }
-        val (archive, closeable) = openArchive(file, passwords, openChannel, passwordRequiredPath)
+        val (archive, closeable) = openArchive(
+            file, passwords, openChannel, passwordRequiredPath, charset, zipHeaderCharset
+        )
         var successful = false
         return try {
             val budget = ArchiveMetadataBudget()
@@ -201,7 +213,9 @@ object ArchiveReader {
         file: Path,
         passwords: List<String>,
         openChannel: (Path) -> SeekableByteChannel,
-        passwordRequiredPath: Path
+        passwordRequiredPath: Path,
+        fileNameCharset: Charset,
+        zipHeaderCharset: Charset?
     ): Pair<ArchiveSession, ArchiveCloseable> {
         val volumes = RarArchiveVolumes.resolve(file)
         if (volumes.size > 1) {
@@ -255,7 +269,7 @@ object ArchiveReader {
                 }
                 val archiveChannel = channelToClose
                 if (archiveChannel != null) {
-                    val archive = ReadArchive(archiveChannel, passwords)
+                    val archive = ReadArchive(archiveChannel, passwords, zipHeaderCharset)
                     val session = LibarchiveSession(archive)
                     successful = true
                     return session to ArchiveCloseable(session, archiveChannel)
@@ -269,7 +283,7 @@ object ArchiveReader {
         val inputStream = file.newInputStream()
         var successful = false
         try {
-            val archive = ReadArchive(inputStream, passwords)
+            val archive = ReadArchive(inputStream, passwords, zipHeaderCharset)
             val session = LibarchiveSession(archive)
             successful = true
             return session to ArchiveCloseable(session, inputStream)
@@ -341,7 +355,7 @@ object ArchiveReader {
         override fun size(): Long = size
     }
 
-    private val archiveFileNameCharset: Charset
+    internal val archiveFileNameCharset: Charset
         get() =
             if (isRunningAsRoot) {
                 try {

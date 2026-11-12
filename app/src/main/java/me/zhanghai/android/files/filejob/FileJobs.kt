@@ -829,19 +829,23 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
         }
         val isExtract = sources.any { it.isArchivePath }
         val rawVaultTargets = mutableSetOf<Path>()
-        val scanInfo = scan(
-            sources, if (isExtract) {
-                R.plurals.file_job_extract_scan_notification_title_format
-            } else {
-                R.plurals.file_job_copy_scan_notification_title_format
+        val scanInfo = prepareWithArchiveNameEncodingDecision(request = { showUserAction(it) }) {
+            // A decision can change every descendant name; rebuild all scan-derived state.
+            rawVaultTargets.clear()
+            scan(
+                sources, if (isExtract) {
+                    R.plurals.file_job_extract_scan_notification_title_format
+                } else {
+                    R.plurals.file_job_copy_scan_notification_title_format
+                }
+            ) { sourceIndex, sourceRoot, sourcePath ->
+                val targetPath = targets[sourceIndex].resolveForeign(sourceRoot.relativize(sourcePath))
+                if (rawVaultTargets.none { targetPath.startsWith(it) } &&
+                    targetPath.isRawVaultCiphertextPath) {
+                    rawVaultTargets.add(targetPath)
+                }
             }
-        ) { sourceIndex, sourceRoot, sourcePath ->
-            val targetPath = targets[sourceIndex].resolveForeign(sourceRoot.relativize(sourcePath))
-            if (rawVaultTargets.none { targetPath.startsWith(it) } &&
-                targetPath.isRawVaultCiphertextPath) {
-                rawVaultTargets.add(targetPath)
-            }
-        }
+        } ?: return
         if (!confirmRawVaultMutation(listOf(targetDirectory) + rawVaultTargets)) return
         val transferInfo = TransferInfo(scanInfo, targetDirectory)
         val actionAllInfo = ActionAllInfo()

@@ -5,9 +5,14 @@ package me.zhanghai.android.files.provider.archive.archiver
 import android.app.Application
 import java.io.ByteArrayOutputStream
 import java.io.InterruptedIOException
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java8.nio.channels.SeekableByteChannel
+import java8.nio.file.Paths
+import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.provider.archive.ArchivePasswordRequiredException
+import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import org.apache.commons.compress.archivers.zip.UnicodePathExtraField
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
@@ -97,6 +102,29 @@ class ZipFileNameEncodingDetectorTest {
         } finally {
             Thread.interrupted()
         }
+    }
+
+    @Test fun optionalProbeDoesNotBreakStreamReadableOrUnsupportedSources() {
+        assertNull(ZipFileNameEncodingDetector.detect(Charsets.UTF_8) {
+            throw IOException("Only stream access is available")
+        })
+        assertNull(ZipFileNameEncodingDetector.detect(Charsets.UTF_8) {
+            throw UnsupportedOperationException("Seekable channels unavailable")
+        })
+    }
+
+    @Test fun optionalProbePreservesWrappedInterruptionAndPasswordRequests() {
+        val interruption = InterruptedIOException("cancelled")
+        assertSame(interruption, assertThrows(InterruptedIOException::class.java) {
+            ZipFileNameEncodingDetector.detect(Charsets.UTF_8) { throw IOException(interruption) }
+        })
+        TestFileSystemProvider.install()
+        val password = ArchivePasswordRequiredException(
+            Paths.get("/tmp/password.zip").createArchiveRootPath(), "password required"
+        )
+        assertSame(password, assertThrows(ArchivePasswordRequiredException::class.java) {
+            ZipFileNameEncodingDetector.detect(Charsets.UTF_8) { throw IOException(password) }
+        })
     }
 
     private fun detect(bytes: ByteArray): ArchiveNameEncodingSuggestion? =

@@ -39,12 +39,17 @@ class ReadArchive : Closeable {
     private var currentEntryGeneration = 0L
 
     @Throws(ArchiveException::class)
-    constructor(inputStream: InputStream, passwords: List<String>) {
+    constructor(
+        inputStream: InputStream,
+        passwords: List<String>,
+        zipHeaderCharset: Charset? = null
+    ) {
         var successful = false
         try {
             Archive.setCharset(archive, StandardCharsets.UTF_8.name().toByteArray())
             Archive.readSupportFilterAll(archive)
             Archive.readSupportFormatAll(archive)
+            archive.setZipHeaderCharset(zipHeaderCharset)
             Archive.readSetCallbackData(archive, null)
             val buffer = ByteBuffer.allocate(DEFAULT_BUFFER_SIZE)
             Archive.readSetReadCallback<Any?>(archive) { _, _ ->
@@ -81,12 +86,17 @@ class ReadArchive : Closeable {
     }
 
     @Throws(ArchiveException::class)
-    constructor(channel: SeekableByteChannel, passwords: List<String>) {
+    constructor(
+        channel: SeekableByteChannel,
+        passwords: List<String>,
+        zipHeaderCharset: Charset? = null
+    ) {
         var successful = false
         try {
             Archive.setCharset(archive, StandardCharsets.UTF_8.name().toByteArray())
             Archive.readSupportFilterAll(archive)
             Archive.readSupportFormatAll(archive)
+            archive.setZipHeaderCharset(zipHeaderCharset)
             Archive.readSetCallbackData(archive, null)
             val buffer = ByteBuffer.allocateDirect(DEFAULT_BUFFER_SIZE)
             Archive.readSetReadCallback<Any?>(archive) { _, _ ->
@@ -199,6 +209,20 @@ class ReadArchive : Closeable {
             is InterruptedIOException -> ArchiveException(OsConstants.EINTR, message, this)
             else -> ArchiveException(Archive.ERRNO_FATAL, message, this)
         }
+
+    private fun Long.setZipHeaderCharset(fileNameCharset: Charset?) {
+        if (fileNameCharset == null || fileNameCharset == StandardCharsets.UTF_8) return
+        val charsetName = if (fileNameCharset.name().equals("windows-31j", ignoreCase = true)) {
+            "CP932"
+        } else {
+            fileNameCharset.name()
+        }
+        Archive.readSetFormatOption(
+            this, "zip".toByteArray(StandardCharsets.UTF_8),
+            "hdrcharset".toByteArray(StandardCharsets.UTF_8),
+            charsetName.toByteArray(StandardCharsets.UTF_8)
+        )
+    }
 
     @Throws(ArchiveException::class)
     fun readEntry(charset: Charset): Entry? {

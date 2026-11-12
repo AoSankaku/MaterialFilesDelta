@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.filelist
 
 import me.zhanghai.android.files.fileaction.ArchivePasswordPrompt
+import me.zhanghai.android.files.fileaction.ArchiveNameEncodingPrompt
 
 import android.app.Activity
 import android.annotation.SuppressLint
@@ -111,6 +112,7 @@ import me.zhanghai.android.files.navigation.BookmarkDirectory
 import me.zhanghai.android.files.navigation.NavigationFragment
 import me.zhanghai.android.files.navigation.NavigationRootMapLiveData
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
+import me.zhanghai.android.files.provider.archive.archiveFileNameCharset
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
@@ -346,6 +348,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onDestroyView() {
+        archiveNameEncodingJob?.cancel()
+        archiveNameEncodingJob = null
+        archiveNameEncodingPath = null
+        dismissedNameEncodingError = null
         archivePasswordJob?.cancel()
         archivePasswordJob = null
         dismissViewSortMenu()
@@ -961,6 +967,62 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             return
         }
+        if (archiveNameEncodingPath != null && archiveNameEncodingPath != currentPath) {
+            archiveNameEncodingJob?.cancel()
+            archiveNameEncodingJob = null
+            archiveNameEncodingPath = null
+        }
+        val encodingRequest = (stateful as? Failure)?.throwable?.let {
+            ArchiveNameEncodingPrompt.findRequest(it)
+        }
+        if (stateful is Failure && encodingRequest != null &&
+            dismissedNameEncodingError !== stateful.throwable) {
+            binding.errorText.clear()
+            binding.emptyView.fadeToVisibilityUnsafe(false)
+            binding.progress.fadeToVisibilityUnsafe(true)
+            setListSubtitle(getString(R.string.loading))
+            if (archiveNameEncodingJob == null) {
+                val requestedPath = currentPath
+                archiveNameEncodingPath = requestedPath
+                archiveNameEncodingJob = viewLifecycleOwner.lifecycleScope.launch(
+                    start = kotlinx.coroutines.CoroutineStart.LAZY
+                ) {
+                    var renderLatestAfterCancel = false
+                    try {
+                        val accepted = archiveNameEncodingPrompt.request(stateful.throwable)
+                        if (currentPath == requestedPath) {
+                            if (accepted) {
+                                val root = encodingRequest.path.root ?: encodingRequest.path
+                                if (encodingRequest.path.archiveFileNameCharset != null &&
+                                    requestedPath != root) {
+                                    // Restored paths can contain the old, lossy folder names.
+                                    navigateTo(root)
+                                } else viewModel.reload()
+                            } else {
+                                // Another load can have emitted a newer failure while the dialog
+                                // was open. Render that failure only after clearing this job.
+                                dismissedNameEncodingError =
+                                    (viewModel.fileListStateful as? Failure)?.throwable
+                                        ?: stateful.throwable
+                                renderLatestAfterCancel = true
+                            }
+                        }
+                    } finally {
+                        if (archiveNameEncodingJob === coroutineContext[Job]) {
+                            archiveNameEncodingJob = null
+                            archiveNameEncodingPath = null
+                        }
+                        if (renderLatestAfterCancel && view != null && currentPath == requestedPath) {
+                            onFileListChanged(viewModel.fileListStateful)
+                        }
+                    }
+                }
+                // The prompt can return immediately when another pane already chose an encoding.
+                // Establish ownership before its finally block can clear this field.
+                archiveNameEncodingJob?.start()
+            }
+            return
+        }
         if (archivePasswordPath != null && archivePasswordPath != currentPath) {
             archivePasswordJob?.cancel()
             archivePasswordJob = null
@@ -1039,6 +1101,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private val archivePasswordPrompt by lazy { ArchivePasswordPrompt(this) }
+    private val archiveNameEncodingPrompt by lazy { ArchiveNameEncodingPrompt(this) }
+    private var archiveNameEncodingJob: Job? = null
+    private var archiveNameEncodingPath: Path? = null
+    private var dismissedNameEncodingError: Throwable? = null
     private var archivePasswordJob: Job? = null
     private var archivePasswordPath: Path? = null
 

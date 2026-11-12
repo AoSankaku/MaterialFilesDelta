@@ -15,6 +15,7 @@ import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.hierynomus.sshj.common.KeyDecryptionFailedException
 import java8.nio.file.Path
@@ -27,6 +28,7 @@ import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.provider.sftp.client.Authority
 import me.zhanghai.android.files.provider.sftp.client.PasswordAuthentication
 import me.zhanghai.android.files.provider.sftp.client.PublicKeyAuthentication
+import me.zhanghai.android.files.provider.sftp.client.UnknownSftpHostKeyException
 import me.zhanghai.android.files.ui.UnfilteredArrayAdapter
 import me.zhanghai.android.files.ui.showUserErrorDialog
 import me.zhanghai.android.files.util.ActionState
@@ -129,6 +131,8 @@ class EditSftpServerFragment : Fragment() {
             }
         }
         binding.cancelButton.setOnClickListener { finish() }
+        binding.verifyConnectionButton.isVisible = args.server != null
+        binding.verifyConnectionButton.setOnClickListener { connectForVerification() }
         binding.removeOrAddButton.setText(
             if (args.server != null) R.string.remove else R.string.storage_edit_sftp_server_add
         )
@@ -250,26 +254,69 @@ class EditSftpServerFragment : Fragment() {
         viewModel.connect(server)
     }
 
+    private fun connectForVerification() {
+        if (!viewModel.connectState.value.isReady) return
+        val server = getServerOrSetError() ?: return
+        viewModel.connect(server)
+    }
+
     private fun onConnectStateChanged(state: ActionState<SftpServer, Unit>) {
         when (state) {
             is ActionState.Ready, is ActionState.Running -> {
                 val isConnecting = state is ActionState.Running
                 binding.progress.fadeToVisibilityUnsafe(isConnecting)
                 binding.scrollView.fadeToVisibilityUnsafe(!isConnecting)
+                binding.cancelButton.isEnabled = !isConnecting
+                binding.verifyConnectionButton.isEnabled = !isConnecting
                 binding.saveOrConnectAndAddButton.isEnabled = !isConnecting
                 binding.removeOrAddButton.isEnabled = !isConnecting
             }
             is ActionState.Success -> {
-                Storages.addOrReplace(state.argument)
-                finish()
+                if (args.server == null) {
+                    Storages.addOrReplace(state.argument)
+                    finish()
+                } else {
+                    showToast(R.string.storage_edit_sftp_server_connect_success)
+                    viewModel.finishConnecting()
+                }
             }
             is ActionState.Error -> {
                 val throwable = state.throwable
+                val unknownHostKey = throwable.findCause<UnknownSftpHostKeyException>()
+                if (unknownHostKey != null) {
+                    showUnknownHostKeyConfirmation(state.argument, unknownHostKey)
+                    return
+                }
                 throwable.printStackTrace()
                 requireContext().showUserErrorDialog(throwable)
                 viewModel.finishConnecting()
             }
         }
+    }
+
+    private fun showUnknownHostKeyConfirmation(
+        server: SftpServer,
+        exception: UnknownSftpHostKeyException
+    ) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.storage_edit_sftp_server_host_key_unknown_title)
+            .setMessage(
+                getString(
+                    R.string.storage_edit_sftp_server_host_key_unknown_message,
+                    exception.host, exception.port, exception.fingerprint
+                )
+            )
+            .setPositiveButton(R.string.storage_edit_sftp_server_host_key_trust) { _, _ ->
+                val currentServer = getServerOrSetError()
+                if (currentServer != null && currentServer.hasSameConfiguration(server)) {
+                    viewModel.confirmUnknownHostKeyAndReconnect(server, exception.fingerprint)
+                } else {
+                    viewModel.finishConnecting()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel) { _, _ -> viewModel.finishConnecting() }
+            .setOnCancelListener { viewModel.finishConnecting() }
+            .show()
     }
 
     private fun remove() {
@@ -370,4 +417,18 @@ class EditSftpServerFragment : Fragment() {
         PASSWORD,
         PUBLIC_KEY
     }
+}
+
+private fun SftpServer.hasSameConfiguration(other: SftpServer): Boolean =
+    authority == other.authority && authentication == other.authentication &&
+        relativePath == other.relativePath && customName == other.customName
+
+private inline fun <reified T : Throwable> Throwable.findCause(): T? {
+    var throwable: Throwable? = this
+    val seen = mutableSetOf<Throwable>()
+    while (throwable != null && seen.add(throwable)) {
+        if (throwable is T) return throwable
+        throwable = throwable.cause
+    }
+    return null
 }

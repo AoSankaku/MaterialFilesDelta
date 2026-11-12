@@ -827,7 +827,7 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
                 targetDirectory.resolveForeign(getTargetFileName(source))
             }
         }
-        val isExtract = sources.all { it.isArchivePath }
+        val isExtract = sources.any { it.isArchivePath }
         val rawVaultTargets = mutableSetOf<Path>()
         val scanInfo = scan(
             sources, if (isExtract) {
@@ -847,7 +847,7 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
         val actionAllInfo = ActionAllInfo()
         for ((sourceIndex, source) in sources.withIndex()) {
             val target = targets[sourceIndex]
-            copyRecursively(source, target, isExtract, transferInfo, actionAllInfo)
+            copyRecursively(source, target, source.isArchivePath, transferInfo, actionAllInfo)
             throwIfInterrupted()
         }
     }
@@ -867,6 +867,7 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
                 attributes: BasicFileAttributes
             ): FileVisitResult {
                 val directoryInTarget = target.resolveForeign(source.relativize(directory))
+                if (isExtract) validateArchiveExtractionTarget(target, directoryInTarget)
                 val copied = copy(
                     directory, directoryInTarget, isExtract, transferInfo, actionAllInfo
                 )
@@ -876,7 +877,11 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
 
             @Throws(IOException::class)
             override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
+                if (isExtract && attributes.isSymbolicLink) {
+                    throw IOException("Archive symbolic links cannot be extracted")
+                }
                 val fileInTarget = target.resolveForeign(source.relativize(file))
+                if (isExtract) validateArchiveExtractionTarget(target, fileInTarget)
                 copy(file, fileInTarget, isExtract, transferInfo, actionAllInfo)
                 throwIfInterrupted()
                 return FileVisitResult.CONTINUE
@@ -1447,6 +1452,12 @@ private fun FileJob.copyOrMove(
     var retry: Boolean
     do {
         retry = false
+        if (type == CopyMoveType.EXTRACT) {
+            validateArchiveExtractionTarget(
+                transferInfo.target ?: throw IOException("Missing archive extraction destination"),
+                target
+            )
+        }
         val options = mutableListOf<CopyOption>().apply {
             this += LinkOption.NOFOLLOW_LINKS
             if (copyAttributes) {
@@ -1685,6 +1696,10 @@ private fun FileJob.open(
         throw IOException("Vault files cannot be extracted into an open cache")
     }
     val isExtract = file.isArchivePath
+    if (isExtract && file.readAttributes(BasicFileAttributes::class.java,
+            LinkOption.NOFOLLOW_LINKS).isSymbolicLink) {
+        throw IOException("Archive symbolic links cannot be opened from a plaintext cache")
+    }
     val scanInfo = scan(
         file, if (isExtract) {
             R.plurals.file_job_extract_scan_notification_title_format

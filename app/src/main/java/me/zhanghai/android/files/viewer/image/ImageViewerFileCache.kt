@@ -21,12 +21,14 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import me.zhanghai.android.files.provider.archive.archiver.ExpandedSizeLimitedInputStream
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.provider.common.newInputStream
 
 internal class ImageViewerFileCache(
     private val cacheDirectory: File,
+    private val maxCachedArchiveEntrySize: Long = MAX_CACHED_ARCHIVE_ENTRY_SIZE,
     private val openArchiveInputStream: (Path) -> InputStream = { it.newInputStream() }
 ) {
     constructor(context: Context) : this(File(context.cacheDir, DIRECTORY_NAME))
@@ -65,7 +67,10 @@ internal class ImageViewerFileCache(
         val temporary = File.createTempFile(".image-", ".tmp", sourceDirectory)
         try {
             openArchiveInputStream(path).use { input ->
-                temporary.outputStream().use { output -> input.copyTo(output) }
+                ExpandedSizeLimitedInputStream(input, maxCachedArchiveEntrySize).use {
+                    boundedInput ->
+                    temporary.outputStream().use { output -> boundedInput.copyTo(output) }
+                }
             }
             try {
                 // POSIX rename replaces an existing target atomically without a delete-then-rename
@@ -98,5 +103,6 @@ internal class ImageViewerFileCache(
 
     companion object {
         private const val DIRECTORY_NAME = "image_viewer"
+        private const val MAX_CACHED_ARCHIVE_ENTRY_SIZE = 256L * 1024 * 1024
     }
 }

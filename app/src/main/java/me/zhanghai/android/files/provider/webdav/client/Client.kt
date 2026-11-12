@@ -62,6 +62,7 @@ object Client {
 
     @Throws(IOException::class)
     private fun getClient(authority: Authority): OkHttpClient {
+        WebDavEndpointPolicy.requireSecure(authority, authenticator.getAuthentication(authority))
         synchronized(clients) {
             var client = clients[authority]
             if (client == null) {
@@ -71,6 +72,11 @@ object Client {
                     // Turn off follow redirects for PROPFIND.
                     .followRedirects(false)
                     .cookieJar(MemoryCookieJar())
+                    .addNetworkInterceptor { chain ->
+                        WebDavEndpointPolicy.requireAllowed(authority, chain.request().url,
+                            authenticator.getAuthentication(authority))
+                        chain.proceed(chain.request())
+                    }
                     .addNetworkInterceptor(authenticatorInterceptor)
                     .authenticator(authenticatorInterceptor)
                     .build()

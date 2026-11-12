@@ -662,6 +662,11 @@
     <string name="storage_edit_sftp_server_private_key_password_error_invalid">Invalid private key password</string>
     <string name="storage_edit_sftp_server_connect_and_add">Connect and add</string>
     <string name="storage_edit_sftp_server_add">Add</string>
+    <string name="storage_edit_sftp_server_connect">Connect</string>
+    <string name="storage_edit_sftp_server_connect_success">Connected and verified the SSH host key.</string>
+    <string name="storage_edit_sftp_server_host_key_unknown_title">Unknown SSH host key</string>
+    <string name="storage_edit_sftp_server_host_key_unknown_message">The server at %1$s:%2$d presented this SHA-256 host-key fingerprint:\n\n%3$s\n\nOnly trust it if it matches a fingerprint you obtained through a separate trusted channel. Trusting it saves the key for this host and port and retries the connection.</string>
+    <string name="storage_edit_sftp_server_host_key_trust">Trust key and retry</string>
     <string name="storage_add_lan_smb_server_title" translatable="false">@string/storage_edit_smb_server_title_add</string>
     <string name="storage_add_lan_smb_server_loading">Searching for SMB servers…</string>
     <string name="storage_add_lan_smb_server_add">Add manually</string>
@@ -702,6 +707,7 @@
     <string name="storage_edit_webdav_server_name">Name</string>
     <string name="storage_edit_webdav_server_name_placeholder">Use hostname</string>
     <string name="storage_edit_webdav_server_protocol">Protocol</string>
+    <string name="storage_edit_webdav_server_https_required">Use HTTPS to verify the server and protect files and credentials</string>
     <string-array name="storage_edit_webdav_server_protocol_entries" translatable="false">
         <item>HTTP</item>
         <item>HTTPS</item>
@@ -854,7 +860,7 @@
     <string name="settings_show_pdf_thumbnail_pre_28_summary">Might make the app unstable on older versions of Android</string>
     <string name="settings_read_remote_files_for_thumbnail_title">Read remote files for thumbnail</string>
     <string name="settings_show_cryptomator_thumbnail_title">Show Cryptomator image thumbnails</string>
-    <string name="settings_show_cryptomator_thumbnail_summary">Reads small JPEG, PNG, and WebP images into memory. Thumbnails are not saved.</string>
+    <string name="settings_show_cryptomator_thumbnail_summary">Reads small JPEG, PNG, WebP, and AVIF images into memory. Thumbnails are not saved.</string>
 
     <string name="about_title">About</string>
     <string name="about_version_title">Version</string>

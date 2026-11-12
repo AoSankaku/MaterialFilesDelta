@@ -16,6 +16,8 @@ import kotlinx.coroutines.runInterruptible
 import me.zhanghai.android.files.provider.common.newDirectoryStream
 import me.zhanghai.android.files.provider.common.readAllBytes
 import me.zhanghai.android.files.provider.common.size
+import me.zhanghai.android.files.provider.sftp.client.Client
+import me.zhanghai.android.files.provider.sftp.client.UnknownSftpHostKeyException
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.isFinished
 import me.zhanghai.android.files.util.isReady
@@ -57,11 +59,30 @@ class EditSftpServerViewModel : ViewModel() {
     val connectState = _connectState.asStateFlow()
 
     fun connect(server: SftpServer) {
+        if (!_connectState.value.isReady) return
+        _connectState.value = ActionState.Running(server)
+        runConnection(server)
+    }
+
+    fun confirmUnknownHostKeyAndReconnect(server: SftpServer, fingerprint: String) {
+        val error = _connectState.value as? ActionState.Error ?: return
+        if (error.argument != server) return
+        val unknownKey = error.throwable.findCause<UnknownSftpHostKeyException>() ?: return
+        if (unknownKey.host != server.authority.host || unknownKey.port != server.authority.port ||
+            unknownKey.fingerprint != fingerprint
+        ) return
+
+        _connectState.value = ActionState.Running(server)
+        runConnection(server, fingerprint)
+    }
+
+    private fun runConnection(server: SftpServer, fingerprintToTrust: String? = null) {
         viewModelScope.launch {
-            check(_connectState.value.isReady)
-            _connectState.value = ActionState.Running(server)
             _connectState.value = try {
                 runInterruptible(Dispatchers.IO) {
+                    if (fingerprintToTrust != null) {
+                        Client.trustUnknownHostKey(server.authority, fingerprintToTrust)
+                    }
                     SftpServerAuthenticator.addTransientServer(server)
                     try {
                         val path = server.path
@@ -89,4 +110,14 @@ class EditSftpServerViewModel : ViewModel() {
     companion object {
         private const val MAX_PRIVATE_KEY_FILE_SIZE = 1024 * 1024.toLong()
     }
+}
+
+private inline fun <reified T : Throwable> Throwable.findCause(): T? {
+    var throwable: Throwable? = this
+    val seen = mutableSetOf<Throwable>()
+    while (throwable != null && seen.add(throwable)) {
+        if (throwable is T) return throwable
+        throwable = throwable.cause
+    }
+    return null
 }

@@ -134,6 +134,31 @@ class ImageViewerFileCacheTest {
     }
 
     @Test
+    fun oversizedArchiveEntryIsNotPersistedInTheImageCache() {
+        val (root, cacheDirectory) = createCacheDirectory()
+        try {
+            val source = archivePath("large.zip", "large.mp4")
+            val cache = ImageViewerFileCache(
+                cacheDirectory,
+                maxCachedArchiveEntrySize = 128,
+                openArchiveInputStream = { ByteArrayInputStream(ByteArray(129)) }
+            )
+
+            try {
+                runBlocking { cache.resolve(source) }
+                throw AssertionError("Expected oversized archive media to be rejected")
+            } catch (_: IOException) {
+                // A partial temporary file must be removed on the size-limit failure.
+            }
+
+            val sourceDirectory = cacheDirectory.listFiles()!!.single()
+            assertEquals(0, sourceDirectory.listFiles()!!.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun anotherViewerCanReplaceTheSameUriWithoutRemovingTheCachedFile() {
         val (root, cacheDirectory) = createCacheDirectory()
         try {

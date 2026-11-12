@@ -95,6 +95,7 @@ class EditWebDavServerFragment : Fragment() {
         )
         protocol = Protocol.DAVS
         binding.protocolEdit.doAfterTextChanged {
+            binding.protocolLayout.error = null
             updateNamePlaceholder()
             updatePortPlaceholder()
         }
@@ -350,6 +351,14 @@ class EditWebDavServerFragment : Fragment() {
             return null
         }
         val authority = Authority(protocol, host!!, port!!, username!!)
+        try {
+            me.zhanghai.android.files.provider.webdav.client.WebDavEndpointPolicy
+                .requireSecure(authority, authentication)
+        } catch (_: java.io.IOException) {
+            binding.protocolLayout.error = getString(R.string.storage_edit_webdav_server_https_required)
+            binding.protocolEdit.requestFocus()
+            return null
+        }
         return WebDavServer(args.server?.id, name, authority, authentication!!, path)
     }
 

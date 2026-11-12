@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.provider.sftp.client
 
 import java8.nio.channels.SeekableByteChannel
+import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.provider.common.LocalWatchService
 import me.zhanghai.android.files.provider.common.NotifyEntryModifiedSeekableByteChannel
 import me.zhanghai.android.files.util.closeSafe
@@ -18,7 +19,6 @@ import net.schmizz.sshj.sftp.Response
 import net.schmizz.sshj.sftp.SFTPClient
 import net.schmizz.sshj.sftp.SFTPException
 import net.schmizz.sshj.transport.TransportException
-import net.schmizz.sshj.transport.verification.PromiscuousVerifier
 import net.schmizz.sshj.userauth.UserAuthException
 import java.io.IOException
 import java.util.Collections
@@ -30,6 +30,15 @@ object Client {
     lateinit var authenticator: Authenticator
 
     private val clients = mutableMapOf<Authority, SFTPClient>()
+
+    private val hostKeyPinStore by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        SftpHostKeyPinStore(application.noBackupFilesDir)
+    }
+
+    @Throws(IOException::class)
+    fun trustUnknownHostKey(authority: Authority, fingerprint: String) {
+        hostKeyPinStore.pinIfAbsent(authority.host, authority.port, fingerprint)
+    }
 
     private val directoryFileAttributesCache =
         Collections.synchronizedMap(WeakHashMap<Path, FileAttributes>())
@@ -237,12 +246,13 @@ object Client {
             }
             val authentication = authenticator.getAuthentication(authority)
                 ?: throw ClientException("No authentication found for $authority")
-            val sshClient = SSHClient().apply { addHostKeyVerifier(PromiscuousVerifier()) }
+            val verifier = SftpPinnedHostKeyVerifier(authority, hostKeyPinStore)
+            val sshClient = SSHClient().apply { addHostKeyVerifier(verifier) }
             try {
                 sshClient.connect(authority.host, authority.port)
             } catch (e: IOException) {
                 sshClient.closeSafe()
-                throw ClientException(e)
+                throw ClientException(verifier.rejection ?: e)
             }
             try {
                 sshClient.auth(authority.username, authentication.toAuthMethod())

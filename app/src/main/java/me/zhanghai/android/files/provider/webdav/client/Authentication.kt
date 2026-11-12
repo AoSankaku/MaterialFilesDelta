@@ -6,7 +6,6 @@
 package me.zhanghai.android.files.provider.webdav.client
 
 import android.os.Parcelable
-import android.util.Log
 import at.bitfire.dav4jvm.BasicDigestAuthHandler
 import at.bitfire.dav4jvm.UrlUtils
 import kotlinx.parcelize.Parcelize
@@ -46,10 +45,16 @@ data class PasswordAuthentication(
             )
 
             override fun authenticate(route: Route?, response: Response): Request? =
-                basicDigestAuthHandler.authenticate(route, response)
+                if (WebDavEndpointPolicy.isAllowed(authority, response.request.url,
+                        this@PasswordAuthentication)) {
+                    basicDigestAuthHandler.authenticate(route, response)
+                } else null
 
-            override fun intercept(chain: Interceptor.Chain): Response =
-                basicDigestAuthHandler.intercept(chain)
+            override fun intercept(chain: Interceptor.Chain): Response {
+                WebDavEndpointPolicy.requireAllowed(authority, chain.request().url,
+                    this@PasswordAuthentication)
+                return basicDigestAuthHandler.intercept(chain)
+            }
         }
 }
 
@@ -65,16 +70,8 @@ data class AccessTokenAuthentication(
 
             override fun intercept(chain: Interceptor.Chain): Response {
                 val request = chain.request()
-                val requestHost = request.url.host
-                val domain = UrlUtils.hostToDomain(authority.host)
-                if (!UrlUtils.hostToDomain(requestHost).equals(domain, true)) {
-                    Log.w(
-                        LOG_TAG,
-                        "Not authenticating against $requestHost because it doesn't belong to " +
-                            domain
-                    )
-                    return chain.proceed(request)
-                }
+                WebDavEndpointPolicy.requireAllowed(authority, request.url,
+                    this@AccessTokenAuthentication)
                 val newRequest = request.newBuilder()
                     .header("Authorization", "Bearer $accessToken")
                     .build()
@@ -82,7 +79,4 @@ data class AccessTokenAuthentication(
             }
         }
 
-    companion object {
-        private val LOG_TAG = AccessTokenAuthentication::class.java.simpleName
-    }
 }

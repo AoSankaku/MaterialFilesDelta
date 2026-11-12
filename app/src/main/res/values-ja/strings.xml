@@ -522,6 +522,11 @@
     <string name="storage_edit_sftp_server_private_key_password_error_invalid">無効な秘密鍵のパスワードです</string>
     <string name="storage_edit_sftp_server_connect_and_add">接続して追加</string>
     <string name="storage_edit_sftp_server_add">追加</string>
+    <string name="storage_edit_sftp_server_connect">接続</string>
+    <string name="storage_edit_sftp_server_connect_success">接続し、SSH ホスト鍵を確認しました。</string>
+    <string name="storage_edit_sftp_server_host_key_unknown_title">未確認の SSH ホスト鍵</string>
+    <string name="storage_edit_sftp_server_host_key_unknown_message">サーバー %1$s:%2$d が次の SHA-256 ホスト鍵フィンガープリントを提示しました:\n\n%3$s\n\n別の信頼できる経路で確認したフィンガープリントと一致する場合にのみ信頼してください。信頼すると、このホストとポートの鍵を保存して再接続します。</string>
+    <string name="storage_edit_sftp_server_host_key_trust">信頼して再接続</string>
     <string name="storage_add_lan_smb_server_loading">SMB サーバーを検索中…</string>
     <string name="storage_add_lan_smb_server_add">手動で追加</string>
     <string name="storage_edit_smb_server_title_edit">SMB サーバーを編集</string>
@@ -559,6 +564,7 @@
     <string name="storage_edit_webdav_server_name">名前</string>
     <string name="storage_edit_webdav_server_name_placeholder">ホスト名を使用する</string>
     <string name="storage_edit_webdav_server_protocol">プロトコル</string>
+    <string name="storage_edit_webdav_server_https_required">サーバーの検証とファイル・認証情報の保護には HTTPS が必要です</string>
     <string name="storage_edit_webdav_server_authentication_type">認証</string>
     <string-array name="storage_edit_webdav_server_authentication_type_entries">
         <item>パスワード</item>
@@ -692,7 +698,7 @@
     <string name="settings_show_pdf_thumbnail_pre_28_summary">古いバージョンの Android ではアプリが不安定になる可能性があります</string>
     <string name="settings_read_remote_files_for_thumbnail_title">リモートファイルのサムネイルを読み込む</string>
     <string name="settings_show_cryptomator_thumbnail_title">Cryptomator の画像サムネイルを表示</string>
-    <string name="settings_show_cryptomator_thumbnail_summary">小さな JPEG、PNG、WebP 画像をメモリに読み込みます。サムネイルは保存されません。</string>
+    <string name="settings_show_cryptomator_thumbnail_summary">小さな JPEG、PNG、WebP、AVIF 画像をメモリに読み込みます。サムネイルは保存されません。</string>
 
     <string name="about_title">このアプリについて</string>
     <string name="about_version_title">バージョン</string>

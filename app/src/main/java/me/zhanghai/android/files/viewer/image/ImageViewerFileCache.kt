@@ -67,10 +67,10 @@ internal class ImageViewerFileCache(
         val temporary = File.createTempFile(".image-", ".tmp", sourceDirectory)
         try {
             openArchiveInputStream(path).use { input ->
-                ExpandedSizeLimitedInputStream(input, maxCachedArchiveEntrySize).use {
-                    boundedInput ->
-                    temporary.outputStream().use { output -> boundedInput.copyTo(output) }
-                }
+                // The outer use owns the native archive stream. Closing both the wrapper and
+                // input can free the same native decoder twice.
+                val boundedInput = ExpandedSizeLimitedInputStream(input, maxCachedArchiveEntrySize)
+                temporary.outputStream().use { output -> boundedInput.copyTo(output) }
             }
             try {
                 // POSIX rename replaces an existing target atomically without a delete-then-rename

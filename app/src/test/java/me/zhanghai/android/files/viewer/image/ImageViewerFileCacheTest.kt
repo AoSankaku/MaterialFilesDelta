@@ -17,10 +17,10 @@ import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.UUID
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +105,10 @@ class ImageViewerFileCacheTest {
         val closes = AtomicInteger()
         val bytes = "archive image bytes".toByteArray()
         val input = object : ByteArrayInputStream(bytes) {
-            override fun close() { closes.incrementAndGet(); super.close() }
+            override fun close() {
+                closes.incrementAndGet()
+                super.close()
+            }
         }
         try {
             val source = Paths.get("/tmp/images.zip").createArchiveRootPath().resolve("�T���l.jpg")
@@ -130,14 +133,18 @@ class ImageViewerFileCacheTest {
         val input = object : InputStream() {
             override fun read(): Int = throw IOException("simulated archive read failure")
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int = read()
-            override fun close() { closes.incrementAndGet() }
+            override fun close() {
+                closes.incrementAndGet()
+            }
         }
         try {
             val cache = ImageViewerFileCache(cacheDirectory) { input }
             try {
                 runBlocking { cache.resolve(archivePath("images.zip", "photo.jpg")) }
                 throw AssertionError("Expected the archive read to fail")
-            } catch (_: IOException) { }
+            } catch (_: IOException) {
+                // Failed extraction must still close exactly once and remove the partial copy.
+            }
 
             assertEquals(1, closes.get())
             assertTrue(cacheDirectory.listFiles()!!.single().listFiles()!!.isEmpty())
@@ -195,9 +202,14 @@ class ImageViewerFileCacheTest {
             val cache = ImageViewerFileCache(
                 cacheDirectory,
                 maxCachedArchiveEntrySize = 128,
-                openArchiveInputStream = { object : ByteArrayInputStream(ByteArray(129)) {
-                    override fun close() { closes.incrementAndGet(); super.close() }
-                } }
+                openArchiveInputStream = {
+                    object : ByteArrayInputStream(ByteArray(129)) {
+                        override fun close() {
+                            closes.incrementAndGet()
+                            super.close()
+                        }
+                    }
+                }
             )
 
             try {

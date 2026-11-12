@@ -19,11 +19,11 @@ import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.provider.archive.ArchiveFileSystemProvider
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
+import me.zhanghai.android.files.theme.custom.CustomThemeHelper
+import me.zhanghai.android.files.theme.night.NightModeHelper
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.viewer.image.ImageViewerActivity
-import me.zhanghai.android.files.theme.custom.CustomThemeHelper
-import me.zhanghai.android.files.theme.night.NightModeHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,8 +31,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
-import org.robolectric.RobolectricTestRunner
 import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
@@ -103,10 +103,6 @@ class OpenFileIntentTest {
         assertEquals(extractedVideo.fileName, intent.extraPath!!.fileName)
     }
 
-    private fun path(uri: String): Path = Mockito.mock(Path::class.java).apply {
-        Mockito.`when`(toUri()).thenReturn(URI.create(uri))
-    }
-
     @Test
     fun reportedArchiveJpegNameSurvivesParcelingAndDoesNotFinishTheViewerOnStartup() {
         val application = RuntimeEnvironment.getApplication()
@@ -134,5 +130,9 @@ class OpenFileIntentTest {
                 assertFalse(controller.get().isFinishing)
                 assertEquals("�T���l.jpg", controller.get().title.toString())
             }
+    }
+
+    private fun path(uri: String): Path = Mockito.mock(Path::class.java).apply {
+        Mockito.`when`(toUri()).thenReturn(URI.create(uri))
     }
 }

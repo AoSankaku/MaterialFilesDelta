@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_auto_scroll_title">Auto-scroll images</string>
+    <string name="image_auto_scroll_stop">Stop auto-scroll</string>
+    <string name="image_auto_scroll_description">Show the next image after this many seconds.</string>
+    <string name="image_auto_scroll_interval">Interval (seconds)</string>
+    <string name="image_auto_scroll_interval_range">Enter a whole number from 1 to 3,600.</string>
+    <string name="image_auto_scroll_invalid_interval">Enter a whole number from 1 to 3,600 seconds.</string>
+    <string name="image_auto_scroll_start">Start</string>
+</resources>

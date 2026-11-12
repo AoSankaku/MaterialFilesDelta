@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="image_auto_scroll_title">自動スクロール</string>
+    <string name="image_auto_scroll_stop">自動スクロールを停止</string>
+    <string name="image_auto_scroll_description">この間隔で次の画像を表示します。</string>
+    <string name="image_auto_scroll_interval">間隔（秒）</string>
+    <string name="image_auto_scroll_interval_range">1〜3600秒で指定してください。</string>
+    <string name="image_auto_scroll_invalid_interval">1〜3600の整数を入力してください。</string>
+    <string name="image_auto_scroll_start">開始</string>
+</resources>

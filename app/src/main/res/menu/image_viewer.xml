@@ -27,4 +27,11 @@
         android:orderInCategory="100"
         android:title="@string/share"
         app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_image_auto_scroll"
+        android:orderInCategory="101"
+        android:title="@string/image_auto_scroll_title"
+        android:visible="false"
+        app:showAsAction="never" />
 </menu>

@@ -11,6 +11,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -71,7 +73,8 @@ import me.zhanghai.android.files.viewer.video.createVideoDetailsDialog
 import me.zhanghai.android.files.viewer.video.VideoOrientationSession
 import java.io.IOException
 
-class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
+class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
+    ImageAutoScrollDialogFragment.Listener {
     private val args by args<Args>()
     private val readOnlyPreview: Boolean
         get() = args.intent.getBooleanExtra(ImageViewerActivity.EXTRA_READ_ONLY_PREVIEW, false)
@@ -90,6 +93,12 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     private var imageAppBarBackground: Drawable? = null
     private var videoDetailsJob: Job? = null
     private var videoDetailsDialog: AlertDialog? = null
+    private var autoScrollIntervalSeconds = ImageAutoScrollController.DEFAULT_INTERVAL_SECONDS
+    private val imageAutoScroll = ImageAutoScrollController(
+        Handler(Looper.getMainLooper()),
+        ::advanceToNextImage,
+        ::onImageAutoScrollStateChanged
+    )
     private val deletionModel by lazy { ViewModelProvider(this)[ImageDeletionViewModel::class.java] }
     private val playbackModel by lazy {
         ViewModelProvider(requireActivity())[ImageViewerPlaybackViewModel::class.java]
@@ -100,6 +109,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
 
     private val lockListener = Runnable {
         if (isAdded) {
+            imageAutoScroll.stop()
             dismissVideoDetails()
             if (::adapter.isInitialized) adapter.close()
             playbackModel.clear()
@@ -115,6 +125,10 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        autoScrollIntervalSeconds = savedInstanceState?.getInt(
+            STATE_AUTO_SCROLL_INTERVAL_SECONDS,
+            ImageAutoScrollController.DEFAULT_INTERVAL_SECONDS
+        ) ?: ImageAutoScrollController.DEFAULT_INTERVAL_SECONDS
         paths = try {
             (savedInstanceState?.getState<State>()?.paths ?: args.intent.extraPathList).toMutableList()
         } catch (e: RuntimeException) {
@@ -215,6 +229,13 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
                         systemUiHelper.show()
                         updateAppBarVisibility(true)
                     }
+                    if (imageAutoScroll.isRunning) {
+                        if (isCurrentVideo || position >= paths.lastIndex || isVideoAt(position + 1)) {
+                            imageAutoScroll.stop()
+                        } else {
+                            imageAutoScroll.resetInterval()
+                        }
+                    }
                     activity.invalidateOptionsMenu()
                 }
             })
@@ -250,6 +271,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
 
+        outState.putInt(STATE_AUTO_SCROLL_INTERVAL_SECONDS, autoScrollIntervalSeconds)
         if (!hasVaultPaths) outState.putState(State(paths))
     }
 
@@ -258,14 +280,22 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         if (::adapter.isInitialized) adapter.setForeground(true)
     }
 
+    override fun onPause() {
+        imageAutoScroll.stop()
+        super.onPause()
+    }
+
     override fun onStop() {
         dismissVideoDetails()
+        imageAutoScroll.stop()
         if (::adapter.isInitialized) adapter.setForeground(false)
         super.onStop()
     }
 
     override fun onDestroyView() {
         dismissVideoDetails()
+        imageAutoScroll.stop()
+        if (::binding.isInitialized) binding.viewPager.keepScreenOn = false
         if (lockListenerRegistered && isAdded) {
             CryptomatorSessions.forApplication(requireActivity().application).removeLockListener(lockListener)
             lockListenerRegistered = false
@@ -289,6 +319,15 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         menu.findItem(R.id.action_video_details)?.isVisible = paths.isNotEmpty() && isCurrentVideo
         menu.findItem(R.id.action_share)?.isVisible = paths.isNotEmpty()
             && !currentPath.isCryptomatorContentPath
+        menu.findItem(R.id.action_image_auto_scroll)?.apply {
+            isVisible = paths.isNotEmpty() && !isCurrentVideo
+            setTitle(if (imageAutoScroll.isRunning) {
+                R.string.image_auto_scroll_stop
+            } else {
+                R.string.image_auto_scroll_title
+            })
+            isEnabled = imageAutoScroll.isRunning || canAutoAdvance()
+        }
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
@@ -305,6 +344,14 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
                 showVideoDetails()
                 true
             }
+            R.id.action_image_auto_scroll -> {
+                if (imageAutoScroll.isRunning) {
+                    imageAutoScroll.stop()
+                } else if (canAutoAdvance()) {
+                    ImageAutoScrollDialogFragment.show(this, autoScrollIntervalSeconds)
+                }
+                true
+            }
             else -> super.onOptionsItemSelected(item)
         }
 
@@ -312,6 +359,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         if (readOnlyPreview || isCurrentVideo || currentPath.isArchivePath) {
             return
         }
+        imageAutoScroll.stop()
         ConfirmDeleteDialogFragment.show(currentPath, this)
     }
 
@@ -333,6 +381,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     private fun deleteConfirmed(path: Path, trash: Boolean) {
         if (readOnlyPreview) return
         if (path !in paths) return
+        imageAutoScroll.stop()
         if (trash) {
             deletionModel.trash(path)
             return
@@ -456,15 +505,44 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     }
 
     private val isCurrentVideo: Boolean
-        get() = if (::binding.isInitialized) {
-            paths.getOrNull(binding.viewPager.currentItem)?.let {
-                (mimeTypesByPath[it] ?: MimeType.guessFromPath(it.toString())).isVideo
-            } == true
-        } else {
-            false
+        get() = ::binding.isInitialized && isVideoAt(binding.viewPager.currentItem)
+
+    private fun isVideoAt(position: Int): Boolean = paths.getOrNull(position)?.let { path ->
+        (mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())).isVideo
+    } == true
+
+    private fun canAutoAdvance(): Boolean {
+        if (!::binding.isInitialized || paths.isEmpty()) return false
+        val position = binding.viewPager.currentItem
+        return !isVideoAt(position) && position < paths.lastIndex && !isVideoAt(position + 1)
+    }
+
+    private fun advanceToNextImage(): Boolean {
+        if (!viewLifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            || binding.viewPager.scrollState != ViewPager2.SCROLL_STATE_IDLE) {
+            // Keep the timer alive while a manual swipe settles; its target is always revalidated.
+            return true
         }
+        if (!canAutoAdvance()) return false
+        binding.viewPager.setCurrentItem(binding.viewPager.currentItem + 1, true)
+        return true
+    }
+
+    private fun onImageAutoScrollStateChanged() {
+        if (view != null && ::binding.isInitialized) {
+            binding.viewPager.keepScreenOn = imageAutoScroll.isRunning
+        }
+        activity?.invalidateOptionsMenu()
+    }
+
+    override fun startImageAutoScroll(intervalSeconds: Int) {
+        if (!isAdded || !isResumed || !canAutoAdvance()) return
+        autoScrollIntervalSeconds = intervalSeconds
+        imageAutoScroll.start(intervalSeconds)
+    }
 
     private fun share() {
+        imageAutoScroll.stop()
         val path = currentPath
         viewLifecycleOwner.lifecycleScope.launch {
             val resolvedPath = try {
@@ -494,6 +572,10 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
 
     @Parcelize
     class Args(val intent: Intent, val position: Int) : ParcelableArgs
+
+    companion object {
+        private const val STATE_AUTO_SCROLL_INTERVAL_SECONDS = "image-auto-scroll-interval-seconds"
+    }
 
     @Parcelize
     private class State(val paths: @WriteWith<ParcelableListParceler> List<Path>) : ParcelableState

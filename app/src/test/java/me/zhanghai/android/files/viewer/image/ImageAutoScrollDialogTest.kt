@@ -4,6 +4,7 @@ package me.zhanghai.android.files.viewer.image
 import android.app.Application
 import android.os.Bundle
 import android.os.Looper
+import android.view.KeyEvent
 import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -30,7 +31,11 @@ class ImageAutoScrollDialogTest {
     }
     class Parent : Fragment(), ImageAutoScrollDialogFragment.Listener {
         var startedWith: Int? = null
-        override fun startImageAutoScroll(intervalSeconds: Int) { startedWith = intervalSeconds }
+        var starts = 0
+        override fun startImageAutoScroll(intervalSeconds: Int) {
+            startedWith = intervalSeconds
+            starts++
+        }
     }
 
     @Test fun choosingSecondsDoesNotStartUntilTheStartButtonIsPressed() {
@@ -48,6 +53,8 @@ class ImageAutoScrollDialogTest {
             seconds.setText("12")
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
             assertEquals(12, parent.startedWith)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(dialog.isShowing)
         }
     }
 
@@ -83,6 +90,38 @@ class ImageAutoScrollDialogTest {
             val fragment = parent.childFragmentManager.fragments.single() as ImageAutoScrollDialogFragment
             (fragment.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
             assertNull(parent.startedWith)
+        }
+    }
+
+    @Test fun rotationKeepsTheUnsubmittedSecondsWithoutStarting() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = Parent()
+            controller.get().supportFragmentManager.commitNow { add(parent, "parent") }
+            ImageAutoScrollDialogFragment.show(parent, 5)
+            parent.childFragmentManager.executePendingTransactions()
+            val fragment = parent.childFragmentManager.fragments.single() as ImageAutoScrollDialogFragment
+            fragment.requireDialog().findViewById<EditText>(R.id.imageAutoScrollSecondsEdit).setText("23")
+            controller.recreate()
+            val restoredParent = controller.get().supportFragmentManager.findFragmentByTag("parent") as Parent
+            val restoredDialog = restoredParent.childFragmentManager.fragments.single() as ImageAutoScrollDialogFragment
+            assertEquals("23", restoredDialog.requireDialog().findViewById<EditText>(R.id.imageAutoScrollSecondsEdit).text.toString())
+            assertNull(restoredParent.startedWith)
+        }
+    }
+
+    @Test fun hardwareEnterStartsOnceWithTheChosenSeconds() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = Parent()
+            controller.get().supportFragmentManager.commitNow { add(parent, "parent") }
+            ImageAutoScrollDialogFragment.show(parent, 5)
+            val fragment = parent.childFragmentManager.fragments.single() as ImageAutoScrollDialogFragment
+            val input = fragment.requireDialog().findViewById<EditText>(R.id.imageAutoScrollSecondsEdit)
+            input.setText("11")
+            input.requestFocus()
+            input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            input.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            assertEquals(11, parent.startedWith)
+            assertEquals(1, parent.starts)
         }
     }
 }

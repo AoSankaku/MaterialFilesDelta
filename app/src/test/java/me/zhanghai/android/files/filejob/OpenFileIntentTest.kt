@@ -8,6 +8,7 @@ package me.zhanghai.android.files.filejob
 
 import android.app.Application
 import android.content.Intent
+import android.os.Parcel
 import java.net.URI
 import java8.nio.file.Path
 import java8.nio.file.Paths
@@ -21,13 +22,18 @@ import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.viewer.image.ImageViewerActivity
+import me.zhanghai.android.files.theme.custom.CustomThemeHelper
+import me.zhanghai.android.files.theme.night.NightModeHelper
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -99,5 +105,34 @@ class OpenFileIntentTest {
 
     private fun path(uri: String): Path = Mockito.mock(Path::class.java).apply {
         Mockito.`when`(toUri()).thenReturn(URI.create(uri))
+    }
+
+    @Test
+    fun reportedArchiveJpegNameSurvivesParcelingAndDoesNotFinishTheViewerOnStartup() {
+        val application = RuntimeEnvironment.getApplication()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }.set(null, application)
+        CustomThemeHelper.initialize(application)
+        NightModeHelper.initialize(application)
+        val source = Paths.get("/tmp/images.zip").createArchiveRootPath().resolve("�T���l.jpg")
+        val intent = Intent(application, ImageViewerActivity::class.java).setType("image/jpeg").apply {
+            extraPath = source
+            ImageViewerActivity.putExtras(this, listOf(source), 0, listOf("image/jpeg"))
+        }
+        val parcel = Parcel.obtain()
+        val restored = try {
+            intent.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            Intent.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
+        }
+        assertEquals(source, restored.extraPath)
+        assertEquals(listOf(source), restored.extraPathList)
+        Robolectric.buildActivity(ImageViewerActivity::class.java, restored)
+            .create().start().resume().use { controller ->
+                assertFalse(controller.get().isFinishing)
+                assertEquals("�T���l.jpg", controller.get().title.toString())
+            }
     }
 }

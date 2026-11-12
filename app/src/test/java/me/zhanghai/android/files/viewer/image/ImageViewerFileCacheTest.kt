@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.UUID
 import java8.nio.file.Path
 import java8.nio.file.Paths
@@ -94,6 +95,58 @@ class ImageViewerFileCacheTest {
     }
 
     @Test
+    fun supportsTheReportedReplacementCharactersInCachedJpegNames() {
+        assertCachedMediaNames("jpg")
+    }
+
+    @Test
+    fun successfulJpegCopyClosesTheArchiveDecoderExactlyOnce() {
+        val (root, cacheDirectory) = createCacheDirectory()
+        val closes = AtomicInteger()
+        val bytes = "archive image bytes".toByteArray()
+        val input = object : ByteArrayInputStream(bytes) {
+            override fun close() { closes.incrementAndGet(); super.close() }
+        }
+        try {
+            val source = Paths.get("/tmp/images.zip").createArchiveRootPath().resolve("�T���l.jpg")
+            val cache = ImageViewerFileCache(cacheDirectory) { input }
+
+            val copied = runBlocking { cache.resolve(source) }
+
+            assertEquals("Closing twice can free the native archive twice", 1, closes.get())
+            assertEquals("�T���l.jpg", copied.fileName.toString())
+            assertArrayEquals(bytes, copied.toFile().readBytes())
+            assertSame(copied, runBlocking { cache.resolve(source) })
+            assertEquals(1, closes.get())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedJpegCopyClosesTheArchiveDecoderExactlyOnceAndRemovesPartialOutput() {
+        val (root, cacheDirectory) = createCacheDirectory()
+        val closes = AtomicInteger()
+        val input = object : InputStream() {
+            override fun read(): Int = throw IOException("simulated archive read failure")
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = read()
+            override fun close() { closes.incrementAndGet() }
+        }
+        try {
+            val cache = ImageViewerFileCache(cacheDirectory) { input }
+            try {
+                runBlocking { cache.resolve(archivePath("images.zip", "photo.jpg")) }
+                throw AssertionError("Expected the archive read to fail")
+            } catch (_: IOException) { }
+
+            assertEquals(1, closes.get())
+            assertTrue(cacheDirectory.listFiles()!!.single().listFiles()!!.isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun supportsJapaneseAndSpecialCharactersInCachedVideoNames() {
         for (extension in listOf("mp4", "webm")) {
             assertCachedMediaNames(extension)
@@ -136,12 +189,15 @@ class ImageViewerFileCacheTest {
     @Test
     fun oversizedArchiveEntryIsNotPersistedInTheImageCache() {
         val (root, cacheDirectory) = createCacheDirectory()
+        val closes = AtomicInteger()
         try {
             val source = archivePath("large.zip", "large.mp4")
             val cache = ImageViewerFileCache(
                 cacheDirectory,
                 maxCachedArchiveEntrySize = 128,
-                openArchiveInputStream = { ByteArrayInputStream(ByteArray(129)) }
+                openArchiveInputStream = { object : ByteArrayInputStream(ByteArray(129)) {
+                    override fun close() { closes.incrementAndGet(); super.close() }
+                } }
             )
 
             try {
@@ -153,6 +209,7 @@ class ImageViewerFileCacheTest {
 
             val sourceDirectory = cacheDirectory.listFiles()!!.single()
             assertEquals(0, sourceDirectory.listFiles()!!.size)
+            assertEquals("A size-limit failure must close the archive only once", 1, closes.get())
         } finally {
             root.deleteRecursively()
         }
@@ -265,7 +322,7 @@ class ImageViewerFileCacheTest {
         try {
             val archiveRoot = Paths.get("/tmp/メディア集 100%+#.zip").createArchiveRootPath()
             val fileNames = listOf(
-                "ファイル", "フ\u3099ァイル", "映像 100%+#", "メディア%20", "メディア🖼️"
+                "ファイル", "フ\u3099ァイル", "映像 100%+#", "メディア%20", "メディア🖼️", "�T���l"
             ).map { "$it.$extension" }
             val opened = mutableListOf<Path>()
             val cache = ImageViewerFileCache(File(cacheDirectory, "メディア cache")) { path ->

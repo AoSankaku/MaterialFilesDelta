@@ -3,27 +3,26 @@
 package me.zhanghai.android.files.provider.archive
 
 import android.app.Application
-import java.io.File
-import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.nio.file.Files as JavaFiles
-import java.util.UUID
+import java.nio.ByteBuffer
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import java8.nio.channels.SeekableByteChannel
 import java8.nio.file.FileSystem
 import java8.nio.file.LinkOption
+import java8.nio.file.NoSuchFileException
 import java8.nio.file.Path
-import java8.nio.file.Paths
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.spi.FileSystemProvider
-import me.zhanghai.android.files.TestFileSystemProvider
+import org.apache.commons.compress.utils.SeekableInMemoryByteChannel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.ArgumentMatchers.anySet
 import org.mockito.Mockito
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -31,11 +30,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class DownloadedZipHandoffTest {
-    @Before
-    fun setUp() {
-        TestFileSystemProvider.install()
-    }
-
     @Test
     fun derivesOnlySafeZipNamesAndHandlesFirefoxRandomName() {
         assertEquals(listOf("download.zip"), DownloadZipNames.completedNames("download.zip.crdownload"))
@@ -57,7 +51,7 @@ class DownloadedZipHandoffTest {
 
         for (name in listOf(
             "download.txt.crdownload", "download.zip.crdownloadx", "download.zip.partx",
-            "../download.zip.crdownload", "folder\\download.zip.part", "/download.zip.part",
+            "../download.zip.crdownload", "folder\\download.zip.part", "/download.zip.part"
         )) {
             assertTrue("Unexpected names for $name", DownloadZipNames.completedNames(name).isEmpty())
         }
@@ -65,125 +59,111 @@ class DownloadedZipHandoffTest {
 
     @Test
     fun acceptsOnlyACompletedRenameOfTheCapturedFileAndRechecksEachCall() {
-        withDirectory { directory ->
+        withFixture { fixture ->
             val completeBytes = zip()
             val partialBytes = completeBytes.copyOf(completeBytes.size - 22)
-            val source = directory.file("download.zip.crdownload")
-            val candidate = directory.file("download.zip")
-            source.writeBytes(partialBytes)
+            fixture.put("download.zip.crdownload", partialBytes)
 
-            val handoff = DownloadedZipHandoff.capture(directory.path(source))
+            val handoff = DownloadedZipHandoff.capture(fixture.path("download.zip.crdownload"))
             assertNotNull(handoff)
             assertNull(handoff!!.completedPath()) // The source still exists.
 
-            FileOutputStream(source, true).use {
-                it.write(completeBytes, partialBytes.size, completeBytes.size - partialBytes.size)
-            }
-            assertTrue(source.renameTo(candidate))
-            assertEquals(directory.path(candidate), handoff.completedPath())
-            assertEquals(directory.path(candidate), handoff.completedPath()) // No stale cached result.
+            fixture.append("download.zip.crdownload", completeBytes.copyOfRange(partialBytes.size, completeBytes.size))
+            fixture.rename("download.zip.crdownload", "download.zip")
+            assertEquals(fixture.path("download.zip"), handoff.completedPath())
+            assertEquals(fixture.path("download.zip"), handoff.completedPath()) // No stale cached result.
 
-            source.writeBytes(partialBytes)
+            fixture.put("download.zip.crdownload", partialBytes)
             assertNull(handoff.completedPath()) // A later file at the source name is not the handoff.
         }
     }
 
     @Test
     fun rejectsIncompleteAndDifferentFileCandidatesEvenWhenTheirNamesMatch() {
-        withDirectory { directory ->
+        withFixture { fixture ->
             val completeBytes = zip()
             val partialBytes = completeBytes.copyOf(completeBytes.size - 22)
 
-            val incompleteSource = directory.file("incomplete.zip.crdownload")
-            val incompleteCandidate = directory.file("incomplete.zip")
-            incompleteSource.writeBytes(partialBytes)
-            val incompleteHandoff = DownloadedZipHandoff.capture(directory.path(incompleteSource))!!
-            assertTrue(incompleteSource.renameTo(incompleteCandidate))
+            fixture.put("incomplete.zip.crdownload", partialBytes)
+            val incompleteHandoff = DownloadedZipHandoff.capture(
+                fixture.path("incomplete.zip.crdownload")
+            )!!
+            fixture.rename("incomplete.zip.crdownload", "incomplete.zip")
             assertNull(incompleteHandoff.completedPath())
 
-            val differentSource = directory.file("different.zip.crdownload")
-            val differentCandidate = directory.file("different.zip")
-            differentCandidate.writeBytes(completeBytes)
-            differentSource.writeBytes(partialBytes)
-            val differentHandoff = DownloadedZipHandoff.capture(directory.path(differentSource))!!
-            assertTrue(differentSource.delete())
+            fixture.put("different.zip", completeBytes)
+            fixture.put("different.zip.crdownload", partialBytes)
+            val differentHandoff = DownloadedZipHandoff.capture(
+                fixture.path("different.zip.crdownload")
+            )!!
+            fixture.remove("different.zip.crdownload")
             assertNull(differentHandoff.completedPath())
 
-            val missingSource = directory.file("missing-after-capture.zip.crdownload")
-            missingSource.writeBytes(partialBytes)
-            val missingHandoff = DownloadedZipHandoff.capture(directory.path(missingSource))!!
-            assertTrue(missingSource.delete())
+            fixture.put("missing-after-capture.zip.crdownload", partialBytes)
+            val missingHandoff = DownloadedZipHandoff.capture(
+                fixture.path("missing-after-capture.zip.crdownload")
+            )!!
+            fixture.remove("missing-after-capture.zip.crdownload")
             assertNull(missingHandoff.completedPath())
         }
     }
 
     @Test
     fun rejectsMissingFilesAndSymbolicLinks() {
-        withDirectory { directory ->
-            val missing = directory.file("missing.zip.crdownload")
-            assertNull(DownloadedZipHandoff.capture(directory.path(missing)))
+        withFixture { fixture ->
+            assertNull(DownloadedZipHandoff.capture(fixture.path("missing.zip.crdownload")))
 
-            val target = directory.file("target")
-            val sourceLink = directory.file("linked.zip.crdownload")
-            target.writeBytes(zip())
-            JavaFiles.createSymbolicLink(sourceLink.toPath(), target.toPath())
-            assertNull(DownloadedZipHandoff.capture(directory.path(sourceLink)))
+            fixture.put("target", zip())
+            fixture.put("linked.zip.crdownload", zip(), regular = false, symbolicLink = true)
+            assertNull(DownloadedZipHandoff.capture(fixture.path("linked.zip.crdownload")))
 
-            val source = directory.file("candidate-link.zip.crdownload")
-            val candidateLink = directory.file("candidate-link.zip")
-            source.writeBytes(zip())
-            val handoff = DownloadedZipHandoff.capture(directory.path(source))!!
-            assertTrue(source.delete())
-            JavaFiles.createSymbolicLink(candidateLink.toPath(), target.toPath())
+            fixture.put("candidate-link.zip.crdownload", zip())
+            val handoff = DownloadedZipHandoff.capture(
+                fixture.path("candidate-link.zip.crdownload")
+            )!!
+            fixture.remove("candidate-link.zip.crdownload")
+            fixture.put("candidate-link.zip", zip(), regular = false, symbolicLink = true)
             assertNull(handoff.completedPath())
         }
     }
 
     @Test
     fun rejectsAmbiguousFirefoxCompletionNames() {
-        withDirectory { directory ->
-            val source = directory.file("backup.Abc123_-.zip.part")
-            val direct = directory.file("backup.Abc123_-.zip")
-            val normalized = directory.file("backup.zip")
-            source.writeBytes(zip())
-
-            val handoff = DownloadedZipHandoff.capture(directory.path(source))!!
-            assertTrue(source.renameTo(direct))
-            JavaFiles.createLink(normalized.toPath(), direct.toPath())
+        withFixture { fixture ->
+            fixture.put("backup.Abc123_-.zip.part", zip())
+            val handoff = DownloadedZipHandoff.capture(fixture.path("backup.Abc123_-.zip.part"))!!
+            fixture.rename("backup.Abc123_-.zip.part", "backup.Abc123_-.zip")
+            fixture.link("backup.Abc123_-.zip", "backup.zip")
 
             assertNull(handoff.completedPath())
         }
     }
 
     @Test
-    fun refusesCaptureWithoutStableIdentityAndTreatsPermissionErrorsAsUnknown() {
-        val provider = Mockito.mock(FileSystemProvider::class.java)
-        val fileSystem = Mockito.mock(FileSystem::class.java)
-        val source = Mockito.mock(Path::class.java)
-        val fileName = Mockito.mock(Path::class.java)
-        Mockito.`when`(source.fileSystem).thenReturn(fileSystem)
-        Mockito.`when`(fileSystem.provider()).thenReturn(provider)
-        Mockito.`when`(source.fileName).thenReturn(fileName)
-        Mockito.`when`(fileName.toString()).thenReturn("download.zip.crdownload")
+    fun findsFirefoxNormalizedCandidateAlongsideAnUnrelatedDirectName() {
+        withFixture { fixture ->
+            val bytes = zip()
+            fixture.put("backup.Abc12345.zip", bytes)
+            fixture.put("backup.Abc12345.zip.part", bytes)
+            val handoff = DownloadedZipHandoff.capture(fixture.path("backup.Abc12345.zip.part"))!!
+            fixture.rename("backup.Abc12345.zip.part", "backup.zip")
 
-        val attributes = Mockito.mock(BasicFileAttributes::class.java)
-        Mockito.`when`(attributes.isRegularFile).thenReturn(true)
-        Mockito.`when`(attributes.isSymbolicLink).thenReturn(false)
-        Mockito.`when`(attributes.size()).thenReturn(4L)
-        Mockito.`when`(attributes.fileKey()).thenReturn(null)
-        Mockito.`when`(provider.readAttributes(
-            source, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-        )).thenReturn(attributes)
-
-        assertNull(DownloadedZipHandoff.capture(source))
-
-        Mockito.`when`(provider.readAttributes(
-            source, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-        )).thenThrow(IOException("permission denied"))
-        assertNull(DownloadedZipHandoff.capture(source))
+            assertEquals(fixture.path("backup.zip"), handoff.completedPath())
+        }
     }
 
-    private fun zip(): ByteArray = java.io.ByteArrayOutputStream().also { bytes ->
+    @Test
+    fun refusesCaptureWithoutStableIdentityAndTreatsPermissionErrorsAsUnknown() {
+        withFixture { fixture ->
+            fixture.put("download.zip.crdownload", zip(), fileKey = null)
+            assertNull(DownloadedZipHandoff.capture(fixture.path("download.zip.crdownload")))
+
+            fixture.put("download.zip.crdownload", zip(), unreadable = true)
+            assertNull(DownloadedZipHandoff.capture(fixture.path("download.zip.crdownload")))
+        }
+    }
+
+    private fun zip(): ByteArray = ByteArrayOutputStream().also { bytes ->
         ZipOutputStream(bytes).use { output ->
             output.putNextEntry(ZipEntry("file.txt"))
             output.write("payload".toByteArray())
@@ -191,21 +171,100 @@ class DownloadedZipHandoffTest {
         }
     }.toByteArray()
 
-    private inline fun withDirectory(block: (TempDirectory) -> Unit) {
-        TempDirectory().use(block)
+    private inline fun withFixture(block: (FileFixture) -> Unit) {
+        FileFixture().use(block)
     }
 
-    private class TempDirectory : AutoCloseable {
-        private val directory = File(
-            System.getProperty("java.io.tmpdir"), "downloaded-zip-${UUID.randomUUID()}"
-        ).apply { check(mkdirs()) }
+    private class FileFixture : AutoCloseable {
+        private val provider = Mockito.mock(FileSystemProvider::class.java)
+        private val fileSystem = Mockito.mock(FileSystem::class.java)
+        private val paths = HashMap<String, Path>()
+        private val files = HashMap<String, Entry>()
 
-        fun file(name: String): File = File(directory, name)
-
-        fun path(file: File): Path = Paths.get(file.path)
-
-        override fun close() {
-            check(directory.deleteRecursively())
+        init {
+            Mockito.`when`(fileSystem.provider()).thenReturn(provider)
+            Mockito.doAnswer { invocation ->
+                val path = invocation.getArgument<Path>(0)
+                val entry = files[path.fileName.toString()] ?: throw NoSuchFileException(path.toString())
+                if (entry.unreadable) throw IOException("permission denied")
+                val attributes = Mockito.mock(BasicFileAttributes::class.java)
+                Mockito.`when`(attributes.isRegularFile).thenReturn(entry.regular)
+                Mockito.`when`(attributes.isSymbolicLink).thenReturn(entry.symbolicLink)
+                Mockito.`when`(attributes.size()).thenReturn(entry.bytes.size.toLong())
+                Mockito.`when`(attributes.fileKey()).thenReturn(entry.fileKey)
+                attributes
+            }.`when`(provider).readAttributes(
+                Mockito.any(Path::class.java), Mockito.eq(BasicFileAttributes::class.java),
+                Mockito.eq(LinkOption.NOFOLLOW_LINKS)
+            )
+            Mockito.doAnswer { invocation ->
+                val path = invocation.getArgument<Path>(0)
+                val entry = files[path.fileName.toString()] ?: throw NoSuchFileException(path.toString())
+                MemoryChannel(entry.bytes)
+            }.`when`(provider).newByteChannel(Mockito.any(Path::class.java), anySet())
         }
+
+        fun path(name: String): Path = paths.getOrPut(name) {
+            val path = Mockito.mock(Path::class.java)
+            val fileName = Mockito.mock(Path::class.java)
+            Mockito.`when`(path.fileSystem).thenReturn(fileSystem)
+            Mockito.`when`(path.fileName).thenReturn(fileName)
+            Mockito.`when`(path.toString()).thenReturn(name)
+            Mockito.`when`(fileName.toString()).thenReturn(name)
+            Mockito.doAnswer { invocation -> path(invocation.getArgument<String>(0)) }.`when`(path)
+                .resolveSibling(Mockito.anyString())
+            path
+        }
+
+        fun put(
+            name: String,
+            bytes: ByteArray,
+            fileKey: Any? = Any(),
+            regular: Boolean = true,
+            symbolicLink: Boolean = false,
+            unreadable: Boolean = false
+        ) {
+            files[name] = Entry(bytes.copyOf(), fileKey, regular, symbolicLink, unreadable)
+        }
+
+        fun append(name: String, bytes: ByteArray) {
+            val entry = files.getValue(name)
+            entry.bytes += bytes
+        }
+
+        fun remove(name: String) {
+            files.remove(name)
+        }
+
+        fun rename(from: String, to: String) {
+            files[to] = files.remove(from)!!
+        }
+
+        fun link(from: String, to: String) {
+            files[to] = files.getValue(from)
+        }
+
+        override fun close() = Unit
+
+        private data class Entry(
+            var bytes: ByteArray,
+            val fileKey: Any?,
+            val regular: Boolean,
+            val symbolicLink: Boolean,
+            val unreadable: Boolean
+        )
+    }
+
+    private class MemoryChannel(bytes: ByteArray) : SeekableByteChannel {
+        private val channel = SeekableInMemoryByteChannel(bytes)
+
+        override fun read(dst: ByteBuffer): Int = channel.read(dst)
+        override fun write(src: ByteBuffer): Int = channel.write(src)
+        override fun position(): Long = channel.position()
+        override fun position(newPosition: Long): MemoryChannel = apply { channel.position(newPosition) }
+        override fun size(): Long = channel.size()
+        override fun truncate(size: Long): MemoryChannel = apply { channel.truncate(size) }
+        override fun isOpen(): Boolean = channel.isOpen
+        override fun close() = channel.close()
     }
 }

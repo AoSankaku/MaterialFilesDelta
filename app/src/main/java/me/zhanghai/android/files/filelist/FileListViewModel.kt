@@ -13,6 +13,9 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.map
 import java8.nio.file.Path
+import java8.nio.file.ClosedFileSystemException
+import java.io.IOException
+import java.io.InterruptedIOException
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
 import me.zhanghai.android.files.cryptomator.RawVaultBrowseScopeStack
@@ -25,6 +28,11 @@ import me.zhanghai.android.files.filelist.FileSortOptions.Order
 import me.zhanghai.android.files.provider.archive.archiveRefresh
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.archive.DownloadedZipHandoff
+import me.zhanghai.android.files.provider.archive.DownloadZipNames
+import me.zhanghai.android.files.provider.archive.replaceArchiveSource
+import me.zhanghai.android.files.provider.archive.ArchiveSourceReplacement
+import me.zhanghai.android.files.provider.archive.prepareArchiveSourceReplacement
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.util.CloseableLiveData
 import me.zhanghai.android.files.util.Loading
@@ -34,8 +42,18 @@ import me.zhanghai.android.files.util.valueCompat
 import java.io.Closeable
 
 // TODO: Use SavedStateHandle to save state.
-class FileListViewModel : ViewModel() {
+class FileListViewModel internal constructor(
+    private val captureDownloadedZip: (Path) -> DownloadedZipHandoff? = DownloadedZipHandoff::capture
+) : ViewModel() {
     private val trailLiveData = TrailLiveData()
+    private val downloadedZipHandoffs = mutableMapOf<Path, DownloadedZipHandoff>()
+    internal var archiveDownloadScrollAnchor: ArchiveDownloadScrollAnchor? = null
+    internal val archiveDownloadTrail: TrailData?
+        get() = trailLiveData.value
+
+    internal fun archiveDownloadPaths(): List<Path> =
+        trailLiveData.value?.trail.orEmpty() + selectedFiles.map { it.path } +
+            _fileListLiveData.value?.value.orEmpty().map { it.path }
     private val _recentFilesLiveData = MutableLiveData(false)
     val recentFilesLiveData: LiveData<Boolean> = _recentFilesLiveData
     val isShowingRecentFiles: Boolean get() = _recentFilesLiveData.valueCompat
@@ -217,6 +235,52 @@ class FileListViewModel : ViewModel() {
             path.archiveRefresh()
         }
         _fileListLiveData.reload()
+    }
+
+    /** Called serially on the IO dispatcher by the foreground monitor. */
+    @Synchronized
+    internal fun findCompletedDownloadedArchive(source: Path): Path? {
+        val handoff = captureDownloadedZip(source)?.also { downloadedZipHandoffs[source] = it }
+            ?: downloadedZipHandoffs[source]
+        return handoff?.completedPath()
+    }
+
+    @Synchronized
+    internal fun prepareCompletedDownloadedArchive(
+        source: Path, completed: Path, paths: Collection<Path>
+    ): ArchiveSourceReplacement? {
+        val handoff = downloadedZipHandoffs[source] ?: return null
+        val prepared = try {
+            prepareArchiveSourceReplacement(paths, source, completed)
+        } catch (exception: IOException) {
+            if (exception is InterruptedIOException) throw exception
+            return null
+        } catch (_: ClosedFileSystemException) {
+            return null
+        } catch (_: SecurityException) {
+            return null
+        }
+        return prepared.takeIf { handoff.completedPath() == completed }
+    }
+
+    internal fun switchToCompletedArchive(
+        source: Path,
+        completed: Path,
+        layoutState: Parcelable?,
+        prepared: ArchiveSourceReplacement? = null
+    ): Boolean {
+        if (!hasTrail || isShowingRecentFiles || currentPath.downloadedZipSourceOrNull() != source ||
+            completed.parent != source.parent || completed.fileName?.toString() !in
+            DownloadZipNames.completedNames(source.fileName?.toString().orEmpty())) return false
+        if (prepared != null && (prepared.source != source || prepared.replacement != completed)) return false
+        val mapPath: (Path) -> Path = prepared?.let { it::map }
+            ?: { it.replaceArchiveSource(source, completed) }
+        _fileListLiveData.prepareArchiveHandoff(mapPath)
+        replaceSelectedFiles(FileItemSet().apply {
+            addAll(selectedFiles.map { it.copy(path = mapPath(it.path)) })
+        })
+        trailLiveData.replaceArchiveSource(source, completed, layoutState, mapPath)
+        return true
     }
 
     val searchViewExpandedLiveData = MutableLiveData(false)
@@ -419,6 +483,13 @@ class FileListViewModel : ViewModel() {
         private val recentFilesLiveData: LiveData<Boolean>
     ) : MediatorLiveData<Stateful<List<FileItem>>>(), Closeable {
         private var liveData: CloseableLiveData<Stateful<List<FileItem>>>? = null
+        private var archiveHandoffFiles: List<FileItem>? = null
+
+        fun prepareArchiveHandoff(mapPath: (Path) -> Path) {
+            archiveHandoffFiles = value?.value?.map {
+                it.copy(path = mapPath(it.path))
+            }
+        }
 
         init {
             addSource(pathLiveData) { updateSource() }
@@ -443,7 +514,16 @@ class FileListViewModel : ViewModel() {
                 FileListLiveData(path, rawVaultScope)
             }
             this.liveData = liveData
-            addSource(liveData) { value = it }
+            var retainedFiles = archiveHandoffFiles
+            archiveHandoffFiles = null
+            addSource(liveData) { state ->
+                value = if (state is Loading && state.value == null && retainedFiles != null) {
+                    Loading(retainedFiles!!)
+                } else {
+                    if (state !is Loading) retainedFiles = null
+                    state
+                }
+            }
         }
 
         fun reload() {
@@ -463,6 +543,8 @@ class FileListViewModel : ViewModel() {
         }
     }
 }
+
+internal data class ArchiveDownloadScrollAnchor(val directory: Path, val file: Path, val offset: Int)
 
 @Suppress("DEPRECATION")
 private fun Parcelable.copyForLayoutRestore(): Parcelable = Parcel.obtain().use { parcel ->

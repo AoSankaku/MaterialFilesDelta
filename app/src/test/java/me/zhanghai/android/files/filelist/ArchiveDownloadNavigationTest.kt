@@ -6,6 +6,7 @@ import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.ViewModel
 import java.text.Collator
 import java8.nio.file.Path
 import java8.nio.file.Paths
@@ -16,13 +17,18 @@ import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.replaceArchiveSource
+import me.zhanghai.android.files.provider.archive.DownloadedZipHandoff
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.storage.FileSystemRoot
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -34,6 +40,10 @@ class ArchiveDownloadNavigationTest {
         Class.forName("me.zhanghai.android.files.app.AppProviderKt")
             .getDeclaredField("application").apply { isAccessible = true }
             .set(null, RuntimeEnvironment.getApplication())
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+            "me.zhanghai.android.files.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        )
+        Settings.STORAGES.putValue(listOf(FileSystemRoot(null, true)))
     }
 
     @Test
@@ -115,6 +125,23 @@ class ArchiveDownloadNavigationTest {
     }
 
     @Test
+    fun switchingInvalidatesThePreviousDownloadsCachedDirectoryIndex() {
+        withViewModel { model ->
+            val source = Paths.get("/downloads/cache-check.zip.part")
+            val completed = Paths.get("/downloads/cache-check.zip")
+            val root = completed.createArchiveRootPath()
+            FileListCache.put(root, listOf(fileItem(root.resolve("old-download.txt"))),
+                FileListCache.revision(root))
+            assertNotNull(FileListCache.get(root))
+            model.resetTo(source.createArchiveRootPath().resolve("chapter"))
+
+            assertTrue(model.switchToCompletedArchive(source, completed, null))
+
+            assertNull(FileListCache.get(root))
+        }
+    }
+
+    @Test
     fun browserZipNamesAreListableWithoutDeclaringOtherPartialDownloadsAsArchives() {
         for (name in listOf("book.zip.crdownload", "book.zip.part", "book.aB12_cd-.zip.part")) {
             assertTrue(name, Paths.get("/downloads/$name").isArchiveFile(MimeType.GENERIC))
@@ -125,10 +152,50 @@ class ArchiveDownloadNavigationTest {
         }
     }
 
-    private fun withViewModel(block: (FileListViewModel) -> Unit) {
+    @Test
+    fun aNewDownloadAtTheSameTemporaryPathReplacesTheOlderIdentity() {
+        val source = Paths.get("/downloads/reused.zip.part")
+        val completed = Paths.get("/downloads/reused.zip")
+        val firstDownload = mock(DownloadedZipHandoff::class.java)
+        val secondDownload = mock(DownloadedZipHandoff::class.java)
+        `when`(firstDownload.completedPath()).thenReturn(null)
+        `when`(secondDownload.completedPath()).thenReturn(completed)
+        var captures = 0
+        withViewModel(factory = { FileListViewModel {
+            if (++captures == 1) firstDownload else secondDownload
+        } }) { model ->
+            assertNull(model.findCompletedDownloadedArchive(source))
+            assertEquals(completed, model.findCompletedDownloadedArchive(source))
+        }
+    }
+
+    @Test
+    fun completionIsRevalidatedAfterPreparationUsingTheSameCapturedDownload() {
+        val source = Paths.get("/downloads/race.zip.part")
+        val completed = Paths.get("/downloads/race.zip")
+        val handoff = mock(DownloadedZipHandoff::class.java)
+        `when`(handoff.completedPath()).thenReturn(completed, null)
+        var captures = 0
+        withViewModel(factory = { FileListViewModel { ++captures; handoff } }) { model ->
+            assertEquals(completed, model.findCompletedDownloadedArchive(source))
+            val paths = listOf(source.createArchiveRootPath().resolve("chapter"))
+
+            assertNull(model.prepareCompletedDownloadedArchive(source, completed, paths))
+            assertEquals("Preparation must recheck the original download, not recapture it", 1, captures)
+        }
+    }
+
+    private fun withViewModel(
+        factory: () -> FileListViewModel = { FileListViewModel() },
+        block: (FileListViewModel) -> Unit
+    ) {
         val store = ViewModelStore()
         val owner = object : ViewModelStoreOwner { override val viewModelStore = store }
-        val model = ViewModelProvider(owner)[FileListViewModel::class.java]
+        val providerFactory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = factory() as T
+        }
+        val model = ViewModelProvider(owner, providerFactory)[FileListViewModel::class.java]
         val observer = Observer<Path> { }
         model.currentPathLiveData.observeForever(observer)
         try {

@@ -149,6 +149,13 @@ internal class ArchiveFileSystem(
         }
     }
 
+    internal fun copyPasswordsTo(target: ArchiveFileSystem) {
+        val snapshot = synchronized(lock) { passwords.toList() }
+        synchronized(target.lock) {
+            target.passwords = (target.passwords + snapshot).distinct()
+        }
+    }
+
     fun refresh() {
         synchronized(lock) {
             if (!isOpen) {

@@ -17,6 +17,7 @@ import me.zhanghai.android.files.file.isSupportedArchive
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.archive.archiver.RarArchiveVolumes
+import me.zhanghai.android.files.provider.archive.DownloadZipNames
 import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.provider.document.resolver.DocumentResolver
 import me.zhanghai.android.files.provider.linux.isLinuxPath
@@ -54,6 +55,7 @@ fun Path.toUserFriendlyString(): String = when {
 fun Path.isArchiveFile(mimeType: MimeType): Boolean =
     mimeType != MimeType.DIRECTORY && (
         mimeType.isSupportedArchive ||
+            DownloadZipNames.completedNames(fileName?.toString().orEmpty()).isNotEmpty() ||
             fileName?.toString()?.let { RarArchiveVolumes.parseName(it) != null } == true
         )
 

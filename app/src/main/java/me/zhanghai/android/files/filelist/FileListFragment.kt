@@ -68,6 +68,7 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -217,6 +218,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         get() = args.intent
 
     private val viewModel by viewModels { { FileListViewModel() } }
+    private var archiveDownloadFailureJob: Job? = null
 
     private val exitOnBackPressedCallback = DoubleBackToExitOnBackPressedCallback(
         showWarning = { showToast(R.string.file_list_press_back_again_to_exit) },
@@ -621,11 +623,44 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         updateShowHiddenFilesMenuItem()
         requireActivity().invalidateOptionsMenu()
         if (isResumed) ensurePermissions()
+        viewLifecycleOwner.monitorArchiveDownloads(
+            viewModel.currentPathLiveData,
+            viewModel::findCompletedDownloadedArchive,
+            onCompleted = ::onDownloadedArchiveCompleted,
+            shouldMonitor = { !isShowingRecentFiles }
+        )
         (activity as? FileListActivity)?.showRecoveryNotice()
+    }
+
+    private suspend fun onDownloadedArchiveCompleted(source: Path, completed: Path) {
+        if (isShowingRecentFiles) return
+        val trail = viewModel.archiveDownloadTrail
+        val paths = viewModel.archiveDownloadPaths()
+        val prepared = runInterruptible(Dispatchers.IO) {
+            viewModel.prepareCompletedDownloadedArchive(source, completed, paths)
+        } ?: return
+        if (viewModel.archiveDownloadTrail !== trail || isShowingRecentFiles) return
+        val firstPosition = layoutManager.findFirstVisibleItemPosition()
+        val anchorFile = adapter.list.getOrNull(firstPosition)?.path
+        val anchorView = layoutManager.findViewByPosition(firstPosition)
+        val anchorOffset = anchorView?.let {
+            layoutManager.getDecoratedTop(it) - binding.recyclerView.paddingTop
+        } ?: 0
+        if (viewModel.switchToCompletedArchive(source, completed,
+                layoutManager.onSaveInstanceState(), prepared) && anchorFile != null) {
+            viewModel.archiveDownloadScrollAnchor = ArchiveDownloadScrollAnchor(
+                currentPath, prepared.map(anchorFile), anchorOffset
+            )
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        if (isFileListInitialized) {
+            val state = viewModel.fileListStateful
+            if (state is Failure && isMissingPanePathFailure(state.throwable) &&
+                currentPath.downloadedZipSourceOrNull() != null) onFileListChanged(state)
+        }
         requireActivity().invalidateOptionsMenu()
 
         if (isFileListInitialized) ensurePermissions()
@@ -637,6 +672,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onStop() {
+        archiveDownloadFailureJob?.cancel()
+        archiveDownloadFailureJob = null
         dismissViewSortMenu()
         exitOnBackPressedCallback.reset()
         super.onStop()
@@ -868,6 +905,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        archiveDownloadFailureJob?.cancel()
+        archiveDownloadFailureJob = null
+        if (viewModel.archiveDownloadScrollAnchor?.directory != path) {
+            viewModel.archiveDownloadScrollAnchor = null
+        }
         pendingPickRequest?.takeIf { it.currentPath != path }?.let {
             invalidatePendingPickRequest(it)
         }
@@ -897,7 +939,28 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             viewModel.pickOptions == null && !viewModel.isSearchViewExpanded
     }
 
-    private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
+    private fun onFileListChanged(stateful: Stateful<List<FileItem>>, allowDownloadRetry: Boolean = true) {
+        if (stateful !is Failure) {
+            archiveDownloadFailureJob?.cancel()
+            archiveDownloadFailureJob = null
+        }
+        if (allowDownloadRetry && stateful is Failure &&
+            isMissingPanePathFailure(stateful.throwable) && currentPath.downloadedZipSourceOrNull() != null) {
+            // A rename can briefly remove the old name before the completed name is visible.
+            // Keep the displayed rows until the foreground monitor has had time to follow it.
+            if (archiveDownloadFailureJob == null) {
+                val failedPath = currentPath
+                archiveDownloadFailureJob = viewLifecycleOwner.lifecycleScope.launch {
+                    delay(5_000)
+                    archiveDownloadFailureJob = null
+                    val latest = viewModel.fileListStateful
+                    if (currentPath == failedPath && latest is Failure) {
+                        onFileListChanged(latest, allowDownloadRetry = false)
+                    }
+                }
+            }
+            return
+        }
         if (archivePasswordPath != null && archivePasswordPath != currentPath) {
             archivePasswordJob?.cancel()
             archivePasswordJob = null
@@ -1196,6 +1259,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             if (stateful is Success) {
                 try {
                     viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+                    viewModel.archiveDownloadScrollAnchor?.let { anchor ->
+                        if (anchor.directory == submittedPath) {
+                            layoutManager.restoreArchiveDownloadAnchor(anchor, visibleFiles)
+                        }
+                        viewModel.archiveDownloadScrollAnchor = null
+                    }
                 } catch (exception: RuntimeException) {
                     RecoveryStore(requireContext().applicationContext)
                         .recordRepair("scroll_restore", exception)

@@ -26,3 +26,43 @@ fun Path.archiveRefresh() {
 
 fun Path.createArchiveRootPath(): Path =
     ArchiveFileSystemProvider.getOrNewFileSystem(this).rootDirectory
+
+/** Rebase an archive entry, including entries inside nested archives, onto a renamed source. */
+internal fun Path.replaceArchiveSource(source: Path, replacement: Path): Path {
+    if (this == source) return replacement
+    if (this !is ArchivePath) return this
+    val oldArchive = fileSystem.archiveFile
+    val newArchive = oldArchive.replaceArchiveSource(source, replacement)
+    if (oldArchive == newArchive) return this
+    val newFileSystem = ArchiveFileSystemProvider.getOrNewFileSystem(newArchive)
+    return newFileSystem.getPath(toString())
+}
+
+/** Prepare each affected archive once on IO before publishing rebased paths to the UI. */
+internal fun prepareArchiveSourceReplacement(
+    paths: Collection<Path>, source: Path, replacement: Path
+): ArchiveSourceReplacement {
+    val mappedPaths = paths.associateWith { it.replaceArchiveSource(source, replacement) }
+    val prepared = mutableSetOf<ArchiveFileSystem>()
+    fun prepare(path: Path) {
+        if (path !is ArchivePath || !prepared.add(path.fileSystem)) return
+        prepare(path.archiveFile)
+        val mapped = mappedPaths[path] ?: path.replaceArchiveSource(source, replacement)
+        if (mapped == path) return
+        val target = (mapped as ArchivePath).fileSystem
+        path.fileSystem.copyPasswordsTo(target)
+        // Discard indexes left by an earlier download using the same final filename.
+        target.refresh()
+    }
+    paths.forEach(::prepare)
+    return ArchiveSourceReplacement(source, replacement, mappedPaths)
+}
+
+/** Strongly retain prepared filesystems and their passwords through UI publication. */
+internal class ArchiveSourceReplacement(
+    val source: Path,
+    val replacement: Path,
+    private val paths: Map<Path, Path>
+) {
+    fun map(path: Path): Path = paths[path] ?: path.replaceArchiveSource(source, replacement)
+}

@@ -11,6 +11,7 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.archive.replaceArchiveSource
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.util.ParcelableListParceler
@@ -81,6 +82,19 @@ class TrailData private constructor(
         if (currentState != null) {
             states[currentIndex] = currentState
         }
+    }
+
+    internal fun replaceArchiveSource(
+        source: Path,
+        replacement: Path,
+        currentState: Parcelable?,
+        mapPath: (Path) -> Path = { it.replaceArchiveSource(source, replacement) }
+    ): TrailData {
+        val newTrail = trail.map(mapPath)
+        if (newTrail == trail) return this
+        val newStates = states.toMutableList()
+        if (currentState != null) newStates[currentIndex] = currentState
+        return TrailData(newTrail, newStates, currentIndex)
     }
 
     companion object {

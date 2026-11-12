@@ -8,6 +8,8 @@ package me.zhanghai.android.files.filelist
 import android.os.Parcelable
 import androidx.lifecycle.LiveData
 import java8.nio.file.Path
+import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.archive.replaceArchiveSource
 
 class TrailLiveData : LiveData<TrailData>() {
     fun saveState(currentState: Parcelable?): TrailData? = value?.snapshot(currentState)
@@ -42,5 +44,16 @@ class TrailLiveData : LiveData<TrailData>() {
 
     fun reload() {
         value = value
+    }
+
+    internal fun replaceArchiveSource(
+        source: Path, replacement: Path, currentState: Parcelable?,
+        mapPath: (Path) -> Path = { it.replaceArchiveSource(source, replacement) }
+    ) {
+        val original = value ?: return
+        val updated = original.replaceArchiveSource(source, replacement, currentState, mapPath)
+        (original.trail + updated.trail).filter { it.isArchivePath }.mapNotNull { it.root }.distinct()
+            .forEach(FileListCache::refresh)
+        value = updated
     }
 }

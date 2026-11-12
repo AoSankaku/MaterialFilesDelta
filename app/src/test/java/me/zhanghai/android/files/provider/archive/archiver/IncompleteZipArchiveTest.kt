@@ -263,6 +263,10 @@ class IncompleteZipArchiveTest {
         assertEquals(7L, complete.position())
         complete.close()
 
+        val dataDescriptor = MemoryChannel(twoEntryZip(ZipEntry.DEFLATED))
+        assertTrue(IncompleteZipArchive.isComplete(dataDescriptor))
+        dataDescriptor.close()
+
         val empty = MemoryChannel(ByteArrayOutputStream().also { bytes ->
             ZipOutputStream(bytes).close()
         }.toByteArray())
@@ -309,6 +313,33 @@ class IncompleteZipArchiveTest {
         assertFalse(IncompleteZipArchive.isComplete(embeddedEndRecord))
         assertEquals(5L, embeddedEndRecord.position())
         embeddedEndRecord.close()
+    }
+
+    @Test
+    fun rejectsCentralSignaturesWithoutCompleteRecordsOrMatchingCounts() {
+        val signatureOnlyCentralDirectory = ByteArray(30).also { bytes ->
+            bytes.writeUInt32(0, 0x04034b50)
+            bytes.writeUInt32(4, 0x02014b50)
+            bytes.writeUInt32(8, 0x06054b50)
+            bytes.writeUInt16(16, 1)
+            bytes.writeUInt16(18, 1)
+            bytes.writeUInt32(20, 4)
+            bytes.writeUInt32(24, 4)
+        }
+        assertFalse(IncompleteZipArchive.isComplete(MemoryChannel(signatureOnlyCentralDirectory)))
+
+        val complete = zip(StoredEntry("file.txt", "payload".toByteArray()))
+        val endRecordOffset = endRecordOffset(complete)
+        val wrongCount = complete.copyOf().also { bytes ->
+            bytes.writeUInt16(endRecordOffset + 10, 2)
+        }
+        assertFalse(IncompleteZipArchive.isComplete(MemoryChannel(wrongCount)))
+
+        val badNameLength = complete.copyOf().also { bytes ->
+            val directoryOffset = bytes.readUInt32(endRecordOffset + 16).toInt()
+            bytes.writeUInt16(directoryOffset + 28, ArchiveLimits.MAX_ENTRY_NAME_BYTES + 1)
+        }
+        assertFalse(IncompleteZipArchive.isComplete(MemoryChannel(badNameLength)))
     }
 
     @Test
@@ -391,10 +422,12 @@ class IncompleteZipArchiveTest {
         bytes.copyOf(centralDirectoryOffset(bytes))
 
     private fun centralDirectoryOffset(bytes: ByteArray): Int {
+        return bytes.readUInt32(endRecordOffset(bytes) + 16).toInt()
+    }
+
+    private fun endRecordOffset(bytes: ByteArray): Int {
         for (offset in bytes.size - 22 downTo maxOf(0, bytes.size - 22 - 65_535)) {
-            if (bytes.matchesSignature(offset, 0x50, 0x4b, 0x05, 0x06)) {
-                return bytes.readUInt32(offset + 16).toInt()
-            }
+            if (bytes.matchesSignature(offset, 0x50, 0x4b, 0x05, 0x06)) return offset
         }
         throw AssertionError("ZIP end record not found")
     }

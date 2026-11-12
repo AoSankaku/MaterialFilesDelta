@@ -46,13 +46,16 @@ class ImageViewerVideoControlsTest {
             fragment.onPrepareOptionsMenu(menu)
             assertFalse(menu.findItem(R.id.action_delete).isVisible)
             assertTrue(menu.findItem(R.id.action_video_details).isVisible)
+            assertFalse(menu.findItem(R.id.action_image_auto_scroll).isVisible)
             setField(fragment, "mimeTypesByPath", mapOf(path to "image/jpeg".asMimeType()))
             fragment.onPrepareOptionsMenu(menu)
             assertTrue(menu.findItem(R.id.action_delete).isVisible)
             assertFalse(menu.findItem(R.id.action_video_details).isVisible)
+            assertTrue(menu.findItem(R.id.action_image_auto_scroll).isVisible)
             previewIntent.putExtra(ImageViewerActivity.EXTRA_READ_ONLY_PREVIEW, true)
             fragment.onPrepareOptionsMenu(menu)
             assertFalse(menu.findItem(R.id.action_delete).isVisible)
+            assertTrue(menu.findItem(R.id.action_image_auto_scroll).isVisible)
         }
     }
 

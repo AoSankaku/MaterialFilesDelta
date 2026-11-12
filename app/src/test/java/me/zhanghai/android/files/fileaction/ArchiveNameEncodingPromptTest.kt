@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
 import android.content.Intent
+import android.view.View
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
@@ -30,6 +32,9 @@ import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.archiveResolveNameEncoding
 import me.zhanghai.android.files.provider.archive.archiveRefresh
 import me.zhanghai.android.files.provider.archive.prepareArchiveSourceReplacement
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingPolicy
+import me.zhanghai.android.files.provider.archive.archiveApplyNameEncoding
+import me.zhanghai.android.files.provider.archive.archiveNameEncodingState
 import me.zhanghai.android.files.util.getArgs
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
@@ -205,6 +210,17 @@ class ArchiveNameEncodingPromptTest {
         assertEquals(true, result)
     }
 
+    @Test fun aDelayedBackgroundRequestKeepsTheRevisionOfItsOriginalSuggestion() {
+        val error = request()
+        target.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.explicit("UTF-8"))
+        val action = error.getUserAction(object : Continuation<Boolean> {
+            override val context = EmptyCoroutineContext
+            override fun resumeWith(result: Result<Boolean>) {}
+        }, RuntimeEnvironment.getApplication())
+        val args = action.intent.extras!!.getArgs<ArchiveNameEncodingDialogFragment.Args>()
+        assertEquals(0L, args.expectedRevision)
+    }
+
     @Test fun theDecisionSurvivesRefreshAndDownloadCompletionHandoff() {
         val source = Paths.get("/tmp/encoding-${java.util.UUID.randomUUID()}.zip.part")
         val root = source.createArchiveRootPath()
@@ -233,6 +249,59 @@ class ArchiveNameEncodingPromptTest {
             shadowOf(Looper.getMainLooper()).idle()
             check(result)
             assertFalse(host.isFinishing)
+        }
+    }
+
+    @Test fun previewKeepsExactNamesAndDetailsAreOptional() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = Fragment()
+            controller.get().supportFragmentManager.commitNow { add(parent, "parent") }
+            val request = ArchiveNameEncodingRequiredException(target,
+                ArchiveNameEncodingSuggestion("windows-31j", "�T���l.jpg", "日本語/フ\u3099ァイル.jpg"))
+            val fragment = ArchiveNameEncodingDialogFragment.showInline(parent, request) {}!!
+            parent.childFragmentManager.executePendingTransactions()
+            val dialog = fragment.requireDialog()
+            assertEquals(request.suggestion.originalName,
+                dialog.findViewById<TextView>(R.id.archiveNameEncodingCurrentName).text.toString())
+            assertEquals(request.suggestion.repairedName,
+                dialog.findViewById<TextView>(R.id.archiveNameEncodingRepairedName).text.toString())
+            val details = dialog.findViewById<View>(R.id.archiveNameEncodingDetails)
+            assertEquals(View.GONE, details.visibility)
+            dialog.findViewById<View>(R.id.archiveNameEncodingDetailsToggle).performClick()
+            assertEquals(View.VISIBLE, details.visibility)
+        }
+    }
+
+    @Test fun settingsCanReopenAfterKeepingNamesAndApplyJapaneseEncoding() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = Fragment()
+            controller.get().supportFragmentManager.commitNow { add(parent, "parent") }
+            target.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.APP_DEFAULT)
+            ArchiveNameEncodingSettingsDialogFragment.show(parent, target)
+            parent.childFragmentManager.executePendingTransactions()
+            val fragment = parent.childFragmentManager.fragments
+                .filterIsInstance<ArchiveNameEncodingSettingsDialogFragment>().single()
+            val dialog = fragment.requireDialog() as AlertDialog
+            dialog.listView.performItemClick(dialog.listView.getChildAt(2), 2, 2)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(Charset.forName("windows-31j"), target.archiveFileNameCharset)
+        }
+    }
+
+    @Test fun aStaleSettingsDialogCannotOverwriteANewerChoice() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = Fragment()
+            controller.get().supportFragmentManager.commitNow { add(parent, "parent") }
+            ArchiveNameEncodingSettingsDialogFragment.show(parent, target)
+            parent.childFragmentManager.executePendingTransactions()
+            val fragment = parent.childFragmentManager.fragments
+                .filterIsInstance<ArchiveNameEncodingSettingsDialogFragment>().single()
+            val japanese = ArchiveNameEncodingPolicy.explicit("windows-31j")
+            target.archiveApplyNameEncoding(japanese)
+            val dialog = fragment.requireDialog() as AlertDialog
+            dialog.listView.performItemClick(dialog.listView.getChildAt(1), 1, 1)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(japanese, target.archiveNameEncodingState.policy)
         }
     }
 

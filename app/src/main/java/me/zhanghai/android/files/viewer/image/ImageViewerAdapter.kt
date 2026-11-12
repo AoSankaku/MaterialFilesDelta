@@ -55,6 +55,7 @@ import me.zhanghai.android.files.util.layoutInflater
 import me.zhanghai.android.files.util.shortAnimTime
 import me.zhanghai.android.files.viewer.video.VideoPlaybackView
 import me.zhanghai.android.files.viewer.video.VideoPlaybackInfo
+import me.zhanghai.android.files.viewer.video.VideoPlaybackSnapshot
 import me.zhanghai.android.files.viewer.video.VideoBrightnessSession
 import kotlin.math.max
 import kotlin.math.min
@@ -67,7 +68,8 @@ internal class ImageViewerAdapter(
     private val onNavigateToPosition: (Int) -> Unit,
     private val onVideoControlsVisibilityChanged: (Boolean) -> Unit,
     initialPosition: Int,
-    private val requestArchivePassword: suspend (Throwable) -> Boolean = { false }
+    private val requestArchivePassword: suspend (Throwable) -> Boolean = { false },
+    private val playbackSnapshots: MutableMap<Path, VideoPlaybackSnapshot> = mutableMapOf()
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
     private val boundHolders = linkedSetOf<ViewHolder>()
     private val videoBrightnessSession = VideoBrightnessSession()
@@ -211,7 +213,11 @@ internal class ImageViewerAdapter(
                 if (holder.isBoundTo(generation)) showError(binding, e, ErrorContext.VIDEO)
                 return@launch
             }
-            if (holder.isBoundTo(generation)) player.open(resolvedPath, mimeType)
+            if (holder.isBoundTo(generation)) {
+                player.open(resolvedPath, mimeType,
+                    playbackSnapshots[path] ?: VideoPlaybackSnapshot.DEFAULT)
+                holder.hasVideoSource = true
+            }
         }
         player.setActive(foreground && holder.bindingAdapterPosition == currentPosition)
         binding.progress.isVisible = false
@@ -280,11 +286,17 @@ internal class ImageViewerAdapter(
     private fun disposeNativeViews(holder: ViewHolder) {
         closeSecurePreview(holder)
         holder.videoPlayer?.let { player ->
+            // The original path identifies archive entries even when playback uses a cache file.
+            // A source still being resolved must not overwrite its earlier resume position.
+            if (holder.hasVideoSource) {
+                holder.path?.let { playbackSnapshots[it] = player.getPlaybackSnapshot() }
+            }
             player.onPlaybackError = null
             player.clearSource()
             holder.binding.videoContainer.removeView(player)
         }
         holder.videoPlayer = null
+        holder.hasVideoSource = false
     }
 
     private fun resetImageViews(binding: ImageViewerItemBinding, isLoading: Boolean) {
@@ -463,6 +475,7 @@ internal class ImageViewerAdapter(
         internal var path: Path? = null
         internal var passwordPending = false
         internal var videoPlayer: VideoPlaybackView? = null
+        internal var hasVideoSource = false
         internal var securePreview: SecureImagePreview? = null
 
         internal fun isBoundTo(generation: Int): Boolean = bindingGeneration == generation

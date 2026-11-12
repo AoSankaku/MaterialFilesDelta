@@ -90,6 +90,9 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     private var videoDetailsJob: Job? = null
     private var videoDetailsDialog: AlertDialog? = null
     private val deletionModel by lazy { ViewModelProvider(this)[ImageDeletionViewModel::class.java] }
+    private val playbackModel by lazy {
+        ViewModelProvider(requireActivity())[ImageViewerPlaybackViewModel::class.java]
+    }
 
     private val hasVaultPaths: Boolean
         get() = paths.any { it.isCryptomatorPath }
@@ -98,6 +101,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         if (isAdded) {
             dismissVideoDetails()
             if (::adapter.isInitialized) adapter.close()
+            playbackModel.clear()
             paths.clear()
             args.intent.extraPathList = emptyList()
             requireActivity().intent.extraPathList = emptyList()
@@ -173,6 +177,9 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
         systemUiHelper.show()
         fileCache = ImageViewerFileCache(requireContext())
         val archivePasswordPrompt = ArchivePasswordPrompt(this)
+        val initialPosition = paths.indexOf(playbackModel.currentPath).takeIf { it >= 0 }
+            ?: args.position.coerceIn(paths.indices)
+        playbackModel.currentPath = paths[initialPosition]
         adapter = ImageViewerAdapter(
             viewLifecycleOwner,
             fileCache,
@@ -180,8 +187,9 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             { systemUiHelper.toggle() },
             { position -> binding.viewPager.setCurrentItem(position, true) },
             ::onVideoControlsVisibilityChanged,
-            args.position,
-            { error -> archivePasswordPrompt.request(error).also { if (!it) finish() } }
+            initialPosition,
+            { error -> archivePasswordPrompt.request(error).also { if (!it) finish() } },
+            playbackSnapshots = playbackModel.snapshots
         ).apply {
             replace(paths)
         }
@@ -190,11 +198,12 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             offscreenPageLimit = 1
             adapter = this@ImageViewerFragment.adapter
             // ViewPager saves its position and will restore it later.
-            setCurrentItem(args.position, false)
+            setCurrentItem(initialPosition, false)
             setPageTransformer(DepthPageTransformer)
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
                     dismissVideoDetails()
+                    playbackModel.currentPath = paths.getOrNull(position)
                     this@ImageViewerFragment.adapter.setCurrentPosition(position)
                     updateTitle()
                     if (isCurrentVideo) {

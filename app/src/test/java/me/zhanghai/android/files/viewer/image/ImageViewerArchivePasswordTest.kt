@@ -25,6 +25,7 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.spy
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
@@ -41,7 +42,12 @@ class ImageViewerArchivePasswordTest {
     }
 
     @Before
-    fun setUp() = TestFileSystemProvider.install()
+    fun setUp() {
+        TestFileSystemProvider.install()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }
+            .set(null, RuntimeEnvironment.getApplication())
+    }
 
     @Test
     fun passwordRequestRetriesTheSameImageInsteadOfDisplayingAnError() = runBlocking {

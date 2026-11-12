@@ -33,6 +33,12 @@ import me.zhanghai.android.files.provider.archive.DownloadZipNames
 import me.zhanghai.android.files.provider.archive.replaceArchiveSource
 import me.zhanghai.android.files.provider.archive.ArchiveSourceReplacement
 import me.zhanghai.android.files.provider.archive.prepareArchiveSourceReplacement
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingNotifications
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingState
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingRequiredException
+import me.zhanghai.android.files.provider.archive.archiveNameEncodingState
+import me.zhanghai.android.files.provider.archive.belongsToArchive
+import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.util.CloseableLiveData
 import me.zhanghai.android.files.util.Loading
@@ -43,11 +49,19 @@ import java.io.Closeable
 
 // TODO: Use SavedStateHandle to save state.
 class FileListViewModel internal constructor(
+    private val createListSource: ((Path) -> CloseableLiveData<Stateful<List<FileItem>>>)? = null,
     private val captureDownloadedZip: (Path) -> DownloadedZipHandoff? = DownloadedZipHandoff::capture
 ) : ViewModel() {
     private val trailLiveData = TrailLiveData()
     private val downloadedZipHandoffs = mutableMapOf<Path, DownloadedZipHandoff>()
     internal var archiveDownloadScrollAnchor: ArchiveDownloadScrollAnchor? = null
+    private var archiveDownloadNotice: Pair<TrailData, Path>? = null
+    private var completedArchiveStatusRoot: Path? = null
+    internal val isCompletedArchiveVisible: Boolean
+        get() = hasTrail && !isShowingRecentFiles &&
+            completedArchiveStatusRoot?.let { currentPath.belongsToArchive(it) } == true
+    private val handledEncodingStates = java.util.WeakHashMap<Path, ArchiveNameEncodingState>()
+    private var cancelledEncodingRequest: Pair<Path, Long>? = null
     internal val archiveDownloadTrail: TrailData?
         get() = trailLiveData.value
 
@@ -61,6 +75,9 @@ class FileListViewModel internal constructor(
 
     fun showRecentFiles(layoutState: Parcelable?) {
         if (isShowingRecentFiles) return
+        clearArchiveNameEncodingCancellation()
+        archiveDownloadNotice = null
+        completedArchiveStatusRoot = null
         trailLiveData.saveScrollState(layoutState)
         clearRawVaultBrowseScope()
         if (currentPath.isCryptomatorPath) trailLiveData.resetTo(currentPath.cryptomatorVaultRoot)
@@ -140,6 +157,7 @@ class FileListViewModel internal constructor(
         }
 
     fun navigateTo(lastState: Parcelable, path: Path) {
+        clearEncodingCancellationOutside(path)
         if (isShowingRecentFiles) {
             recentLayoutState = lastState
             resetTo(path)
@@ -150,6 +168,7 @@ class FileListViewModel internal constructor(
     }
 
     fun resetTo(path: Path) {
+        clearEncodingCancellationOutside(path)
         _recentFilesLiveData.value = false
         trailLiveData.resetTo(path)
         updateRawVaultScope(path)
@@ -162,7 +181,10 @@ class FileListViewModel internal constructor(
             return true
         }
         val navigated = trailLiveData.navigateUp()
-        if (navigated) updateRawVaultScope(currentPath)
+        if (navigated) {
+            clearEncodingCancellationOutside(currentPath)
+            updateRawVaultScope(currentPath)
+        }
         return navigated
     }
 
@@ -222,7 +244,7 @@ class FileListViewModel internal constructor(
 
     private val _fileListLiveData =
         FileListSwitchMapLiveData(currentPathLiveData, _searchStateLiveData, _rawVaultScopeLiveData,
-            _recentFilesLiveData)
+            _recentFilesLiveData, createListSource)
     val fileListLiveData: LiveData<Stateful<List<FileItem>>>
         get() = _fileListLiveData
     val fileListStateful: Stateful<List<FileItem>>
@@ -235,6 +257,99 @@ class FileListViewModel internal constructor(
             path.archiveRefresh()
         }
         _fileListLiveData.reload()
+    }
+
+    /** Filename changes invalidate virtual paths, including names inside nested archives. */
+    internal fun onArchiveNameEncodingChanged(root: Path): Boolean {
+        if (!root.fileSystem.isOpen) return false
+        val state = try {
+            root.archiveNameEncodingState
+        } catch (_: ClosedFileSystemException) {
+            return false
+        }
+        val previous = handledEncodingStates[root]
+        if (previous?.revision == state.revision) return false
+        handledEncodingStates[root] = state
+        if (cancelledEncodingRequest?.first?.belongsToArchive(root) == true) {
+            clearArchiveNameEncodingCancellation()
+        }
+        FileListCache.refresh(root)
+        val namesChanged = state.nameMappingRevision != (previous?.nameMappingRevision ?: 0L)
+        if (namesChanged) {
+            replaceSelectedFiles(FileItemSet().apply {
+                addAll(selectedFiles.filterNot { it.path.belongsToArchive(root) })
+            })
+            val paste = _pasteStateLiveData.valueCompat
+            if (paste.files.removeAll { it.path.belongsToArchive(root) }) {
+                _pasteStateLiveData.value = paste
+            }
+        }
+        if (!hasTrail || isShowingRecentFiles || !currentPath.belongsToArchive(root)) return false
+        archiveDownloadNotice = null
+        if (namesChanged) {
+            archiveDownloadScrollAnchor = null
+            stopSearching()
+            resetTo(root)
+        } else {
+            // Keep the committed rows during Loading, so RecyclerView does not lose its anchor.
+            _fileListLiveData.prepareArchiveHandoff { it }
+        }
+        // Unlike ordinary reload, this must cancel and restart an in-flight old-name listing.
+        _fileListLiveData.restart()
+        return true
+    }
+
+    internal fun rememberArchiveNameEncoding(path: Path, replaceExisting: Boolean = false) {
+        clearEncodingCancellationOutside(path)
+        var current = path
+        while (current.isArchivePath) {
+            val root = checkNotNull(current.root)
+            try {
+                if (replaceExisting || root !in handledEncodingStates) {
+                    handledEncodingStates[root] = root.archiveNameEncodingState
+                }
+            } catch (_: ClosedFileSystemException) {
+                return
+            }
+            current = current.archiveFile
+        }
+    }
+
+    internal fun consumeArchiveDownloadNotice(path: Path): Boolean {
+        val notice = archiveDownloadNotice ?: return false
+        archiveDownloadNotice = null
+        return !isShowingRecentFiles && trailLiveData.value === notice.first && path == notice.second
+    }
+
+    internal fun cancelArchiveNameEncoding(request: ArchiveNameEncodingRequiredException) {
+        if (request.path.archiveNameEncodingState.revision == request.revision) {
+            cancelledEncodingRequest = (request.path.root ?: request.path) to request.revision
+        }
+    }
+
+    internal fun isArchiveNameEncodingCancelled(request: ArchiveNameEncodingRequiredException): Boolean =
+        cancelledEncodingRequest == ((request.path.root ?: request.path) to request.revision) &&
+            request.path.archiveNameEncodingState.revision == request.revision
+
+    internal fun clearArchiveNameEncodingCancellation() {
+        cancelledEncodingRequest = null
+    }
+
+    internal fun retryArchiveNameEncoding(root: Path) {
+        if (!hasTrail || isShowingRecentFiles || !currentPath.belongsToArchive(root)) return
+        FileListCache.refresh(root)
+        _fileListLiveData.prepareArchiveHandoff { it }
+        // The next worker read uses the current policy. Never wait for a reader lock on Main.
+        _fileListLiveData.restart()
+    }
+
+    private fun clearEncodingCancellationOutside(path: Path) {
+        if (completedArchiveStatusRoot?.let { !path.belongsToArchive(it) } == true) {
+            completedArchiveStatusRoot = null
+        }
+        if (cancelledEncodingRequest?.first?.let { !path.belongsToArchive(it) } == true) {
+            clearArchiveNameEncodingCancellation()
+        }
     }
 
     /** Called serially on the IO dispatcher by the foreground monitor. */
@@ -279,7 +394,10 @@ class FileListViewModel internal constructor(
         replaceSelectedFiles(FileItemSet().apply {
             addAll(selectedFiles.map { it.copy(path = mapPath(it.path)) })
         })
+        completedArchiveStatusRoot = completed.createArchiveRootPath()
+        rememberArchiveNameEncoding(mapPath(currentPath), replaceExisting = true)
         trailLiveData.replaceArchiveSource(source, completed, layoutState, mapPath)
+        archiveDownloadNotice = checkNotNull(trailLiveData.value).let { it to it.currentPath }
         return true
     }
 
@@ -455,12 +573,19 @@ class FileListViewModel internal constructor(
         }
     }
 
+    private val archiveNameEncodingListener: (Path) -> Unit = { root ->
+        onArchiveNameEncodingChanged(root)
+    }
+
     init {
         FileChangeNotifications.addListener(fileChangeListener)
+        ArchiveNameEncodingNotifications.addListener(archiveNameEncodingListener)
     }
 
     override fun onCleared() {
         FileChangeNotifications.removeListener(fileChangeListener)
+        ArchiveNameEncodingNotifications.removeListener(archiveNameEncodingListener)
+        handledEncodingStates.clear()
         clearRawVaultScopes()
         _fileListLiveData.close()
     }
@@ -480,10 +605,12 @@ class FileListViewModel internal constructor(
         private val pathLiveData: LiveData<Path>,
         private val searchStateLiveData: LiveData<SearchState>,
         private val rawVaultScopeLiveData: LiveData<RawVaultBrowseScope?>,
-        private val recentFilesLiveData: LiveData<Boolean>
+        private val recentFilesLiveData: LiveData<Boolean>,
+        private val createSource: ((Path) -> CloseableLiveData<Stateful<List<FileItem>>>)? = null
     ) : MediatorLiveData<Stateful<List<FileItem>>>(), Closeable {
         private var liveData: CloseableLiveData<Stateful<List<FileItem>>>? = null
         private var archiveHandoffFiles: List<FileItem>? = null
+        private var needsRestart = false
 
         fun prepareArchiveHandoff(mapPath: (Path) -> Path) {
             archiveHandoffFiles = value?.value?.map {
@@ -499,6 +626,7 @@ class FileListViewModel internal constructor(
         }
 
         private fun updateSource() {
+            needsRestart = false
             liveData?.let {
                 removeSource(it)
                 it.close()
@@ -506,7 +634,7 @@ class FileListViewModel internal constructor(
             val path = pathLiveData.valueCompat
             val searchState = searchStateLiveData.valueCompat
             val rawVaultScope = rawVaultScopeLiveData.value
-            val liveData = if (recentFilesLiveData.valueCompat) {
+            val liveData = createSource?.invoke(path) ?: if (recentFilesLiveData.valueCompat) {
                 RecentFileListLiveData(if (searchState.isSearching) searchState.query else "")
             } else if (searchState.isSearching) {
                 SearchFileListLiveData(path, searchState.query, rawVaultScope)
@@ -532,6 +660,15 @@ class FileListViewModel internal constructor(
                 is SearchFileListLiveData -> liveData.loadValue()
                 is RecentFileListLiveData -> liveData.loadValue()
             }
+        }
+
+        fun restart() {
+            if (hasActiveObservers()) updateSource() else needsRestart = true
+        }
+
+        override fun onActive() {
+            super.onActive()
+            if (needsRestart) updateSource()
         }
 
         override fun close() {

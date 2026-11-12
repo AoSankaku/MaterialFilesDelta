@@ -16,6 +16,8 @@ import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.putArgs
 
 abstract class FileJob {
+    internal open fun readsArchive(root: java8.nio.file.Path): Boolean = false
+
     val id = Random().nextInt()
 
     internal lateinit var service: FileJobService

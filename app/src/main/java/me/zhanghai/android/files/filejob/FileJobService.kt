@@ -114,6 +114,16 @@ class FileJobService : Service() {
             @MainThread
             get() = instance?.jobCount ?: 0
 
+        /** Encoding changes must not invalidate a background operation's already-scanned names. */
+        @MainThread
+        internal fun hasArchiveReadJob(root: Path): Boolean {
+            if (pendingJobs.any { it.readsArchive(root) }) return true
+            val service = instance ?: return false
+            return synchronized(service.runningJobs) {
+                service.runningJobs.keys.any { it.readsArchive(root) }
+            }
+        }
+
         @MainThread
         private fun startJob(job: FileJob, context: Context) {
             if (job is MoveFileJob) {

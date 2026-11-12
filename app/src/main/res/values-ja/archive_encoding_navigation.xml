@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="archive_name_encoding_menu">ファイル名の表示</string>
+    <string name="archive_name_encoding_waiting">ファイル名の確認</string>
+    <string name="archive_name_encoding_changed">ファイル名の表示設定を変更しました</string>
+    <string name="archive_name_encoding_undo">元に戻す</string>
+    <string name="archive_name_encoding_undo_unavailable">現在は元に戻せません。「ファイル名の表示」から選び直してください。</string>
+    <string name="archive_name_encoding_read_busy">ほかの一覧を読み込んでいます。読み込みが終わったら、もう一度お試しください。</string>
+    <string name="archive_name_encoding_busy">ファイルの処理が終わってからファイル名の表示を変更できます</string>
+    <string name="archive_name_encoding_cancelled_title">ファイル名の確認を中止しました</string>
+    <string name="archive_download_completed">完成版のZIPに切り替えました</string>
+</resources>

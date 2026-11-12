@@ -58,6 +58,13 @@
                 tools:listitem="@layout/file_item_list" />
         </androidx.swiperefreshlayout.widget.ThemedSwipeRefreshLayout>
 
+        <me.zhanghai.android.files.filelist.ArchiveNameEncodingRecoveryView
+            android:id="@+id/archiveEncodingRecovery"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:visibility="gone" />
+
         <me.zhanghai.android.files.filelist.FileMoveProgressView
             android:id="@+id/fileMoveProgress"
             android:layout_width="match_parent"

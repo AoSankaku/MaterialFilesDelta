@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="archive_name_encoding_body">Only displayed names are adjusted. The ZIP file itself is not changed.</string>
+    <string name="archive_name_encoding_archive_label">ZIP file</string>
+    <string name="archive_name_encoding_current_label">Current name</string>
+    <string name="archive_name_encoding_repaired_label">Name when repaired</string>
+    <string name="archive_name_encoding_details_format">File name encoding: %1$s\nApplies to browsing and extraction while this ZIP is open.</string>
+    <string name="archive_name_encoding_details_show">Show details</string>
+    <string name="archive_name_encoding_details_hide">Hide details</string>
+    <string name="archive_name_encoding_fix_open">Fix and open</string>
+    <string name="archive_name_encoding_settings_title">File name display</string>
+    <string name="archive_name_encoding_prompt_summary_format">Check how file names in %1$s are displayed.</string>
+    <string name="archive_name_encoding_apply">Apply</string>
+    <string name="archive_name_encoding_choice_stale">This ZIP’s settings changed. Choose again.</string>
+    <string name="archive_encoding_recovery_message">You can check the names again or continue with their current display.</string>
+    <string name="archive_encoding_retry">Check again</string>
+    <string name="archive_encoding_keep">Continue browsing</string>
+    <string name="archive_encoding_download_status">Download in progress</string>
+    <string name="archive_encoding_download_complete_status">Download complete</string>
+    <string name="archive_encoding_charset_status">File names: %1$s</string>
+    <string name="archive_encoding_japanese_status">Japanese name correction is on</string>
+    <string name="archive_encoding_charset_shift_jis">Japanese (Shift_JIS)</string>
+    <string name="archive_encoding_change">Display settings</string>
+    <string-array name="archive_name_encoding_options">
+        <item>Detect automatically again</item>
+        <item>UTF-8</item>
+        <item>Japanese (Shift_JIS)</item>
+        <item>App default</item>
+    </string-array>
+</resources>

@@ -61,6 +61,27 @@ class ArchiveNameEncodingStateTest {
         assertEquals(japanese, root.archiveNameEncodingState.policy)
     }
 
+    @Test fun aStaleDialogCannotOverwriteANewerChoice() {
+        val root = root()
+        val revision = root.archiveNameEncodingState.revision
+        val change = root.archiveTryApplyNameEncoding(ArchiveNameEncodingPolicy.APP_DEFAULT, revision)
+        assertNotNull(change)
+        assertNull(root.archiveTryApplyNameEncoding(
+            ArchiveNameEncodingPolicy.explicit("windows-31j"), revision))
+        assertEquals(ArchiveNameEncodingPolicy.APP_DEFAULT, root.archiveNameEncodingState.policy)
+    }
+
+    @Test fun unchangedDecodingDoesNotInvalidateTheNamesMapping() {
+        val root = root()
+        val initial = root.archiveNameEncodingState.nameMappingRevision
+        root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.APP_DEFAULT)
+        assertEquals(initial, root.archiveNameEncodingState.nameMappingRevision)
+        root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.explicit("UTF-8"))
+        assertEquals(initial, root.archiveNameEncodingState.nameMappingRevision)
+        root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.explicit("windows-31j"))
+        assertTrue(root.archiveNameEncodingState.nameMappingRevision > initial)
+    }
+
     @Test fun refreshingPreservesThePolicyAndValidUndo() {
         val root = root()
         val change = root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.explicit("windows-31j"))
@@ -114,7 +135,7 @@ class ArchiveNameEncodingStateTest {
     @Test fun listenersAreNotifiedOnMainAndCanBeRemovedBeforeDelivery() {
         val root = root()
         val changed = mutableListOf<Path>()
-        val listener: (Path) -> Unit = { changed += it }
+        val listener: (Path) -> Unit = { changed.add(it) }
         ArchiveNameEncodingNotifications.addListener(listener)
         try {
             root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.APP_DEFAULT)

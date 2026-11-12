@@ -18,14 +18,16 @@ import kotlin.coroutines.resume
 
 class ArchiveNameEncodingRequiredException(
     val path: Path,
-    val suggestion: ArchiveNameEncodingSuggestion
+    val suggestion: ArchiveNameEncodingSuggestion,
+    val revision: Long = path.archiveNameEncodingState.revision
 ) : UserActionRequiredException(path.toString(), null, "ZIP filename encoding needs confirmation") {
     override fun getUserAction(continuation: Continuation<Boolean>, context: Context): UserAction =
         UserAction(
             ArchiveNameEncodingDialogActivity::class.createIntent().putArgs(
                 ArchiveNameEncodingDialogFragment.Args(
                     path, suggestion.charsetName, suggestion.originalName, suggestion.repairedName,
-                    listener = { continuation.resume(it) }
+                    listener = { continuation.resume(it) },
+                    expectedRevision = revision
                 )
             ), ArchiveNameEncodingDialogFragment.getTitle(context),
             ArchiveNameEncodingDialogFragment.getMessage(path, suggestion, context)

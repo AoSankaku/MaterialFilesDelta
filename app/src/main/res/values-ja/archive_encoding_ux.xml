@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="archive_name_encoding_body">表示する名前だけを補正します。元のZIPは変更しません。</string>
+    <string name="archive_name_encoding_archive_label">ZIPファイル</string>
+    <string name="archive_name_encoding_current_label">現在の名前</string>
+    <string name="archive_name_encoding_repaired_label">補正後の名前</string>
+    <string name="archive_name_encoding_details_format">文字コード：%1$s\nこのZIPを開いている間の閲覧・解凍に適用します。</string>
+    <string name="archive_name_encoding_details_show">詳細を表示</string>
+    <string name="archive_name_encoding_details_hide">詳細を隠す</string>
+    <string name="archive_name_encoding_fix_open">直して開く</string>
+    <string name="archive_name_encoding_settings_title">ファイル名の表示</string>
+    <string name="archive_name_encoding_prompt_summary_format">%1$s のファイル名の表示を確認してください。</string>
+    <string name="archive_name_encoding_apply">適用</string>
+    <string name="archive_name_encoding_choice_stale">このZIPの設定が更新されています。もう一度選んでください。</string>
+    <string name="archive_encoding_recovery_message">もう一度確認するか、現在の名前で閲覧できます。</string>
+    <string name="archive_encoding_retry">もう一度確認</string>
+    <string name="archive_encoding_keep">このまま閲覧</string>
+    <string name="archive_encoding_download_status">ダウンロード途中</string>
+    <string name="archive_encoding_download_complete_status">ダウンロード完了</string>
+    <string name="archive_encoding_charset_status">ファイル名：%1$s</string>
+    <string name="archive_encoding_japanese_status">日本語名を補正中</string>
+    <string name="archive_encoding_charset_shift_jis">日本語（Shift_JIS）</string>
+    <string name="archive_encoding_change">表示設定</string>
+    <string-array name="archive_name_encoding_options">
+        <item>自動判定し直す</item>
+        <item>UTF-8</item>
+        <item>日本語（Shift_JIS）</item>
+        <item>アプリの既定値</item>
+    </string-array>
+</resources>

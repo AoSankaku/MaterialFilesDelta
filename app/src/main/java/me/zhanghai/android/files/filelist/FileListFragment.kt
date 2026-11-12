@@ -7,6 +7,13 @@ package me.zhanghai.android.files.filelist
 
 import me.zhanghai.android.files.fileaction.ArchivePasswordPrompt
 import me.zhanghai.android.files.fileaction.ArchiveNameEncodingPrompt
+import me.zhanghai.android.files.fileaction.ArchiveNameEncodingSettingsDialogFragment
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingChange
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingPolicy
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingRequiredException
+import me.zhanghai.android.files.provider.archive.archiveNameEncodingState
+import me.zhanghai.android.files.provider.archive.archiveTryApplyNameEncoding
+import me.zhanghai.android.files.provider.archive.belongsToArchive
 
 import android.app.Activity
 import android.annotation.SuppressLint
@@ -112,7 +119,6 @@ import me.zhanghai.android.files.navigation.BookmarkDirectory
 import me.zhanghai.android.files.navigation.NavigationFragment
 import me.zhanghai.android.files.navigation.NavigationRootMapLiveData
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
-import me.zhanghai.android.files.provider.archive.archiveFileNameCharset
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
@@ -348,10 +354,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onDestroyView() {
+        archiveEncodingSnackbar?.dismiss()
+        archiveEncodingSnackbar = null
+        binding.archiveEncodingRecovery.clear()
+        binding.archiveStatus.bind(false, null) {}
         archiveNameEncodingJob?.cancel()
         archiveNameEncodingJob = null
         archiveNameEncodingPath = null
-        dismissedNameEncodingError = null
         archivePasswordJob?.cancel()
         archivePasswordJob = null
         dismissViewSortMenu()
@@ -760,6 +769,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         menu.findItem(R.id.action_open_in_terminal)?.isVisible =
             !isShowingRecentFiles && !currentPath.isCryptomatorPath &&
                 TerminalSettings.isConfigured(requireContext())
+        menu.findItem(R.id.action_archive_name_encoding).isVisible =
+            !isShowingRecentFiles && currentPath.isArchivePath
 
         updateViewSortMenuItems()
         updateSelectAllMenuItem()
@@ -767,6 +778,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (item.itemId == R.id.action_archive_name_encoding) {
+            if (isFileListInitialized) showArchiveNameEncodingSettings()
+            return true
+        }
         if (!isFileListInitialized && item.itemId !in setOf(
                 android.R.id.home, R.id.action_lock_vaults
             )) return true
@@ -911,6 +926,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        viewModel.rememberArchiveNameEncoding(path)
+        binding.archiveEncodingRecovery.clear()
+        binding.swipeRefreshLayout.isVisible = true
+        updateArchiveStatus()
+        requireActivity().invalidateOptionsMenu()
         archiveDownloadFailureJob?.cancel()
         archiveDownloadFailureJob = null
         if (viewModel.archiveDownloadScrollAnchor?.directory != path) {
@@ -946,6 +966,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>, allowDownloadRetry: Boolean = true) {
+        binding.archiveEncodingRecovery.clear()
+        binding.swipeRefreshLayout.isVisible = true
+        updateArchiveStatus()
         if (stateful !is Failure) {
             archiveDownloadFailureJob?.cancel()
             archiveDownloadFailureJob = null
@@ -976,7 +999,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             ArchiveNameEncodingPrompt.findRequest(it)
         }
         if (stateful is Failure && encodingRequest != null &&
-            dismissedNameEncodingError !== stateful.throwable) {
+            !viewModel.isArchiveNameEncodingCancelled(encodingRequest)) {
             binding.errorText.clear()
             binding.emptyView.fadeToVisibilityUnsafe(false)
             binding.progress.fadeToVisibilityUnsafe(true)
@@ -993,17 +1016,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         if (currentPath == requestedPath) {
                             if (accepted) {
                                 val root = encodingRequest.path.root ?: encodingRequest.path
-                                if (encodingRequest.path.archiveFileNameCharset != null &&
-                                    requestedPath != root) {
-                                    // Restored paths can contain the old, lossy folder names.
-                                    navigateTo(root)
-                                } else viewModel.reload()
+                                if (!viewModel.onArchiveNameEncodingChanged(root)) {
+                                    viewModel.retryArchiveNameEncoding(root)
+                                }
                             } else {
                                 // Another load can have emitted a newer failure while the dialog
                                 // was open. Render that failure only after clearing this job.
-                                dismissedNameEncodingError =
-                                    (viewModel.fileListStateful as? Failure)?.throwable
-                                        ?: stateful.throwable
+                                viewModel.cancelArchiveNameEncoding(encodingRequest)
                                 renderLatestAfterCancel = true
                             }
                         }
@@ -1021,6 +1040,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 // Establish ownership before its finally block can clear this field.
                 archiveNameEncodingJob?.start()
             }
+            return
+        }
+        if (stateful is Failure && encodingRequest != null &&
+            viewModel.isArchiveNameEncodingCancelled(encodingRequest)) {
+            showArchiveNameEncodingRecovery(encodingRequest)
             return
         }
         if (archivePasswordPath != null && archivePasswordPath != currentPath) {
@@ -1104,9 +1128,106 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private val archiveNameEncodingPrompt by lazy { ArchiveNameEncodingPrompt(this) }
     private var archiveNameEncodingJob: Job? = null
     private var archiveNameEncodingPath: Path? = null
-    private var dismissedNameEncodingError: Throwable? = null
+    private var archiveEncodingSnackbar: Snackbar? = null
     private var archivePasswordJob: Job? = null
     private var archivePasswordPath: Path? = null
+
+    internal fun canChangeArchiveNameEncoding(path: Path): Boolean {
+        if (!isFileListInitialized || isShowingRecentFiles || !currentPath.belongsToArchive(path.root ?: path)) {
+            return false
+        }
+        if (FileJobService.hasArchiveReadJob(path.root ?: path)) {
+            Snackbar.make(binding.root, R.string.archive_name_encoding_busy, Snackbar.LENGTH_LONG).show()
+            return false
+        }
+        return true
+    }
+
+    private fun showArchiveNameEncodingSettings() {
+        if (!currentPath.isArchivePath || !canChangeArchiveNameEncoding(currentPath)) return
+        ArchiveNameEncodingSettingsDialogFragment.show(this, currentPath.root ?: currentPath)
+    }
+
+    internal fun onArchiveNameEncodingApplied(
+        change: ArchiveNameEncodingChange,
+        restoreAutomaticDetectionOnUndo: Boolean
+    ) {
+        if (view == null || !isFileListInitialized || !currentPath.belongsToArchive(change.root)) return
+        viewModel.clearArchiveNameEncodingCancellation()
+        viewModel.onArchiveNameEncodingChanged(change.root)
+        updateArchiveStatus()
+        archiveEncodingSnackbar?.dismiss()
+        archiveEncodingSnackbar = Snackbar.make(
+            binding.root, R.string.archive_name_encoding_changed, Snackbar.LENGTH_LONG
+        ).setAction(R.string.archive_name_encoding_undo) {
+            if (!canChangeArchiveNameEncoding(change.root)) return@setAction
+            if (change.undo(restoreAutomaticDetectionOnUndo)) {
+                FileListCache.refresh(change.root)
+                viewModel.clearArchiveNameEncodingCancellation()
+                viewModel.onArchiveNameEncodingChanged(change.root)
+                updateArchiveStatus()
+            } else {
+                Snackbar.make(binding.root, R.string.archive_name_encoding_undo_unavailable,
+                    Snackbar.LENGTH_LONG).show()
+            }
+        }.also { it.show() }
+    }
+
+    private fun updateArchiveStatus() {
+        if (!isFileListInitialized || isShowingRecentFiles || !currentPath.isArchivePath) {
+            binding.archiveStatus.bind(false, null) {}
+            return
+        }
+        val state = currentPath.archiveNameEncodingState
+        binding.archiveStatus.bind(
+            downloading = currentPath.downloadedZipSourceOrNull() != null,
+            charsetName = state.policy.charsetName,
+            completed = viewModel.isCompletedArchiveVisible,
+            onChange = ::showArchiveNameEncodingSettings
+        )
+    }
+
+    private fun showArchiveNameEncodingRecovery(request: ArchiveNameEncodingRequiredException) {
+        binding.errorText.clear()
+        binding.emptyView.isVisible = false
+        binding.progress.isVisible = false
+        binding.swipeRefreshLayout.isRefreshing = false
+        binding.swipeRefreshLayout.isVisible = false
+        setListSubtitle(getString(R.string.archive_name_encoding_waiting))
+        val requestedPath = currentPath
+        binding.archiveEncodingRecovery.show(
+            onRetry = {
+                if (view != null && currentPath == requestedPath) {
+                    viewModel.clearArchiveNameEncodingCancellation()
+                    onFileListChanged(viewModel.fileListStateful)
+                }
+            },
+            onKeep = {
+                if (view != null && currentPath == requestedPath) {
+                    val state = request.path.archiveNameEncodingState
+                    val change = if (!state.policy.hasDecision) {
+                        request.path.archiveTryApplyNameEncoding(
+                            ArchiveNameEncodingPolicy.APP_DEFAULT, request.revision)
+                    } else null
+                    val latest = if (change == null) request.path.archiveNameEncodingState else null
+                    if (change == null && latest?.policy?.hasDecision == false &&
+                        latest.revision == request.revision && request.path.fileSystem.isOpen) {
+                        // An index read owns the decoder. Keep the explicit cancellation state
+                        // and let the user retry rather than blocking Main in archiveRefresh().
+                        showArchiveNameEncodingRecovery(request)
+                        Snackbar.make(binding.root, R.string.archive_name_encoding_read_busy,
+                            Snackbar.LENGTH_LONG).show()
+                        return@show
+                    }
+                    viewModel.clearArchiveNameEncodingCancellation()
+                    if (change != null) onArchiveNameEncodingApplied(change, false)
+                    else if (!viewModel.onArchiveNameEncodingChanged(request.path.root ?: request.path)) {
+                        viewModel.retryArchiveNameEncoding(request.path.root ?: request.path)
+                    }
+                }
+            }
+        )
+    }
 
     private fun updateListStateAfterCommit(
         stateful: Stateful<List<FileItem>>,
@@ -1336,6 +1457,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     RecoveryStore(requireContext().applicationContext)
                         .recordRepair("scroll_restore", exception)
                     (activity as? FileListActivity)?.showRecoveryNotice()
+                }
+                if (viewModel.consumeArchiveDownloadNotice(submittedPath)) {
+                    Snackbar.make(binding.root, R.string.archive_download_completed, Snackbar.LENGTH_LONG).show()
                 }
             }
         }
@@ -2409,6 +2533,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 }
                 val excludedViews = mutableListOf(
                     binding.breadcrumbLayout,
+                    binding.archiveStatus,
+                    binding.archiveEncodingRecovery,
                     binding.root.findViewById<View>(R.id.navigationFragment),
                     binding.bottomToolbar
                 )
@@ -2695,10 +2821,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val paneSubtitleText: TextView,
         val overlayToolbar: Toolbar,
         val breadcrumbLayout: BreadcrumbLayout,
+        val archiveStatus: ArchiveStatusView,
         val contentLayout: ViewGroup,
         val progress: ProgressBar,
         val errorText: ErrorView,
         val emptyView: View,
+        val archiveEncodingRecovery: ArchiveNameEncodingRecoveryView,
         val swipeRefreshLayout: SwipeRefreshLayout,
         val recyclerView: RecyclerView,
         val fileMoveProgress: FileMoveProgressView,
@@ -2726,8 +2854,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     appBarBinding.toolbar, appBarBinding.paneSelector,
                     appBarBinding.paneTitleText, appBarBinding.paneSubtitleText,
                     appBarBinding.overlayToolbar,
-                    appBarBinding.breadcrumbLayout, contentBinding.contentLayout,
+                    appBarBinding.breadcrumbLayout, appBarBinding.archiveStatus, contentBinding.contentLayout,
                     contentBinding.progress, contentBinding.errorText, contentBinding.emptyView,
+                    contentBinding.archiveEncodingRecovery,
                     contentBinding.swipeRefreshLayout, contentBinding.recyclerView,
                     contentBinding.fileMoveProgress,
                     bottomBarBinding.bottomBarLayout, bottomBarBinding.bottomToolbar,

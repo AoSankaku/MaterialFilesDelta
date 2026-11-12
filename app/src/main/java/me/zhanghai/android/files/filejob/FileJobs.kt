@@ -55,6 +55,7 @@ import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveWriter
 import me.zhanghai.android.files.provider.archive.archiver.RarArchiveVolumes
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
+import me.zhanghai.android.files.provider.archive.belongsToArchive
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.ByteString
 import me.zhanghai.android.files.provider.common.ByteStringBuilder
@@ -690,6 +691,8 @@ class ArchiveFileJob(
     private val password: String?,
     private val compressionLevel: Int = ArchiveWriter.DEFAULT_COMPRESSION_LEVEL
 ) : FileJob() {
+    internal override fun readsArchive(root: Path): Boolean = sources.any { it.belongsToArchive(root) }
+
     @Throws(IOException::class)
     override fun run() {
         if (!archiveFile.isCryptomatorPath && sources.any { it.isCryptomatorContentPath }) {
@@ -815,6 +818,8 @@ private fun FileJob.postArchiveNotification(transferInfo: TransferInfo, currentF
 }
 
 class CopyFileJob(private val sources: List<Path>, private val targetDirectory: Path) : FileJob() {
+    internal override fun readsArchive(root: Path): Boolean = sources.any { it.belongsToArchive(root) }
+
     @Throws(IOException::class)
     override fun run() {
         if (!targetDirectory.isCryptomatorPath && sources.any { it.isCryptomatorContentPath }) {
@@ -1663,6 +1668,8 @@ class OpenFileJob(
     private val withChooser: Boolean,
     private val extras: Bundle? = null
 ) : FileJob() {
+    internal override fun readsArchive(root: Path): Boolean = file.belongsToArchive(root)
+
     override fun run() {
         open(
             file, R.string.file_open_from_background_title_format,

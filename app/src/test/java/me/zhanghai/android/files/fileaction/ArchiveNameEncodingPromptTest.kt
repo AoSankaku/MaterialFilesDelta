@@ -121,6 +121,7 @@ class ArchiveNameEncodingPromptTest {
             parent.childFragmentManager.executePendingTransactions()
             val dialog = parent.childFragmentManager.fragments
                 .filterIsInstance<ArchiveNameEncodingDialogFragment>().single()
+            shadowOf(Looper.getMainLooper()).idle()
             (dialog.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             parent.childFragmentManager.executePendingTransactions()
@@ -148,12 +149,14 @@ class ArchiveNameEncodingPromptTest {
             parent.childFragmentManager.executePendingTransactions()
             var dialog = parent.childFragmentManager.fragments
                 .filterIsInstance<ArchiveNameEncodingDialogFragment>().single()
+            shadowOf(Looper.getMainLooper()).idle()
             (dialog.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             parent.childFragmentManager.executePendingTransactions()
             assertEquals(listOf(true), results)
             dialog = parent.childFragmentManager.fragments
                 .filterIsInstance<ArchiveNameEncodingDialogFragment>().single()
+            shadowOf(Looper.getMainLooper()).idle()
             (dialog.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(listOf(true, true), results)
@@ -282,6 +285,7 @@ class ArchiveNameEncodingPromptTest {
             val fragment = parent.childFragmentManager.fragments
                 .filterIsInstance<ArchiveNameEncodingSettingsDialogFragment>().single()
             val dialog = fragment.requireDialog() as AlertDialog
+            shadowOf(Looper.getMainLooper()).idle()
             dialog.listView.performItemClick(dialog.listView.getChildAt(2), 2, 2)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
             assertEquals(Charset.forName("windows-31j"), target.archiveFileNameCharset)
@@ -299,9 +303,49 @@ class ArchiveNameEncodingPromptTest {
             val japanese = ArchiveNameEncodingPolicy.explicit("windows-31j")
             target.archiveApplyNameEncoding(japanese)
             val dialog = fragment.requireDialog() as AlertDialog
+            shadowOf(Looper.getMainLooper()).idle()
             dialog.listView.performItemClick(dialog.listView.getChildAt(1), 1, 1)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
             assertEquals(japanese, target.archiveNameEncodingState.policy)
+        }
+    }
+
+    @Test fun aBusyReaderKeepsConfirmationOpenAndCanBeRetriedAfterRelease() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = Fragment()
+            controller.get().supportFragmentManager.commitNow { add(parent, "parent") }
+            var result: Boolean? = null
+            val fragment = ArchiveNameEncodingDialogFragment.showInline(parent, request()) { result = it }!!
+            parent.childFragmentManager.executePendingTransactions()
+            shadowOf(Looper.getMainLooper()).idle()
+            val dialog = fragment.requireDialog() as AlertDialog
+            val lock = target.fileSystem.javaClass.getDeclaredField("lock")
+                .apply { isAccessible = true }.get(target.fileSystem) as java.util.concurrent.locks.Lock
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+            val reader = executor.submit {
+                lock.lock()
+                try { entered.countDown(); release.await(10, java.util.concurrent.TimeUnit.SECONDS) }
+                finally { lock.unlock() }
+            }
+            try {
+                assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                shadowOf(Looper.getMainLooper()).idle()
+                assertTrue(dialog.isShowing)
+                assertTrue(fragment.isAdded)
+                assertNull(result)
+            } finally {
+                release.countDown()
+                reader.get(3, java.util.concurrent.TimeUnit.SECONDS)
+                executor.shutdownNow()
+                assertTrue(executor.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(true, result)
+            assertEquals(Charset.forName("windows-31j"), target.archiveFileNameCharset)
         }
     }
 

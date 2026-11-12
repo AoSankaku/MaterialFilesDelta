@@ -16,6 +16,14 @@ import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingPolicy
+import me.zhanghai.android.files.provider.archive.archiveApplyNameEncoding
+import me.zhanghai.android.files.provider.archive.ArchiveNameEncodingRequiredException
+import me.zhanghai.android.files.provider.archive.archiver.ArchiveNameEncodingSuggestion
+import me.zhanghai.android.files.util.CloseableLiveData
+import me.zhanghai.android.files.util.Stateful
+import me.zhanghai.android.files.util.Loading
+import me.zhanghai.android.files.util.Success
 import me.zhanghai.android.files.provider.archive.replaceArchiveSource
 import me.zhanghai.android.files.provider.archive.DownloadedZipHandoff
 import me.zhanghai.android.files.settings.Settings
@@ -206,7 +214,139 @@ class ArchiveDownloadNavigationTest {
         }
     }
 
+    @Test
+    fun encodingChangesClearOnlyAffectedEntriesAndDiscardStaleNestedNavigation() {
+        withViewModel { model ->
+            val root = Paths.get("/downloads/names.zip").createArchiveRootPath()
+            val nested = root.resolve("folder/inner.zip").createArchiveRootPath().resolve("old-folder")
+            val stale = fileItem(nested.resolve("photo.jpg"))
+            val unrelated = fileItem(Paths.get("/downloads/keep.txt"))
+            model.resetTo(nested)
+            model.search("photo")
+            model.replaceSelectedFiles(fileItemSetOf(stale, unrelated))
+            model.addToPasteState(true, fileItemSetOf(stale, unrelated))
+            model.archiveDownloadScrollAnchor = ArchiveDownloadScrollAnchor(nested, stale.path, 13)
+            root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.explicit("windows-31j"))
+
+            assertTrue(model.onArchiveNameEncodingChanged(root))
+
+            assertEquals(root, model.currentPath)
+            assertFalse(model.searchState.isSearching)
+            assertEquals(setOf(unrelated.path), model.selectedFiles.map { it.path }.toSet())
+            assertEquals(setOf(unrelated.path), model.pasteState.files.map { it.path }.toSet())
+            assertNull(model.archiveDownloadScrollAnchor)
+            assertFalse(model.saveState(null).trailData.trail.contains(nested))
+            model.clearPasteState()
+        }
+    }
+
+    @Test
+    fun encodingChangesLeaveAnUnrelatedPaneAtItsCurrentLocation() {
+        withViewModel { model ->
+            val root = Paths.get("/downloads/names-other.zip").createArchiveRootPath()
+            val folder = Paths.get("/downloads/unrelated")
+            model.resetTo(folder)
+            assertFalse(model.onArchiveNameEncodingChanged(root))
+            assertEquals(folder, model.currentPath)
+        }
+    }
+
+    @Test
+    fun keepingTheSameNamesPreservesTheFolderSearchSelectionAndScroll() {
+        withViewModel { model ->
+            val root = Paths.get("/downloads/keep-names.zip").createArchiveRootPath()
+            val folder = root.resolve("chapter")
+            val selected = fileItem(folder.resolve("photo.jpg"))
+            model.resetTo(folder)
+            model.rememberArchiveNameEncoding(folder)
+            model.search("photo")
+            model.replaceSelectedFiles(fileItemSetOf(selected))
+            val scroll = Bundle().apply { putInt("row", 23) }
+            model.saveScrollState(scroll)
+            root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.APP_DEFAULT)
+
+            assertTrue(model.onArchiveNameEncodingChanged(root))
+
+            assertEquals(folder, model.currentPath)
+            assertTrue(model.searchState.isSearching)
+            assertEquals(setOf(selected.path), model.selectedFiles.map { it.path }.toSet())
+            assertEquals(23, (model.pendingState as Bundle).getInt("row"))
+        }
+    }
+
+    @Test
+    fun unchangedNamesKeepCommittedRowsDuringAnActiveSourceRestart() {
+        val sources = mutableListOf<TestArchiveSource>()
+        withViewModel(factory = { FileListViewModel(createListSource = {
+            TestArchiveSource().also { sources.add(it) }
+        }) }) { model ->
+            val root = Paths.get("/downloads/active-rows.zip").createArchiveRootPath()
+            val folder = root.resolve("chapter")
+            model.resetTo(folder)
+            model.rememberArchiveNameEncoding(folder)
+            val observer = Observer<Stateful<List<FileItem>>> {}
+            model.fileListLiveData.observeForever(observer)
+            try {
+                val rows = List(40) { fileItem(folder.resolve("$it.jpg")) }
+                sources.last().publish(rows)
+                root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.APP_DEFAULT)
+
+                model.onArchiveNameEncodingChanged(root)
+
+                assertEquals(folder, model.currentPath)
+                assertTrue(model.fileListStateful is Loading)
+                assertEquals(rows.map { it.path }, model.fileListStateful.value!!.map { it.path })
+            } finally {
+                model.fileListLiveData.removeObserver(observer)
+            }
+        }
+    }
+
+    @Test
+    fun cancelledConfirmationSurvivesNewFailureObjectsUntilRetryNavigationOrNewRevision() {
+        withViewModel { model ->
+            val root = Paths.get("/downloads/cancelled-view.zip").createArchiveRootPath()
+            val suggestion = ArchiveNameEncodingSuggestion("windows-31j", "�.jpg", "写真.jpg")
+            model.resetTo(root)
+            val first = ArchiveNameEncodingRequiredException(root, suggestion)
+            model.cancelArchiveNameEncoding(first)
+            assertTrue(model.isArchiveNameEncodingCancelled(ArchiveNameEncodingRequiredException(root, suggestion)))
+            model.clearArchiveNameEncodingCancellation()
+            assertFalse(model.isArchiveNameEncodingCancelled(first))
+            model.cancelArchiveNameEncoding(first)
+            root.archiveApplyNameEncoding(ArchiveNameEncodingPolicy.explicit("UTF-8"))
+            assertFalse(model.isArchiveNameEncodingCancelled(first))
+            val newer = ArchiveNameEncodingRequiredException(root, suggestion)
+            model.cancelArchiveNameEncoding(newer)
+            model.resetTo(Paths.get("/downloads/elsewhere"))
+            assertFalse(model.isArchiveNameEncodingCancelled(newer))
+        }
+    }
+
+    @Test
+    fun completionNoticeIsOneShotAndCannotAppearAfterUnrelatedNavigation() {
+        withViewModel { model ->
+            val source = Paths.get("/downloads/notice.zip.part")
+            val completed = Paths.get("/downloads/notice.zip")
+            model.resetTo(source.createArchiveRootPath())
+            assertTrue(model.switchToCompletedArchive(source, completed, null))
+            assertTrue(model.isCompletedArchiveVisible)
+            assertTrue(model.consumeArchiveDownloadNotice(model.currentPath))
+            assertFalse(model.consumeArchiveDownloadNotice(model.currentPath))
+            model.resetTo(source.createArchiveRootPath())
+            assertTrue(model.switchToCompletedArchive(source, completed, null))
+            model.resetTo(Paths.get("/downloads/elsewhere"))
+            assertFalse(model.consumeArchiveDownloadNotice(model.currentPath))
+            assertFalse(model.isCompletedArchiveVisible)
+        }
+    }
+
     private fun fileItem(path: Path) = FileItem(path,
         Collator.getInstance().getCollationKey(path.fileName.toString()),
         mock(BasicFileAttributes::class.java), null, null, false, MimeType.GENERIC)
+
+    private class TestArchiveSource : CloseableLiveData<Stateful<List<FileItem>>>(Loading(null)) {
+        fun publish(rows: List<FileItem>) { value = Success(rows) }
+        override fun close() {}
+    }
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="archive_name_encoding_menu">File name display</string>
+    <string name="archive_name_encoding_waiting">File name confirmation</string>
+    <string name="archive_name_encoding_changed">File name display setting changed</string>
+    <string name="archive_name_encoding_undo">Undo</string>
+    <string name="archive_name_encoding_undo_unavailable">Cannot undo right now. Choose again from File name display.</string>
+    <string name="archive_name_encoding_read_busy">Another list is loading. Try again when it has finished.</string>
+    <string name="archive_name_encoding_busy">Wait for the file operation to finish before changing file name display.</string>
+    <string name="archive_name_encoding_cancelled_title">File name confirmation cancelled</string>
+    <string name="archive_download_completed">Switched to the completed ZIP</string>
+</resources>

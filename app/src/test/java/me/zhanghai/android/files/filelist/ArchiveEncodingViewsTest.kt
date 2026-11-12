@@ -27,6 +27,7 @@ class ArchiveEncodingViewsTest {
         assertEquals(context.getString(R.string.archive_name_encoding_cancelled_title),
             view.findViewById<TextView>(R.id.archiveEncodingRecoveryTitle).text.toString())
         view.findViewById<View>(R.id.archiveEncodingRetry).performClick()
+        view.show(onRetry = { retried++ }, onKeep = { kept++ })
         view.findViewById<View>(R.id.archiveEncodingKeep).performClick()
         assertEquals(1, retried)
         assertEquals(1, kept)
@@ -46,5 +47,22 @@ class ArchiveEncodingViewsTest {
         assertEquals(1, opened)
         view.bind(downloading = false, charsetName = null, onChange = {})
         assertEquals(View.GONE, view.visibility)
+    }
+
+    @Test fun completionKeepsTheStatusHeaderHeightToPreserveTheReadingPosition() {
+        val view = ArchiveStatusView(context)
+        fun measure() {
+            view.measure(View.MeasureSpec.makeMeasureSpec(280, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.AT_MOST))
+            view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        }
+        view.bind(true, "windows-31j") {}
+        measure()
+        val previousHeight = view.height
+        view.bind(false, "windows-31j", completed = true) {}
+        measure()
+        assertEquals(previousHeight, view.height)
+        assertEquals(context.getString(R.string.archive_encoding_download_complete_status),
+            view.findViewById<TextView>(R.id.archiveDownloadStatus).text.toString())
     }
 }

@@ -40,6 +40,39 @@ internal fun Path.archiveResolveNameEncoding(charsetName: String?) {
     fileSystem.resolveFileNameEncoding(charsetName)
 }
 
+val Path.archiveNameEncodingState: ArchiveNameEncodingState
+    get() {
+        this as? ArchivePath ?: throw ProviderMismatchException(toString())
+        return fileSystem.nameEncodingState
+    }
+
+fun Path.archiveApplyNameEncoding(
+    policy: ArchiveNameEncodingPolicy
+): ArchiveNameEncodingChange {
+    this as? ArchivePath ?: throw ProviderMismatchException(toString())
+    return fileSystem.applyFileNameEncodingPolicy(policy)
+}
+
+fun Path.archiveTryApplyNameEncoding(
+    policy: ArchiveNameEncodingPolicy,
+    expectedRevision: Long
+): ArchiveNameEncodingChange? {
+    this as? ArchivePath ?: throw ProviderMismatchException(toString())
+    return fileSystem.tryApplyFileNameEncodingPolicy(policy, expectedRevision)
+}
+
+/** Returns whether this path belongs to an archive or one of its nested archives. */
+internal fun Path.belongsToArchive(archiveRoot: Path): Boolean {
+    var current = this
+    val visited = mutableSetOf<Path>()
+    while (current is ArchivePath && visited.add(current)) {
+        val fileSystem = current.fileSystem
+        if (fileSystem.rootDirectory == archiveRoot) return true
+        current = fileSystem.archiveFile
+    }
+    return false
+}
+
 fun Path.archiveRefresh() {
     this as? ArchivePath ?: throw ProviderMismatchException(toString())
     fileSystem.refresh()

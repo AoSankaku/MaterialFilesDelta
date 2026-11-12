@@ -11,6 +11,7 @@ import java8.nio.file.Files
 import java8.nio.file.Path
 import java8.nio.file.NoSuchFileException
 import java8.nio.file.NotDirectoryException
+import me.zhanghai.android.files.provider.archive.isArchivePath
 
 /** A temporary permission or connection failure must not discard a saved pane location. */
 internal fun isMissingPanePathFailure(throwable: Throwable): Boolean {
@@ -23,18 +24,24 @@ internal fun isMissingPanePathFailure(throwable: Throwable): Boolean {
     return false
 }
 
-/** Find the closest usable ancestor of an invalid pane path, falling back to shared storage. */
+/** Find a usable ancestor for an ordinary folder; archive failures keep their error page. */
 internal fun recoverPanePath(
     invalidPath: Path,
     internalStoragePath: Path,
     isCancelled: () -> Boolean = { false }
-): Path = findAccessibleParent(
-    start = invalidPath,
-    fallback = internalStoragePath,
-    parent = { it.parent },
-    isAccessibleDirectory = ::isAccessibleDirectory,
-    isCancelled = isCancelled
-)
+): Path? {
+    if (invalidPath.isArchivePath) {
+        if (isCancelled()) throw CancellationException("Pane recovery was cancelled")
+        return null
+    }
+    return findAccessibleParent(
+        start = invalidPath,
+        fallback = internalStoragePath,
+        parent = { it.parent },
+        isAccessibleDirectory = ::isAccessibleDirectory,
+        isCancelled = isCancelled
+    )
+}
 
 /** Pure ancestor walk used to keep inaccessible providers and cancellation behavior testable. */
 internal fun <T : Any> findAccessibleParent(

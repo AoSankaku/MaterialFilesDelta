@@ -992,7 +992,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         adapter.setDirectoryContentsSharedCacheEnabled(viewModel.rawVaultScope == null)
         if (stateful is Success) initialPanePath = null
         if (stateful is Failure) {
-            if (isMissingPanePathFailure(stateful.throwable)) {
+            // Missing archive entries or volumes do not prove the pane's folder was deleted.
+            if (!currentPath.isArchivePath && isMissingPanePathFailure(stateful.throwable)) {
                 // App mutations can remove this pane's directory after its initial load too.
                 initialPanePath = currentPath
                 recoverInitialPaneIfNeeded()

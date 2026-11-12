@@ -1,6 +1,7 @@
 package me.zhanghai.android.files.settings
 
 import android.app.Application
+import android.os.Looper
 import android.util.Xml
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.preference.PreferenceManager
@@ -14,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.xmlpull.v1.XmlPullParser
 import org.robolectric.annotation.Config
 
@@ -49,6 +51,9 @@ class VideoAutoLandscapePreferenceTest {
                 assertFalse(preference.isChecked)
                 assertTrue(preference.title!!.isNotBlank())
                 preference.isChecked = true
+                assertTrue("Opt-in must be persisted", PreferenceManager.getDefaultSharedPreferences(context)
+                    .getBoolean(KEY, false))
+                shadowOf(Looper.getMainLooper()).idle()
                 assertTrue(Settings.VIDEO_AUTO_LANDSCAPE.value!!)
                 val restored = SwitchPreferenceCompat(context, attributes)
                 PreferenceManager(context).createPreferenceScreen(context).addPreference(restored)

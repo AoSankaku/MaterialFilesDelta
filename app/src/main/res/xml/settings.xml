@@ -211,6 +211,12 @@
             android:title="@string/settings_media_viewer_include_videos_title"
             android:summary="@string/settings_media_viewer_include_videos_summary"
             android:defaultValue="@bool/pref_default_value_media_viewer_include_videos" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_video_auto_landscape"
+            android:title="@string/settings_video_auto_landscape_title"
+            android:summary="@string/settings_video_auto_landscape_summary"
+            android:defaultValue="@bool/pref_default_value_video_auto_landscape" />
     </PreferenceCategory>
 
     <Preference

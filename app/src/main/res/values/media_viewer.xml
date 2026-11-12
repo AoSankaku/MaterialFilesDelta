@@ -2,9 +2,13 @@
 <resources>
     <string name="pref_key_media_viewer_include_videos">media_viewer_include_videos</string>
     <bool name="pref_default_value_media_viewer_include_videos">false</bool>
+    <string name="pref_key_video_auto_landscape" translatable="false">video_auto_landscape</string>
+    <bool name="pref_default_value_video_auto_landscape">false</bool>
     <string name="settings_media_viewer_title">Media viewer</string>
     <string name="settings_media_viewer_include_videos_title">Include videos while browsing images</string>
     <string name="settings_media_viewer_include_videos_summary">Show supported images and videos in the same swipeable gallery</string>
+    <string name="settings_video_auto_landscape_title">Automatically use landscape for wide videos</string>
+    <string name="settings_video_auto_landscape_summary">Keep the normal screen orientation for portrait videos and images</string>
     <string name="video_preview_play">Play</string>
     <string name="video_preview_pause">Pause</string>
     <string name="video_preview_failed">This video could not be played.</string>

@@ -68,6 +68,7 @@ import me.zhanghai.android.files.util.startActivitySafe
 import me.zhanghai.android.files.util.withChooser
 import me.zhanghai.android.systemuihelper.SystemUiHelper
 import me.zhanghai.android.files.viewer.video.createVideoDetailsDialog
+import me.zhanghai.android.files.viewer.video.VideoOrientationSession
 import java.io.IOException
 
 class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
@@ -367,6 +368,10 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     }
 
     private fun updateTitle() {
+        if (!isCurrentVideo) {
+            ViewModelProvider(requireActivity())[VideoOrientationSession::class.java]
+                .clearForNonVideo(requireActivity())
+        }
         val path = currentPath
         requireActivity().title = path.fileName.toString()
         val size = paths.size

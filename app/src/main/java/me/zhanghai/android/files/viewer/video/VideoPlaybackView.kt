@@ -31,6 +31,9 @@ import android.widget.SeekBar
 import android.widget.Space
 import android.widget.TextView
 import androidx.annotation.MainThread
+import androidx.lifecycle.Observer
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.TooltipCompat
 import com.google.android.material.button.MaterialButton
@@ -58,6 +61,9 @@ import me.zhanghai.android.files.file.guessFromPath
 import me.zhanghai.android.files.file.isAudio
 import me.zhanghai.android.files.ui.ErrorContext
 import me.zhanghai.android.files.ui.ErrorView
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.util.valueCompat
+import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -134,6 +140,13 @@ class VideoPlaybackView @JvmOverloads constructor(
     private var playbackRate = VideoPlaybackRate.DEFAULT
     private var cachedVideoWidth: Int? = null
     private var cachedVideoHeight: Int? = null
+    private var videoIsLandscape: Boolean? = null
+    private val orientationOwner = Any()
+    private val orientationSession by lazy {
+        (activity as? ViewModelStoreOwner)?.let { ViewModelProvider(it)[VideoOrientationSession::class.java] }
+    }
+    private var observingOrientationPreference = false
+    private val orientationPreferenceObserver = Observer<Boolean> { updateAutomaticOrientation() }
     private var cachedVideoSizeBytes: Long? = null
     private var speedDialog: AlertDialog? = null
     private var secureActivity: Activity? = null
@@ -448,6 +461,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         playbackRate = VideoPlaybackRate.normalize(snapshot.playbackRate)
         cachedVideoWidth = null
         cachedVideoHeight = null
+        videoIsLandscape = null
         cachedVideoSizeBytes = null
         updateSpeedControls()
         updateWindowSecureFlag()
@@ -457,6 +471,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         resetZoom()
         if (active) {
             if (!isAudioMode) brightnessSession.activate(this, activity?.window)
+            updateAutomaticOrientation()
             startPlayback()
         }
     }
@@ -467,6 +482,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         if (this.active == active) return
         this.active = active
         if (active) {
+            startAutomaticOrientation()
             if (!isAudioMode) brightnessSession.activate(this, activity?.window)
             gestureSurface.isEnabled = true
             val controlsWereVisible = areControlsVisible
@@ -474,6 +490,7 @@ class VideoPlaybackView @JvmOverloads constructor(
             if (controlsWereVisible) onControlsVisibilityChanged?.invoke(true)
             if (boundPath != null && mediaPlayer == null) startPlayback()
         } else {
+            stopAutomaticOrientation(clear = false)
             dismissSpeedDialog()
             setControlsVisible(false)
             brightnessSession.deactivate(this)
@@ -489,6 +506,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     /** Drop the path reference as well as every decoder and descriptor. */
     @MainThread
     fun clearSource() {
+        stopAutomaticOrientation(clear = true)
         active = false
         dismissSpeedDialog()
         releasePlayback(preservePosition = false)
@@ -500,6 +518,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         playbackRate = VideoPlaybackRate.DEFAULT
         cachedVideoWidth = null
         cachedVideoHeight = null
+        videoIsLandscape = null
         cachedVideoSizeBytes = null
         playbackErrorView.clear()
         updateSpeedControls()
@@ -615,6 +634,7 @@ class VideoPlaybackView @JvmOverloads constructor(
                             showControls()
                         }
                         MediaPlayer.Event.SeekableChanged -> applyPendingSeek(player)
+                        MediaPlayer.Event.Vout, MediaPlayer.Event.ESSelected -> cachePlaybackInfo(player)
                         MediaPlayer.Event.EncounteredError -> {
                             showPlaybackError()
                             releasePlayback(preservePosition = true)
@@ -751,6 +771,8 @@ class VideoPlaybackView @JvmOverloads constructor(
     }
 
     private fun showPlaybackError(throwable: Throwable? = null) {
+        videoIsLandscape = null
+        if (active) activity?.let { orientationSession?.update(orientationOwner, it, false) }
         gestureSurface.isEnabled = false
         setControlsVisible(false)
         main.removeCallbacks(hideControls)
@@ -914,10 +936,44 @@ class VideoPlaybackView @JvmOverloads constructor(
         playbackState.duration(player.length)
         try {
             player.currentVideoTrack?.let { track ->
-                if (track.width > 0) cachedVideoWidth = track.width
-                if (track.height > 0) cachedVideoHeight = track.height
+                updateVideoTrack(track)
             }
         } catch (_: RuntimeException) { }
+    }
+
+    private fun updateVideoTrack(track: IMedia.VideoTrack) {
+        if (track.width <= 0 || track.height <= 0) return
+        cachedVideoWidth = track.width
+        cachedVideoHeight = track.height
+        videoIsLandscape = isLandscapeVideo(track.width, track.height,
+            track.sarNum, track.sarDen, track.orientation)
+        updateAutomaticOrientation()
+    }
+
+    private fun startAutomaticOrientation() {
+        val host = activity ?: return
+        orientationSession?.activate(orientationOwner, host, Settings.VIDEO_AUTO_LANDSCAPE.valueCompat)
+        if (!observingOrientationPreference) {
+            observingOrientationPreference = true
+            Settings.VIDEO_AUTO_LANDSCAPE.observeForever(orientationPreferenceObserver)
+        }
+    }
+
+    private fun stopAutomaticOrientation(clear: Boolean) {
+        if (observingOrientationPreference) {
+            Settings.VIDEO_AUTO_LANDSCAPE.removeObserver(orientationPreferenceObserver)
+            observingOrientationPreference = false
+        }
+        if (clear) activity?.let { orientationSession?.clear(orientationOwner, it) }
+        else orientationSession?.deactivate(orientationOwner)
+    }
+
+    private fun updateAutomaticOrientation() {
+        if (!active) return
+        val host = activity ?: return
+        val landscape = if (isAudioMode || !Settings.VIDEO_AUTO_LANDSCAPE.valueCompat) false
+            else videoIsLandscape ?: return
+        orientationSession?.update(orientationOwner, host, landscape)
     }
 
     private fun cacheVideoSize() {

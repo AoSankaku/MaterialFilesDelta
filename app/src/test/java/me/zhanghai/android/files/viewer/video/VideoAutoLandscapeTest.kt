@@ -4,11 +4,11 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
 import androidx.viewpager2.widget.ViewPager2
 import java8.nio.file.Paths
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper
 import me.zhanghai.android.files.theme.night.NightModeHelper
@@ -25,9 +25,9 @@ import org.robolectric.annotation.Config
 import org.videolan.libvlc.interfaces.IMedia
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [28], qualifiers = "night")
 class VideoAutoLandscapeTest {
-    class Host : AppCompatActivity() {
+    class Host : AppActivity() {
         override fun onCreate(savedInstanceState: Bundle?) {
             setTheme(R.style.Theme_MaterialFiles_Immersive)
             super.onCreate(savedInstanceState)
@@ -77,6 +77,8 @@ class VideoAutoLandscapeTest {
                 assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, host.requestedOrientation)
             } finally {
                 view.clearSource()
+                assertFalse("Clearing the player must remove its preference observer",
+                    Settings.VIDEO_AUTO_LANDSCAPE.hasObservers())
             }
         }
     }
@@ -176,6 +178,25 @@ class VideoAutoLandscapeTest {
                     view.clearSource()
                 }
             }
+    }
+
+    @Test
+    fun aPlaybackFailureReleasesTheAutomaticOrientation() {
+        Settings.VIDEO_AUTO_LANDSCAPE.putValue(true)
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val host = controller.get()
+            val view = VideoPlaybackView(host)
+            try {
+                view.setActive(true)
+                deliverTrack(view, 1920, 1080)
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, host.requestedOrientation)
+                VideoPlaybackView::class.java.getDeclaredMethod("showPlaybackError", Throwable::class.java)
+                    .apply { isAccessible = true }.invoke(view, java.io.IOException("decoder fixture"))
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, host.requestedOrientation)
+            } finally {
+                view.clearSource()
+            }
+        }
     }
 
     private fun deliverTrack(view: VideoPlaybackView, width: Int, height: Int) {

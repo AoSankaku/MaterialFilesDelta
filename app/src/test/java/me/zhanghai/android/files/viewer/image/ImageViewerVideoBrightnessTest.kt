@@ -11,21 +11,32 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import java.net.URI
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
 import me.zhanghai.android.files.viewer.video.VideoPlaybackView
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.Before
 import org.junit.runner.RunWith
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.spy
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class ImageViewerVideoBrightnessTest {
+    @Before
+    fun setUp() {
+        TestFileSystemProvider.install()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }
+            .set(null, RuntimeEnvironment.getApplication())
+    }
+
     class Host : AppCompatActivity() {
         override fun onCreate(savedInstanceState: Bundle?) {
             setTheme(R.style.Theme_MaterialFiles_Immersive)

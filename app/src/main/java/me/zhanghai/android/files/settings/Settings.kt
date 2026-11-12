@@ -268,6 +268,11 @@ object Settings {
         R.bool.pref_default_value_media_viewer_include_videos
     )
 
+    val VIDEO_AUTO_LANDSCAPE: SettingLiveData<Boolean> = BooleanSettingLiveData(
+        R.string.pref_key_video_auto_landscape,
+        R.bool.pref_default_value_video_auto_landscape
+    )
+
     val EXPAND_ERROR_DETAILS: SettingLiveData<Boolean> = BooleanSettingLiveData(
         R.string.pref_key_expand_error_details,
         R.bool.pref_default_value_expand_error_details

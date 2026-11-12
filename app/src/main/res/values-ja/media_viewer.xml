@@ -3,6 +3,8 @@
     <string name="settings_media_viewer_title">メディアビューアー</string>
     <string name="settings_media_viewer_include_videos_title">画像の閲覧中に動画も表示</string>
     <string name="settings_media_viewer_include_videos_summary">対応する画像と動画を同じスワイプ可能なギャラリーに表示します</string>
+    <string name="settings_video_auto_landscape_title">横に長い動画は自動で画面を横方向にする</string>
+    <string name="settings_video_auto_landscape_summary">縦長の動画や画像は通常の画面方向で表示します</string>
     <string name="video_preview_play">再生</string>
     <string name="video_preview_pause">一時停止</string>
     <string name="video_preview_failed">この動画を再生できません。</string>

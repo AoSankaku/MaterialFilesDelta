@@ -8,8 +8,15 @@ import java.util.List;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
-/** Ordinary previews may be long without increasing the total source-pixel budget. */
+/** Ordinary preview bounds are independent of the strict vault decoder. */
 public class AvifPreviewBoundsTest {
+    @Test public void reported6464SquareImageIsAcceptedByOrdinaryPreviewOnly() throws Exception {
+        byte[] image = avif(6464, 6464);
+        List<AvifBounds.Size> sizes = AvifBounds.inspectForPreview(image);
+        AvifBounds.validatePreviewDimensions(sizes, 6464, 6464);
+        assertThrows(IOException.class, () -> AvifBounds.inspect(image));
+        assertThrows(IOException.class, () -> AvifBounds.validateDecodedDimensions(sizes, 6464, 6464));
+    }
     @Test public void ordinaryPreviewAcceptsLongImagesWithinTheExistingPixelBudget() throws Exception {
         byte[] image = avif(1000, 24_000);
         List<AvifBounds.Size> sizes = AvifBounds.inspectForPreview(image);
@@ -18,18 +25,18 @@ public class AvifPreviewBoundsTest {
         AvifBounds.validatePreviewDimensions(sizes, 1000, 24_000);
         assertThrows(IOException.class, () -> AvifBounds.inspect(image));
         assertThrows(IOException.class, () -> AvifBounds.validateDecodedDimensions(sizes, 1000, 24_000));
-        assertEquals(16_384, PreviewImageDecoder.SOURCE_DIMENSION_LIMIT);
+        assertEquals(16_384, AvifBounds.MAX_DIMENSION);
     }
 
     @Test public void previewStillRejectsExcessiveDimensionsAndPixelCounts() throws Exception {
         assertEquals(1, AvifBounds.inspectForPreview(avif(32_768, 1)).size());
         assertEquals(1, AvifBounds.inspectForPreview(avif(1000, 32_000)).size());
-        for (int[] size : new int[][] {{32_769, 1}, {1, 32_769}, {8000, 4001}, {0, 100}, {-1, 100}}) {
+        for (int[] size : new int[][] {{32_769, 1}, {1, 32_769}, {8000, 6001}, {0, 100}, {-1, 100}}) {
             assertThrows(IOException.class, () -> AvifBounds.inspectForPreview(avif(size[0], size[1])));
         }
         List<AvifBounds.Size> sizes = AvifBounds.inspectForPreview(avif(1000, 24_000));
         assertThrows(IOException.class, () -> AvifBounds.validatePreviewDimensions(sizes, 32_769, 1));
-        assertThrows(IOException.class, () -> AvifBounds.validatePreviewDimensions(sizes, 8000, 4001));
+        assertThrows(IOException.class, () -> AvifBounds.validatePreviewDimensions(sizes, 8000, 6001));
     }
 
     private static byte[] avif(int width, int height) {

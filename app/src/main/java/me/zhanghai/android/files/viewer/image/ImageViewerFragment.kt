@@ -9,6 +9,7 @@ import me.zhanghai.android.files.fileaction.ArchivePasswordPrompt
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.os.Handler
@@ -22,17 +23,22 @@ import android.view.ViewGroup
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.doOnPreDraw
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.ViewModelProvider
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
 import dev.chrisbanes.insetter.applySystemWindowInsetsToPadding
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -64,6 +70,7 @@ import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.util.finish
 import me.zhanghai.android.files.util.getState
+import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.mediumAnimTime
 import me.zhanghai.android.files.util.putState
 import me.zhanghai.android.files.util.startActivitySafe
@@ -93,6 +100,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     private var imageAppBarBackground: Drawable? = null
     private var videoDetailsJob: Job? = null
     private var videoDetailsDialog: AlertDialog? = null
+    private var mediaOpenWithJob: Job? = null
     private var autoScrollIntervalSeconds = ImageAutoScrollController.DEFAULT_INTERVAL_SECONDS
     private val imageAutoScroll = ImageAutoScrollController(
         Handler(Looper.getMainLooper()),
@@ -176,12 +184,22 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
         // Our app bar will draw the status bar background.
         activity.window.statusBarColor = Color.TRANSPARENT
         binding.appBarLayout.applySystemWindowInsetsToPadding(left = true, top = true, right = true)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            mediaWindowInsets = insets
+            updateImageErrorInsets()
+            insets
+        }
+        binding.appBarLayout.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateImageErrorInsets()
+        }
         imageAppBarBackground = binding.appBarLayout.background
         systemUiHelper = SystemUiHelper(
             activity, SystemUiHelper.LEVEL_IMMERSIVE, SystemUiHelper.FLAG_IMMERSIVE_STICKY
         ) { visible: Boolean ->
             // Revealing system bars with an edge swipe must not reveal a video title on its own.
-            val appBarVisible = if (isCurrentVideo && ::adapter.isInitialized) {
+            val appBarVisible = if (::adapter.isInitialized && adapter.hasCurrentMediaError()) {
+                true
+            } else if (isCurrentVideo && ::adapter.isInitialized) {
                 adapter.currentVideoControlsVisible ?: true
             } else {
                 visible
@@ -204,10 +222,14 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
             ::onVideoControlsVisibilityChanged,
             initialPosition,
             { error -> archivePasswordPrompt.request(error).also { if (!it) finish() } },
-            playbackSnapshots = playbackModel.snapshots
+            playbackSnapshots = playbackModel.snapshots,
+            onOpenWith = ::openFailedMediaWith,
+            onMediaError = ::showMediaError
         ).apply {
             replace(paths)
         }
+        ViewCompat.requestApplyInsets(binding.root)
+        updateImageErrorInsets()
         binding.viewPager.apply {
             // 1 is the default for the old androidx.viewpager.widget.ViewPager.
             offscreenPageLimit = 1
@@ -294,6 +316,8 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
 
     override fun onDestroyView() {
         dismissVideoDetails()
+        mediaOpenWithJob?.cancel()
+        mediaOpenWithJob = null
         imageAutoScroll.stop()
         if (::binding.isInitialized) binding.viewPager.keepScreenOn = false
         if (lockListenerRegistered && isAdded) {
@@ -440,9 +464,84 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
 
     private fun onVideoControlsVisibilityChanged(visible: Boolean) {
         if (!isCurrentVideo) return
+        if (::adapter.isInitialized && adapter.hasCurrentMediaError()) {
+            updateAppBarVisibility(true)
+            systemUiHelper.show()
+            return
+        }
         updateAppBarVisibility(visible)
         if (visible) systemUiHelper.show() else systemUiHelper.hide()
     }
+
+    private var mediaWindowInsets: WindowInsetsCompat? = null
+
+    private fun updateImageErrorInsets() {
+        if (!::adapter.isInitialized || !::binding.isInitialized) return
+        val bars = mediaWindowInsets?.getInsets(
+            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        )
+        val measuredAppBarHeight = binding.appBarLayout.height.takeIf { it > 0 }
+            ?: binding.appBarLayout.measuredHeight.takeIf { it > 0 }
+        val topInset = measuredAppBarHeight ?: run {
+            val toolbarHeight = binding.toolbar.height.takeIf { it > 0 }
+                ?: binding.toolbar.measuredHeight.takeIf { it > 0 }
+                ?: binding.toolbar.layoutParams.height.takeIf { it > 0 }
+                ?: 0
+            val statusBarHeight = bars?.top?.takeIf { it > 0 } ?: resources.getIdentifier(
+                "status_bar_height", "dimen", "android"
+            ).takeIf { it > 0 }?.let { resources.getDimensionPixelSize(it) } ?: 0
+            toolbarHeight + statusBarHeight
+        }
+        adapter.setErrorInsets(Rect(
+            bars?.left ?: 0,
+            topInset,
+            bars?.right ?: 0,
+            bars?.bottom ?: 0
+        ))
+    }
+
+    private fun showMediaError(path: Path) {
+        if (!isAdded || view == null || !isResumed || !::binding.isInitialized ||
+            !::adapter.isInitialized || !isCurrentPath(path)) return
+        imageAutoScroll.stop()
+        updateAppBarVisibility(true)
+        systemUiHelper.show()
+    }
+
+    private fun openFailedMediaWith(path: Path) {
+        if (!isAdded || view == null || !isResumed || !isCurrentPath(path) ||
+            path.isCryptomatorContentPath || mediaOpenWithJob != null) return
+        val viewerView = view ?: return
+        imageAutoScroll.stop()
+        val mimeType = mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())
+        val job = viewLifecycleOwner.lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val resolvedPath = fileCache.resolve(path)
+                if (!isAdded || view !== viewerView || !isResumed || !isCurrentPath(path)) return@launch
+                val intent = createMediaOpenWithIntent(requireContext(), resolvedPath, mimeType)
+                if (intent == null) {
+                    showToast(R.string.media_open_with_unavailable)
+                    return@launch
+                }
+                startActivitySafe(intent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                coroutineContext.ensureActive()
+                e.printStackTrace()
+                if (isAdded && view === viewerView && isResumed && isCurrentPath(path)) {
+                    Snackbar.make(binding.root, R.string.media_open_with_failed, Snackbar.LENGTH_LONG).show()
+                }
+            } finally {
+                if (mediaOpenWithJob === coroutineContext[Job]) mediaOpenWithJob = null
+            }
+        }
+        mediaOpenWithJob = job
+        job.start()
+    }
+
+    private fun isCurrentPath(path: Path): Boolean =
+        ::binding.isInitialized && paths.getOrNull(binding.viewPager.currentItem) == path
 
     private fun updateAppBarVisibility(visible: Boolean) {
         binding.appBarLayout.animate().cancel()

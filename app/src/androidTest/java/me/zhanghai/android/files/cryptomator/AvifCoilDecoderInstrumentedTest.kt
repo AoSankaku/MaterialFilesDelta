@@ -18,6 +18,23 @@ import kotlinx.coroutines.runBlocking
 import me.zhanghai.android.files.coil.decodeEncodedCryptomatorThumbnail
 
 class AvifCoilDecoderInstrumentedTest : InstrumentationTestCase() {
+    fun testReported6464SquareImageUsesASmallerOrdinaryPreview() = runBlocking {
+        val encoded = instrumentation.context.assets.open("square-6464x6464.avif").use { it.readBytes() }
+        val loader = Coil.imageLoader(instrumentation.targetContext).newBuilder().build()
+        var bitmap: Bitmap? = null
+        try {
+            val result = execute(loader, encoded, Size.ORIGINAL)
+            bitmap = result.drawable.asBitmap()
+            assertTrue(result.isSampled)
+            assertTrue(bitmap.width <= 2048 && bitmap.height <= 2048)
+            assertGreenPixel(bitmap)
+        } finally {
+            bitmap?.takeUnless { it.isRecycled }?.recycle()
+            encoded.fill(0)
+            loader.shutdown()
+        }
+    }
+
     fun testCoilPreviewThumbnailSamplingAndMalformedAvif() = runBlocking {
         val context = instrumentation.targetContext
         val encoded = instrumentation.context.assets.open("image.avif").use { it.readBytes() }

@@ -12,7 +12,10 @@ final class AvifBounds {
     static final int MAX_DEPTH = 16;
     static final int MAX_BOXES = 4096;
     static final int MAX_DIMENSION = 16_384;
+    // Ordinary previews have a separate, bounded policy; vault decoders keep the defaults.
+    private static final int PREVIEW_MAX_DIMENSION = 32_768;
     static final long MAX_PIXELS = 32_000_000L;
+    private static final long PREVIEW_MAX_PIXELS = 48_000_000L;
 
     static final class Size {
         final int width;
@@ -23,16 +26,33 @@ final class AvifBounds {
     private AvifBounds() { }
 
     static List<Size> inspect(byte[] bytes) throws IOException {
+        return inspect(bytes, MAX_DIMENSION, MAX_PIXELS);
+    }
+
+    static List<Size> inspectForPreview(byte[] bytes) throws IOException {
+        return inspect(bytes, PREVIEW_MAX_DIMENSION, PREVIEW_MAX_PIXELS);
+    }
+
+    private static List<Size> inspect(byte[] bytes, int maxDimension, long maxPixels) throws IOException {
         if (bytes == null || bytes.length < 16) throw new IOException("Truncated AVIF container");
-        Parser parser = new Parser(bytes);
+        Parser parser = new Parser(bytes, maxDimension, maxPixels);
         parser.boxes(0, bytes.length, 0, true);
         if (!parser.avifBrand || parser.sizes.isEmpty()) throw new IOException("Missing AVIF image dimensions");
         return List.copyOf(parser.sizes);
     }
 
     static void validateDecodedDimensions(List<Size> sizes, int width, int height) throws IOException {
-        if (sizes == null || sizes.isEmpty() || width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION
-                || (long) width * height > MAX_PIXELS) {
+        validateDimensions(sizes, width, height, MAX_DIMENSION, MAX_PIXELS);
+    }
+
+    static void validatePreviewDimensions(List<Size> sizes, int width, int height) throws IOException {
+        validateDimensions(sizes, width, height, PREVIEW_MAX_DIMENSION, PREVIEW_MAX_PIXELS);
+    }
+
+    private static void validateDimensions(List<Size> sizes, int width, int height,
+            int maxDimension, long maxPixels) throws IOException {
+        if (sizes == null || sizes.isEmpty() || width <= 0 || height <= 0 || width > maxDimension || height > maxDimension
+                || (long) width * height > maxPixels) {
             throw new IOException("AVIF decoded dimensions exceed supported bounds");
         }
         // Valid AVIF clap/crop transforms can make the display dimensions differ from every ispe.
@@ -42,13 +62,17 @@ final class AvifBounds {
     private static final class Parser {
         final byte[] bytes;
         final ByteBuffer data;
+        final int maxDimension;
+        final long maxPixels;
         final List<Size> sizes = new ArrayList<>();
         int boxes;
         boolean avifBrand;
 
-        Parser(byte[] bytes) {
+        Parser(byte[] bytes, int maxDimension, long maxPixels) {
             this.bytes = bytes;
             this.data = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN);
+            this.maxDimension = maxDimension;
+            this.maxPixels = maxPixels;
         }
 
         void boxes(int start, int end, int depth, boolean topLevel) throws IOException {
@@ -114,8 +138,8 @@ final class AvifBounds {
         private void readImageSize(int payload, int boxEnd) throws IOException {
             if (boxEnd - payload < 12) throw new IOException("Truncated AVIF ispe box");
             long width = u32(payload + 4), height = u32(payload + 8);
-            if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION
-                    || width * height > MAX_PIXELS) {
+            if (width <= 0 || height <= 0 || width > maxDimension || height > maxDimension
+                    || width * height > maxPixels) {
                 throw new IOException("AVIF source dimensions exceed supported bounds");
             }
             sizes.add(new Size((int) width, (int) height));

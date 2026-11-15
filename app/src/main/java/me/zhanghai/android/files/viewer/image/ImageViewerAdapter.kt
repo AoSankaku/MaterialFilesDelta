@@ -7,6 +7,7 @@ package me.zhanghai.android.files.viewer.image
 
 import android.app.Activity
 import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.isVisible
@@ -29,6 +30,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.ensureActive
+import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 import me.zhanghai.android.files.cryptomator.SecureImagePreview
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
@@ -69,12 +71,15 @@ internal class ImageViewerAdapter(
     private val onVideoControlsVisibilityChanged: (Boolean) -> Unit,
     initialPosition: Int,
     private val requestArchivePassword: suspend (Throwable) -> Boolean = { false },
-    private val playbackSnapshots: MutableMap<Path, VideoPlaybackSnapshot> = mutableMapOf()
+    private val playbackSnapshots: MutableMap<Path, VideoPlaybackSnapshot> = mutableMapOf(),
+    private val onOpenWith: (Path) -> Unit = {},
+    private val onMediaError: (Path) -> Unit = {}
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
     private val boundHolders = linkedSetOf<ViewHolder>()
     private val videoBrightnessSession = VideoBrightnessSession()
     private var currentPosition = initialPosition
     private var foreground = false
+    private var errorInsets = Rect()
 
     override val hasStableIds: Boolean
         get() = true
@@ -82,7 +87,9 @@ internal class ImageViewerAdapter(
     override fun getItemId(position: Int): Long = getItem(position).hashCode().toLong()
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder =
-        ViewHolder(ImageViewerItemBinding.inflate(parent.context.layoutInflater, parent, false))
+        ViewHolder(ImageViewerItemBinding.inflate(parent.context.layoutInflater, parent, false)).also {
+            applyErrorInsets(it)
+        }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         holder.imageLoadJob?.cancel()
@@ -91,15 +98,17 @@ internal class ImageViewerAdapter(
         holder.passwordPending = false
         val path = getItem(position)
         holder.path = path
+        holder.hasMediaError = false
         val binding = holder.binding
+        applyErrorInsets(holder)
         resetImageViews(binding, isLoading = true)
+        boundHolders += holder
         binding.image.setOnPhotoTapListener { view, _, _ -> listener(view) }
         binding.largeImage.setOnClickListener(listener)
         if (path.isCryptomatorContentPath && !path.isCryptomatorPath) {
-            showError(binding, null, ErrorContext.IMAGE)
+            showError(holder, null, ErrorContext.IMAGE)
             return
         }
-        boundHolders += holder
         val mimeType = mimeTypeFor(path)
         if (mimeType.isVideo) {
             bindVideo(holder, path, mimeType, position, generation)
@@ -117,6 +126,7 @@ internal class ImageViewerAdapter(
         holder.imageLoadJob?.cancel()
         holder.imageLoadJob = null
         ++holder.bindingGeneration
+        holder.hasMediaError = false
         boundHolders -= holder
         disposeNativeViews(holder)
         resetImageViews(holder.binding, isLoading = false)
@@ -125,11 +135,36 @@ internal class ImageViewerAdapter(
     fun setCurrentPosition(position: Int) {
         currentPosition = position
         updateActivePages()
+        notifyCurrentMediaError()
     }
 
     fun setForeground(foreground: Boolean) {
         this.foreground = foreground
         updateActivePages()
+        if (foreground) notifyCurrentMediaError()
+    }
+
+    internal fun setErrorInsets(insets: Rect) {
+        errorInsets = Rect(insets)
+        boundHolders.forEach(::applyErrorInsets)
+    }
+
+    internal fun hasCurrentMediaError(): Boolean = boundHolders.any {
+        it.bindingAdapterPosition == currentPosition && it.hasMediaError
+    }
+
+    private fun applyErrorInsets(holder: ViewHolder) {
+        val params = holder.binding.errorText.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        params.setMargins(errorInsets.left, errorInsets.top, errorInsets.right, errorInsets.bottom)
+        holder.binding.errorText.layoutParams = params
+    }
+
+    private fun notifyCurrentMediaError() {
+        if (!foreground) return
+        val holder = boundHolders.firstOrNull {
+            it.bindingAdapterPosition == currentPosition && it.hasMediaError
+        } ?: return
+        holder.path?.let(onMediaError)
     }
 
     val currentVideoControlsVisible: Boolean?
@@ -158,7 +193,7 @@ internal class ImageViewerAdapter(
         for (holder in boundHolders) {
             val position = holder.bindingAdapterPosition
             val isActive = foreground && position == currentPosition
-            holder.videoPlayer?.setActive(isActive)
+            holder.videoPlayer?.setActive(isActive && !holder.hasMediaError)
             val path = holder.path ?: continue
             if (isActive && holder.passwordPending) {
                 onBindViewHolder(holder, position)
@@ -196,6 +231,9 @@ internal class ImageViewerAdapter(
                 onVideoControlsVisibilityChanged(visible)
             }
         }
+        player.onPlaybackError = { error ->
+            if (holder.isBoundTo(generation)) showError(holder, error, ErrorContext.VIDEO)
+        }
         holder.videoPlayer = player
         binding.videoContainer.addView(
             player, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -210,7 +248,7 @@ internal class ImageViewerAdapter(
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 e.printStackTrace()
-                if (holder.isBoundTo(generation)) showError(binding, e, ErrorContext.VIDEO)
+                if (holder.isBoundTo(generation)) showError(holder, e, ErrorContext.VIDEO)
                 return@launch
             }
             if (holder.isBoundTo(generation)) {
@@ -242,7 +280,7 @@ internal class ImageViewerAdapter(
                 pendingRead.getAndSet(null)?.close()
                 currentCoroutineContext().ensureActive()
                 e.printStackTrace()
-                if (holder.isBoundTo(generation)) showError(holder.binding, e)
+                if (holder.isBoundTo(generation)) showError(holder, e)
                 return@launch
             }
             if (!holder.isBoundTo(generation) || !foreground || holder.bindingAdapterPosition != currentPosition) {
@@ -253,7 +291,7 @@ internal class ImageViewerAdapter(
                 val activity = holder.binding.root.context as Activity
                 val preview = SecureImagePreview(activity, image, path.fileName.toString()) {
                     if (holder.isBoundTo(generation)) {
-                        showError(holder.binding, null, ErrorContext.IMAGE)
+                        showError(holder, null, ErrorContext.IMAGE)
                     }
                 }
                 pendingRead.set(null)
@@ -265,11 +303,12 @@ internal class ImageViewerAdapter(
                 )
                 holder.binding.secureImageContainer.isVisible = true
                 holder.binding.progress.isVisible = false
+                holder.hasMediaError = false
                 holder.binding.errorText.clear()
             } catch (e: Exception) {
                 e.printStackTrace()
                 pendingRead.getAndSet(null)?.close() ?: image.close()
-                if (holder.isBoundTo(generation)) showError(holder.binding, e)
+                if (holder.isBoundTo(generation)) showError(holder, e)
             }
         }
     }
@@ -334,7 +373,7 @@ internal class ImageViewerAdapter(
                 currentCoroutineContext().ensureActive()
                 e.printStackTrace()
                 if (holder.isBoundTo(generation)) {
-                    showError(binding, e)
+                    showError(holder, e)
                 }
                 return@launch
             }
@@ -398,13 +437,14 @@ internal class ImageViewerAdapter(
                     listener(
                         onSuccess = { _, _ ->
                             if (holder.isBoundTo(generation)) {
+                                holder.hasMediaError = false
                                 binding.errorText.clear()
                                 binding.progress.fadeOutUnsafe()
                             }
                         },
                         onError = { _, result ->
                             if (holder.isBoundTo(generation)) {
-                                showError(binding, result.throwable)
+                                showError(holder, result.throwable)
                             }
                         }
                     )
@@ -420,6 +460,7 @@ internal class ImageViewerAdapter(
                 setOnImageEventListener(object : DefaultOnImageEventListener() {
                     override fun onReady() {
                         if (holder.isBoundTo(generation)) {
+                            holder.hasMediaError = false
                             binding.errorText.clear()
                             val maximumScale = minScale * ImageZoomSettings.maximumScale()
                             maxScale = maximumScale
@@ -432,7 +473,7 @@ internal class ImageViewerAdapter(
                     override fun onImageLoadError(e: Exception) {
                         if (holder.isBoundTo(generation)) {
                             e.printStackTrace()
-                            showError(binding, e)
+                            showError(holder, e)
                         }
                     }
                 })
@@ -456,17 +497,30 @@ internal class ImageViewerAdapter(
             return max(viewWidth.toFloat() / imageWidth, viewHeight.toFloat() / imageHeight)
         }
 
-    private fun showError(
-        binding: ImageViewerItemBinding,
+    internal fun showError(
+        holder: ViewHolder,
         throwable: Throwable?,
         errorContext: ErrorContext = ErrorContext.IMAGE
     ) {
+        val binding = holder.binding
         binding.progress.fadeOutUnsafe()
         binding.errorText.showError(throwable, errorContext)
+        val path = holder.path
+        val generation = holder.bindingGeneration
+        holder.hasMediaError = true
+        holder.videoPlayer?.setActive(false)
+        if (path != null && !path.isCryptomatorContentPath) {
+            binding.errorText.setAction(binding.root.context.getString(R.string.media_open_with)) {
+                if (holder.isBoundTo(generation) && holder.path == path) onOpenWith(path)
+            }
+        }
         binding.image.isVisible = false
         binding.largeImage.isVisible = false
         binding.videoContainer.isVisible = false
         binding.secureImageContainer.isVisible = false
+        if (foreground && holder.bindingAdapterPosition == currentPosition && path != null) {
+            onMediaError(path)
+        }
     }
 
     class ViewHolder(val binding: ImageViewerItemBinding) : RecyclerView.ViewHolder(binding.root) {
@@ -477,6 +531,7 @@ internal class ImageViewerAdapter(
         internal var videoPlayer: VideoPlaybackView? = null
         internal var hasVideoSource = false
         internal var securePreview: SecureImagePreview? = null
+        internal var hasMediaError = false
 
         internal fun isBoundTo(generation: Int): Boolean = bindingGeneration == generation
     }

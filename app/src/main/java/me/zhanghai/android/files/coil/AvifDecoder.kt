@@ -15,6 +15,12 @@ import coil.size.Scale
 import coil.size.pxOrElse
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
+import android.graphics.Bitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import me.zhanghai.android.files.cryptomator.AvifBitmapDecoder
 import okio.BufferedSource
 
@@ -27,19 +33,31 @@ internal class AvifCoilDecoder(
 ) : Decoder {
     override suspend fun decode(): DecodeResult {
         val encodedImage = readBoundedAvifSource(result.source.source())
+        val ownedBitmap = AtomicReference<Bitmap?>()
         try {
             val maxWidth = options.size.width.pxOrElse { AvifBitmapDecoder.MAX_OUTPUT_DIMENSION }
                 .coerceIn(1, AvifBitmapDecoder.MAX_OUTPUT_DIMENSION)
             val maxHeight = options.size.height.pxOrElse { AvifBitmapDecoder.MAX_OUTPUT_DIMENSION }
                 .coerceIn(1, AvifBitmapDecoder.MAX_OUTPUT_DIMENSION)
-            val decoded = AvifBitmapDecoder.decode(
-                encodedImage, maxWidth, maxHeight, options.scale == Scale.FILL
-            )
-            return DecodeResult(
+            val decoded = runInterruptible(Dispatchers.IO) {
+                AvifBitmapDecoder.decodePreview(
+                    encodedImage, maxWidth, maxHeight, options.scale == Scale.FILL
+                ).also { ownedBitmap.set(it.bitmap) }
+            }
+            currentCoroutineContext().ensureActive()
+            val output = DecodeResult(
                 drawable = decoded.bitmap.toDrawable(options.context.resources),
                 isSampled = decoded.isSampled
             )
+            ownedBitmap.set(null)
+            return output
         } finally {
+            ownedBitmap.getAndSet(null)?.let {
+                if (!it.isRecycled) {
+                    if (it.isMutable) it.eraseColor(android.graphics.Color.TRANSPARENT)
+                    it.recycle()
+                }
+            }
             encodedImage.fill(0)
         }
     }

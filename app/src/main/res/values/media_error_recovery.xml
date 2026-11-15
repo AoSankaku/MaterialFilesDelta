@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="media_open_with">Open with</string>
+    <string name="media_open_with_title">Open with another app</string>
+    <string name="media_open_with_unavailable">No apps can open this file</string>
+    <string name="media_open_with_failed">Could not prepare this file for another app</string>
+</resources>

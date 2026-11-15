@@ -23,6 +23,17 @@
         android:textAppearance="?textAppearanceBodyLarge"
         android:textColor="?android:attr/textColorPrimary" />
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/error_action"
+        style="@style/Widget.MaterialComponents.Button.TextButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="start|center_vertical"
+        android:minHeight="48dp"
+        android:singleLine="false"
+        android:visibility="gone" />
+
     <me.zhanghai.android.files.ui.ErrorDetailsView
         android:id="@+id/error_details"
         android:layout_width="match_parent"

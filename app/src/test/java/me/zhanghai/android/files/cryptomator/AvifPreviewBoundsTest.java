@@ -10,6 +10,13 @@ import static org.junit.Assert.*;
 
 /** Ordinary preview bounds are independent of the strict vault decoder. */
 public class AvifPreviewBoundsTest {
+    @Test public void realSynthetic6464SquareFixturePassesThePreviewPreflight() throws Exception {
+        try (java.io.InputStream input = getClass().getResourceAsStream("/avif/square-6464x6464.avif")) {
+            assertNotNull(input);
+            List<AvifBounds.Size> sizes = AvifBounds.inspectForPreview(input.readAllBytes());
+            assertTrue(sizes.stream().anyMatch(size -> size.width == 6464 && size.height == 6464));
+        }
+    }
     @Test public void reported6464SquareImageIsAcceptedByOrdinaryPreviewOnly() throws Exception {
         byte[] image = avif(6464, 6464);
         List<AvifBounds.Size> sizes = AvifBounds.inspectForPreview(image);

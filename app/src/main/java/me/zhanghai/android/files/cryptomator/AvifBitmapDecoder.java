@@ -6,14 +6,19 @@ import android.graphics.Color;
 import org.aomedia.avif.android.AvifDecoder;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.concurrent.Semaphore;
 
 /** Shared bounded AVIF decoder for previews, Coil images, and in-memory vault thumbnails. */
 public final class AvifBitmapDecoder {
     public static final int MAX_ENCODED_BYTES = 16 * 1024 * 1024;
     public static final int MAX_OUTPUT_DIMENSION = 4096;
     private static final int MAX_SNIFF_BYTES = 4096;
+    private static final int LARGE_PREVIEW_OUTPUT_DIMENSION = 2048;
+    private static final long LARGE_PREVIEW_WORKING_SET_ESTIMATE_LIMIT = 512L * 1024 * 1024;
+    private static final Semaphore DECODE_PERMIT = new Semaphore(1, true);
 
     private AvifBitmapDecoder() { }
 
@@ -75,6 +80,24 @@ public final class AvifBitmapDecoder {
     /** Decode using the requested Coil scale while keeping native output within the global cap. */
     public static Result decode(byte[] encodedImage, int maxWidth, int maxHeight, boolean fill)
             throws IOException {
+        return decodeInternal(encodedImage, maxWidth, maxHeight, fill, false);
+    }
+
+    /** Ordinary previews allow longer axes without increasing the source pixel budget. */
+    public static Result decodePreview(byte[] encodedImage, int maxWidth, int maxHeight, boolean fill)
+            throws IOException {
+        return decodeInternal(encodedImage, maxWidth, maxHeight, fill, true);
+    }
+
+    private static Result decodeInternal(byte[] encodedImage, int maxWidth, int maxHeight,
+            boolean fill, boolean ordinaryPreview) throws IOException {
+        // Adjacent pages and thumbnails can load concurrently. Only one native AVIF
+        // decoder may own full-resolution planes at a time, including vault callers.
+        return withDecodePermit(() -> decodeBounded(encodedImage, maxWidth, maxHeight, fill, ordinaryPreview));
+    }
+
+    private static Result decodeBounded(byte[] encodedImage, int maxWidth, int maxHeight,
+            boolean fill, boolean ordinaryPreview) throws IOException {
         if (encodedImage == null || encodedImage.length == 0 || encodedImage.length > MAX_ENCODED_BYTES) {
             throw new IOException("AVIF image exceeds the encoded size limit");
         }
@@ -83,7 +106,8 @@ public final class AvifBitmapDecoder {
         maxHeight = Math.min(maxHeight, MAX_OUTPUT_DIMENSION);
 
         // Bound encoded dimensions and container traversal before calling into native code.
-        List<AvifBounds.Size> preflight = AvifBounds.inspect(encodedImage);
+        List<AvifBounds.Size> preflight = ordinaryPreview
+                ? AvifBounds.inspectForPreview(encodedImage) : AvifBounds.inspect(encodedImage);
         ByteBuffer direct = ByteBuffer.allocateDirect(encodedImage.length);
         Bitmap bitmap = null;
         try {
@@ -93,20 +117,32 @@ public final class AvifBitmapDecoder {
             if (!AvifDecoder.getInfo(direct, encodedImage.length, info)) {
                 throw new IOException("Unable to read AVIF image dimensions");
             }
-            AvifBounds.validateDecodedDimensions(preflight, info.width, info.height);
+            if (ordinaryPreview) {
+                AvifBounds.validatePreviewDimensions(preflight, info.width, info.height);
+            } else {
+                AvifBounds.validateDecodedDimensions(preflight, info.width, info.height);
+            }
+            long sourcePixels = Math.max(largestSourcePixels(preflight), (long) info.width * info.height);
+            int outputLimit = ordinaryPreview ? previewOutputLimit(sourcePixels) : MAX_OUTPUT_DIMENSION;
+            maxWidth = Math.min(maxWidth, outputLimit);
+            maxHeight = Math.min(maxHeight, outputLimit);
 
             double requestedScale = fill
                     ? Math.max(maxWidth / (double) info.width, maxHeight / (double) info.height)
                     : Math.min(maxWidth / (double) info.width, maxHeight / (double) info.height);
             double globalScale = Math.min(
-                    MAX_OUTPUT_DIMENSION / (double) info.width,
-                    MAX_OUTPUT_DIMENSION / (double) info.height);
+                    outputLimit / (double) info.width,
+                    outputLimit / (double) info.height);
             double scale = Math.min(1.0, Math.min(requestedScale, globalScale));
             int width = Math.min(maxWidth, Math.max(1, (int) Math.round(info.width * scale)));
             int height = Math.min(maxHeight, Math.max(1, (int) Math.round(info.height * scale)));
             if (fill) {
-                width = Math.min(MAX_OUTPUT_DIMENSION, Math.max(1, (int) Math.round(info.width * scale)));
-                height = Math.min(MAX_OUTPUT_DIMENSION, Math.max(1, (int) Math.round(info.height * scale)));
+                width = Math.min(outputLimit, Math.max(1, (int) Math.round(info.width * scale)));
+                height = Math.min(outputLimit, Math.max(1, (int) Math.round(info.height * scale)));
+            }
+            if (ordinaryPreview) {
+                validatePreviewDecodeBudget(sourcePixels, info.depth, info.alphaPresent,
+                        width, height, encodedImage.length);
             }
             bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
             // libavif scales into the requested bitmap dimensions. Decode one frame on one native thread.
@@ -127,6 +163,53 @@ public final class AvifBitmapDecoder {
         } finally {
             for (int i = 0; i < direct.capacity(); i++) direct.put(i, (byte) 0);
             direct.clear();
+        }
+    }
+
+    static int previewOutputLimit(long sourcePixels) {
+        return sourcePixels > AvifBounds.MAX_PIXELS
+                ? LARGE_PREVIEW_OUTPUT_DIMENSION : MAX_OUTPUT_DIMENSION;
+    }
+
+    static void validatePreviewDecodeBudget(long pixels, int depth, boolean alpha,
+            int outputWidth, int outputHeight, int encodedBytes) throws IOException {
+        if (pixels <= AvifBounds.MAX_PIXELS) return;
+        if (depth != 8 && depth != 10 && depth != 12) {
+            throw new IOException("Unsupported AVIF pixel depth");
+        }
+        // Assume 4:4:4 even for subsampled sources. JNI may copy full YUV/alpha
+        // planes before scaling; include both copies, encoded buffers and output.
+        // This is a conservative estimate, not a guarantee about codec scratch memory.
+        int sampleBytes = depth == 8 ? 1 : 2;
+        long estimate = pixels * (alpha ? 4L : 3L) * sampleBytes * 2
+                + (long) outputWidth * outputHeight * 4 + (long) encodedBytes * 2;
+        if (estimate > LARGE_PREVIEW_WORKING_SET_ESTIMATE_LIMIT) {
+            throw new IOException("AVIF preview exceeds the decode memory budget");
+        }
+    }
+
+    private static long largestSourcePixels(List<AvifBounds.Size> sizes) {
+        long pixels = 0;
+        for (AvifBounds.Size size : sizes) pixels = Math.max(pixels, (long) size.width * size.height);
+        return pixels;
+    }
+
+    @FunctionalInterface
+    interface DecodeOperation<T> { T run() throws IOException; }
+
+    static <T> T withDecodePermit(DecodeOperation<T> operation) throws IOException {
+        try {
+            DECODE_PERMIT.acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            InterruptedIOException cancelled = new InterruptedIOException("AVIF decoding was interrupted");
+            cancelled.initCause(e);
+            throw cancelled;
+        }
+        try {
+            return operation.run();
+        } finally {
+            DECODE_PERMIT.release();
         }
     }
 

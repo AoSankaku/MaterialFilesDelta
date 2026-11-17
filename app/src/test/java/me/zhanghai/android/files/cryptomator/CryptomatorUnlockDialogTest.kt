@@ -44,7 +44,7 @@ class CryptomatorUnlockDialogTest {
             assertEquals(InputType.TYPE_TEXT_VARIATION_PASSWORD,
                 input.inputType and InputType.TYPE_MASK_VARIATION)
             assertFalse(input.isSaveEnabled)
-            assertFalse(input.isEnabled) // Folder permission is required before any unlock operation.
+            assertTrue(input.isEnabled) // Supported local roots do not require a SAF tree grant.
             input.setText("temporary-password")
             controller.pause().stop()
             assertEquals("", input.text.toString())

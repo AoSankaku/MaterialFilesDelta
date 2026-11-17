@@ -62,6 +62,8 @@ class FileListViewModel internal constructor(
             completedArchiveStatusRoot?.let { currentPath.belongsToArchive(it) } == true
     private val handledEncodingStates = java.util.WeakHashMap<Path, ArchiveNameEncodingState>()
     private var cancelledEncodingRequest: Pair<Path, Long>? = null
+    // Physical encrypted root only; retain pending navigation through rotation, not on disk.
+    internal var pendingCreatedVault: Path? = null
     internal val archiveDownloadTrail: TrailData?
         get() = trailLiveData.value
 

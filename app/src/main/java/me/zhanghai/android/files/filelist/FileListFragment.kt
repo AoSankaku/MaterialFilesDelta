@@ -212,6 +212,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         RequestPermissionInSettingsContract(android.Manifest.permission.POST_NOTIFICATIONS),
         this::onRequestNotificationPermissionInSettingsResult
     )
+    private val createVaultLauncher = registerForActivityResult(
+        CryptomatorCreateActivity.Contract(), this::onVaultCreated
+    )
 
     private val args by args<Args>()
     private val argsPath by lazy {
@@ -645,6 +648,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             shouldMonitor = { !isShowingRecentFiles }
         )
         (activity as? FileListActivity)?.showRecoveryNotice()
+        showPendingCreatedVault()
     }
 
     private suspend fun onDownloadedArchiveCompleted(source: Path, completed: Path) {
@@ -679,6 +683,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         requireActivity().invalidateOptionsMenu()
 
         if (isFileListInitialized) ensurePermissions()
+        showPendingCreatedVault()
     }
 
     private fun ensurePermissions() {
@@ -2468,7 +2473,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             showToast(R.string.cryptomator_create_unsupported)
             return
         }
-        startActivitySafe(CryptomatorCreateActivity.createIntent(requireContext(), currentPath))
+        createVaultLauncher.launch(CryptomatorCreateActivity.createIntent(requireContext(), currentPath))
     }
 
     override fun encryptFolder(file: FileItem) {
@@ -2478,7 +2483,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             showToast(R.string.cryptomator_create_unsupported)
             return
         }
-        startActivitySafe(CryptomatorCreateActivity.encryptIntent(requireContext(), file.path))
+        createVaultLauncher.launch(CryptomatorCreateActivity.encryptIntent(requireContext(), file.path))
+    }
+
+    internal fun onVaultCreated(path: Path?) {
+        if (path == null) return
+        viewModel.pendingCreatedVault = path
+        showPendingCreatedVault()
+    }
+
+    private fun showPendingCreatedVault() {
+        if (!isAdded || !isResumed || !isFileListInitialized || parentFragmentManager.isStateSaved) return
+        val path = viewModel.pendingCreatedVault ?: return
+        viewModel.pendingCreatedVault = null
+        CryptomatorUnlockDialogFragment.show(this, path)
     }
 
     private fun showCreateDirectoryDialog() {

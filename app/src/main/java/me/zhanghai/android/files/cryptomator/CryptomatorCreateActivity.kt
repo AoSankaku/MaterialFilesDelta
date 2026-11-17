@@ -21,6 +21,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContract
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.Arrays
@@ -31,6 +32,7 @@ import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.provider.common.readAttributes
+import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.provider.linux.syscall.Syscall
 import me.zhanghai.android.files.provider.linux.syscall.SyscallException
@@ -39,8 +41,26 @@ import org.deltavault.core.LocalStore
 
 /** Secure setup screen for creating an empty vault or encrypting a local folder. */
 class CryptomatorCreateActivity : AppActivity() {
+    /** Return to the launching pane instead of starting an unrelated file-list session. */
+    class Contract : ActivityResultContract<Intent, Path?>() {
+        override fun createIntent(context: Context, input: Intent): Intent = input
+
+        override fun parseResult(resultCode: Int, intent: Intent?): Path? {
+            if (resultCode != RESULT_OK) return null
+            return try {
+                intent?.extraPath?.takeIf { it is LinuxPath && it.isAbsolute }
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+    }
+
     companion object {
         private const val EXTRA_CONVERT = "cryptomator.create.convert"
+
+        internal fun notifyCreatedVault(destination: Path) {
+            FileChangeNotifications.changed(destination)
+        }
 
         @JvmStatic
         fun createIntent(context: Context, parent: Path): Intent =
@@ -312,6 +332,8 @@ class CryptomatorCreateActivity : AppActivity() {
                 } else {
                     runCreation(targetPath, name!!, password, control)
                 }
+                val destination = parent.resolve(result.targetName)
+                notifyCreatedVault(destination)
                 main.post {
                     if (isDestroyed) {
                         operation = null
@@ -319,7 +341,6 @@ class CryptomatorCreateActivity : AppActivity() {
                     }
                     setBusy(false)
                     operation = null
-                    val destination = parent.resolve(result.targetName)
                     val message = if (result.plaintextBackupName == null) {
                         getString(R.string.cryptomator_operation_success_create)
                     } else {
@@ -327,8 +348,7 @@ class CryptomatorCreateActivity : AppActivity() {
                     }
                     Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
                     if (resumed && !isFinishing) {
-                        CryptomatorVault.open(this, destination)
-                        finish()
+                        finishWithCreatedVault(destination)
                     } else {
                         statusView?.text = message
                     }
@@ -451,6 +471,11 @@ class CryptomatorCreateActivity : AppActivity() {
 
     private fun finishWithMessage(resource: Int) {
         Toast.makeText(this, resource, Toast.LENGTH_LONG).show()
+        finish()
+    }
+
+    internal fun finishWithCreatedVault(destination: Path) {
+        setResult(RESULT_OK, Intent().apply { extraPath = destination })
         finish()
     }
 

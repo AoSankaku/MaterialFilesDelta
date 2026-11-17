@@ -915,9 +915,14 @@
     <string name="cryptomator_auto_lock_title">Vault auto-lock</string>
     <string name="cryptomator_auto_lock_immediately">Immediately</string>
     <string name="cryptomator_auto_lock_seconds">%1$d seconds</string>
-    <string name="cryptomator_auto_lock_summary">%1$s after leaving the app. Changes apply the next time a vault is unlocked.</string>
+    <string name="cryptomator_auto_lock_summary">%1$s after leaving the app. Locking waits for file operations to finish. Changes apply the next time a vault is unlocked.</string>
     <string name="cryptomator_auto_lock_save_failed">Could not save the auto-lock setting.</string>
     <string name="cryptomator_lock">Lock vaults</string>
+    <string name="cryptomator_sessions_notification_channel">Unlocked vaults</string>
+    <string name="cryptomator_sessions_notification_channel_description">Shows when a Cryptomator vault is unlocked and provides a lock action.</string>
+    <string name="cryptomator_sessions_notification_title">Cryptomator vault unlocked</string>
+    <string name="cryptomator_sessions_notification_text">Vault contents are available. Tap Lock vaults when finished.</string>
+    <string name="cryptomator_sessions_notification_waiting">Waiting for the current file operation to finish before locking.</string>
     <string name="cryptomator_operation_unsupported">This operation is unavailable inside a vault.</string>
     <string name="cryptomator_preview_failed">Could not preview this file. Supported formats include UTF-8 text (1 MiB), images (16 MiB) and PDF (256 MiB).</string>
     <string name="cryptomator_conflict_title">File conflict in vault</string>

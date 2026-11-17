@@ -26,6 +26,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 
 /** Process-memory owner for unlocked vaults that must survive in-app Activity transitions. */
@@ -42,7 +43,8 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     public static synchronized void initialize(Application application) {
         if (instance != null) return;
         CryptomatorSessions sessions = new CryptomatorSessions(
-                new Handler(Looper.getMainLooper()), SystemClock::elapsedRealtime);
+                new Handler(Looper.getMainLooper()), SystemClock::elapsedRealtime,
+                () -> CryptomatorSessionService.update(application));
         application.registerActivityLifecycleCallbacks(sessions);
         instance = sessions;
     }
@@ -58,16 +60,24 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
     private final Handler handler;
     private final LongSupplier elapsedClock;
+    private final Runnable stateChanged;
     private final Map<String, Entry> entries = new HashMap<>();
+    private final Map<Entry, Boolean> pendingLocks = new IdentityHashMap<>();
     private final Set<Activity> startedActivities = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Runnable> lockListeners = new java.util.HashSet<>();
     private final Runnable confirmBackground = this::confirmBackground;
     private boolean foreground;
     private long pendingBackgroundAt = NO_BACKGROUND;
+    private int fileOperationCount;
 
     CryptomatorSessions(Handler handler, LongSupplier elapsedClock) {
+        this(handler, elapsedClock, () -> { });
+    }
+
+    CryptomatorSessions(Handler handler, LongSupplier elapsedClock, Runnable stateChanged) {
         this.handler = handler;
         this.elapsedClock = elapsedClock;
+        this.stateChanged = stateChanged;
     }
 
     @Override public void onActivityStarted(Activity activity) {
@@ -120,7 +130,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
             // If that callback is stalled, only a bounded internal transition remains eligible.
             long pendingLimit = delay == 0 ? MAX_UNCONFIRMED_TRANSITION_MILLIS : delay;
             if (now >= pendingBackgroundAt && now - pendingBackgroundAt >= pendingLimit) {
-                revoke(entry, true);
+                requestLock(entry, true);
             }
         }
     }
@@ -176,14 +186,16 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     Entry create(Path root, VaultSession session, LocalStore store, int timeoutSeconds, Listener listener) {
         if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
         String key = key(root);
+        Entry entry;
         synchronized (entries) {
             if (entries.containsKey(key)) return null;
-            Entry entry = new Entry(key, session, store, timeoutSeconds, handler, elapsedClock,
-                    revoked -> revoke(revoked, true));
+            entry = new Entry(key, session, store, timeoutSeconds, handler, elapsedClock,
+                    revoked -> requestLock(revoked, true));
             entry.attach(listener);
             entries.put(key, entry);
-            return entry;
         }
+        stateChanged.run();
+        return entry.revoked ? null : entry;
     }
 
     @MainThread
@@ -201,6 +213,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         synchronized (entries) {
             if (entries.get(entry.key) != entry || entry.revoked) return;
             entries.remove(entry.key);
+            pendingLocks.remove(entry);
             listener = notifyListener ? entry.listener() : null;
             entry.markRevoked();
         }
@@ -209,6 +222,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         VaultFileItemParceler.INSTANCE.clearLocked();
         if (listener != null) listener.onSessionRevoked(entry);
         for (Runnable callback : new ArrayList<>(lockListeners)) callback.run();
+        stateChanged.run();
     }
 
     @MainThread
@@ -218,7 +232,65 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
     @MainThread
     public void lockAll() {
-        revokeAll(true);
+        for (Entry entry : snapshot()) requestLock(entry, true);
+    }
+
+    @MainThread
+    private void requestLock(Entry entry, boolean notifyListener) {
+        if (entry.revoked) return;
+        if (fileOperationCount == 0) {
+            revoke(entry, notifyListener);
+            return;
+        }
+        // A timeout or notification action must not close streams underneath a file operation.
+        // Keep the request even if an Activity returns before that operation has finished.
+        boolean alreadyPending = pendingLocks.containsKey(entry);
+        pendingLocks.put(entry, notifyListener || Boolean.TRUE.equals(pendingLocks.get(entry)));
+        entry.autoLock.cancel();
+        if (!alreadyPending) stateChanged.run();
+    }
+
+    /** Includes queued jobs, and remains held until a canceled worker has actually returned. */
+    @MainThread
+    public FileOperation beginFileOperation() {
+        hasUnlockedSessions();
+        ++fileOperationCount;
+        return new FileOperation();
+    }
+
+    public final class FileOperation implements AutoCloseable {
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        private FileOperation() { }
+
+        @Override public void close() {
+            if (!closed.compareAndSet(false, true)) return;
+            if (Looper.myLooper() == handler.getLooper()) finishFileOperation();
+            else handler.post(CryptomatorSessions.this::finishFileOperation);
+        }
+    }
+
+    @MainThread
+    private void finishFileOperation() {
+        if (--fileOperationCount != 0) return;
+        // Closing a worker may race a due timer on the main loop. Enforce elapsed time first.
+        hasUnlockedSessions();
+        for (Map.Entry<Entry, Boolean> lock : new IdentityHashMap<>(pendingLocks).entrySet()) {
+            revoke(lock.getKey(), lock.getValue());
+        }
+    }
+
+    /** Raw state for the foreground service; does not recursively run timeout callbacks. */
+    @MainThread
+    public int getUnlockedSessionCount() {
+        synchronized (entries) {
+            return entries.size();
+        }
+    }
+
+    @MainThread
+    public boolean isLockPending() {
+        return !pendingLocks.isEmpty();
     }
 
     @MainThread

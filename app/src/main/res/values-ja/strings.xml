@@ -750,9 +750,14 @@
     <string name="cryptomator_auto_lock_title">保管庫の自動ロック</string>
     <string name="cryptomator_auto_lock_immediately">すぐに</string>
     <string name="cryptomator_auto_lock_seconds">%1$d秒後</string>
-    <string name="cryptomator_auto_lock_summary">アプリを離れた後のロック：%1$s。変更は次の解除から適用されます。</string>
+    <string name="cryptomator_auto_lock_summary">アプリを離れた後のロック：%1$s。ファイル操作中は完了まで待機します。変更は次の解除から適用されます。</string>
     <string name="cryptomator_auto_lock_save_failed">自動ロック設定を保存できません。</string>
     <string name="cryptomator_lock">保管庫をロック</string>
+    <string name="cryptomator_sessions_notification_channel">解除中の保管庫</string>
+    <string name="cryptomator_sessions_notification_channel_description">Cryptomator保管庫の解除中に通知し、ロック操作を表示します。</string>
+    <string name="cryptomator_sessions_notification_title">Cryptomator保管庫を解除中</string>
+    <string name="cryptomator_sessions_notification_text">保管庫を閲覧できます。終了したら「保管庫をロック」を押してください。</string>
+    <string name="cryptomator_sessions_notification_waiting">ファイル操作の完了後に保管庫をロックします。</string>
     <string name="cryptomator_operation_unsupported">保管庫内ではこの操作を利用できません。</string>
     <string name="cryptomator_preview_failed">このファイルを表示できません。UTF-8テキスト（1 MiB）、画像（16 MiB）、PDF（256 MiB）などに対応しています。</string>
     <string name="cryptomator_conflict_title">保管庫内のファイルの競合</string>

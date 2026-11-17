@@ -152,7 +152,10 @@ class FileJobProgressTest {
             isAccessible = true
         }
         @Suppress("UNCHECKED_CAST")
-        return (pendingJobsField.get(null) as List<FileJob>).map { it.id }
+        return (pendingJobsField.get(null) as List<*>).map {
+            val jobField = it!!.javaClass.getDeclaredField("job").apply { isAccessible = true }
+            (jobField.get(it) as FileJob).id
+        }
     }
 
     private fun snapshot(

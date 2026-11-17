@@ -75,6 +75,15 @@
         <activity
             android:name=".cryptomator.CryptomatorCreateActivity"
             android:exported="false" />
+        <service
+            android:name=".cryptomator.CryptomatorSessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="This file manager keeps an unlocked Cryptomator vault available across in-app screens and provides an immediate lock action while it remains unlocked." />
+        </service>
         <activity
             android:name=".viewer.video.VideoPreviewActivity"
             android:exported="false" />
@@ -510,6 +519,10 @@
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <receiver android:name="me.zhanghai.android.files.filejob.FileJobReceiver" />
+
+        <receiver
+            android:name=".cryptomator.CryptomatorLockReceiver"
+            android:exported="false" />
 
         <receiver android:name="me.zhanghai.android.files.ftpserver.FtpServerReceiver" />
 

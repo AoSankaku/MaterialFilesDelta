@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.filejob
 
 import android.app.Service
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -23,6 +24,7 @@ import me.zhanghai.android.files.util.removeFirst
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import me.zhanghai.android.files.compat.removeFirstCompat
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 
 class FileJobService : Service() {
     private lateinit var wakeWifiLock: WakeWifiLock
@@ -50,32 +52,53 @@ class FileJobService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        CryptomatorSessions.forApplication(application).lockAll()
+        super.onTaskRemoved(rootIntent)
+    }
+
     private val jobCount: Int
         get() = synchronized(runningJobs) { runningJobs.size }
 
-    private fun startJob(job: FileJob) {
+    private fun startJob(request: JobRequest) {
+        val job = request.job
         // Synchronize on runningJobs to prevent a job from removing itself before being added.
         synchronized(runningJobs) {
-            val future = try {
-                executorService.submit {
-                    job.runOn(this)
-                    synchronized(runningJobs) {
-                        runningJobs.remove(job)
-                        updateWakeWifiLockLocked()
+            val future = FileJobTask(
+                { job.runOn(this) },
+                {
+                    try {
+                        synchronized(runningJobs) {
+                            runningJobs.remove(job)
+                            updateWakeWifiLockLocked()
+                        }
+                    } finally {
+                        request.operation.close()
                     }
                 }
+            )
+            runningJobs[job] = future
+            try {
+                // Do not submit I/O until acquiring its wake locks has succeeded. The caller's
+                // failure cleanup must never release a guard already owned by a running worker.
+                updateWakeWifiLockLocked()
+                executorService.execute(future)
             } catch (e: RuntimeException) {
-                job.removeMoveProgress()
+                runningJobs.remove(job)
+                try {
+                    updateWakeWifiLockLocked()
+                } finally {
+                    request.operation.close()
+                    job.removeMoveProgress()
+                }
                 throw e
             }
-            runningJobs[job] = future
-            updateWakeWifiLockLocked()
         }
     }
 
     private fun cancelJob(id: Int) {
         synchronized(runningJobs) {
-            runningJobs.removeFirst { it.key.id == id }?.let { (job, future) ->
+            runningJobs.entries.firstOrNull { it.key.id == id }?.let { (job, future) ->
                 job.removeMoveProgress()
                 future.cancel(true)
             }
@@ -89,14 +112,14 @@ class FileJobService : Service() {
         instance = null
 
         synchronized(runningJobs) {
-            while (runningJobs.isNotEmpty()) {
-                runningJobs.removeFirst().let { (job, future) ->
-                    job.removeMoveProgress()
-                    future.cancel(true)
-                }
+            for ((job, future) in runningJobs) {
+                job.removeMoveProgress()
+                future.cancel(true)
             }
             updateWakeWifiLockLocked()
         }
+        // Allow canceled queued tasks to run their finally blocks and release their guards.
+        executorService.shutdown()
     }
 
     // Synchronize on runningJobs to avoid the potential race condition that the lock is
@@ -108,7 +131,12 @@ class FileJobService : Service() {
     companion object {
         private var instance: FileJobService? = null
 
-        private val pendingJobs = mutableListOf<FileJob>()
+        private class JobRequest(
+            val job: FileJob,
+            val operation: CryptomatorSessions.FileOperation
+        )
+
+        private val pendingJobs = mutableListOf<JobRequest>()
 
         val runningJobCount: Int
             @MainThread
@@ -117,7 +145,7 @@ class FileJobService : Service() {
         /** Encoding changes must not invalidate a background operation's already-scanned names. */
         @MainThread
         internal fun hasArchiveReadJob(root: Path): Boolean {
-            if (pendingJobs.any { it.readsArchive(root) }) return true
+            if (pendingJobs.any { it.job.readsArchive(root) }) return true
             val service = instance ?: return false
             return synchronized(service.runningJobs) {
                 service.runningJobs.keys.any { it.readsArchive(root) }
@@ -126,19 +154,22 @@ class FileJobService : Service() {
 
         @MainThread
         private fun startJob(job: FileJob, context: Context) {
-            if (job is MoveFileJob) {
-                FileJobProgress.register(job.createInitialProgressSnapshot(context))
-            }
+            val owner = CryptomatorSessions.forApplication(context.applicationContext as Application)
+            val request = JobRequest(job, owner.beginFileOperation())
             try {
+                if (job is MoveFileJob) {
+                    FileJobProgress.register(job.createInitialProgressSnapshot(context))
+                }
                 val instance = instance
                 if (instance != null) {
-                    instance.startJob(job)
+                    instance.startJob(request)
                 } else {
-                    pendingJobs.add(job)
+                    pendingJobs.add(request)
                     context.startService(Intent(context, FileJobService::class.java))
                 }
             } catch (e: RuntimeException) {
-                pendingJobs.remove(job)
+                pendingJobs.remove(request)
+                request.operation.close()
                 job.removeMoveProgress()
                 throw e
             }
@@ -255,7 +286,10 @@ class FileJobService : Service() {
 
         @MainThread
         fun cancelJob(id: Int) {
-            pendingJobs.removeFirst { it.id == id }?.removeMoveProgress()
+            pendingJobs.removeFirst { it.job.id == id }?.let {
+                it.job.removeMoveProgress()
+                it.operation.close()
+            }
             instance?.cancelJob(id)
         }
     }

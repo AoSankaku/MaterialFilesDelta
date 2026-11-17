@@ -192,6 +192,32 @@ class CryptomatorFileSystemTest {
     }
 
     @Test
+    fun requestedLockWaitsForEncryptedCopyToPublishBeforeUnmounting() {
+        val fixture = Fixture()
+        try {
+            val root = fixture.mount()
+            val destination = root.resolve("completed-before-lock.bin")
+            val input = PatternInputStream(2L * 1024 * 1024, 7)
+            val operation = fixture.sessions.beginFileOperation()
+            try {
+                CryptomatorFileSystemProvider.copyFrom(destination, input, input.length, false, 0, {
+                    fixture.sessions.lockAll()
+                    assertFalse(destination.isLockedCryptomatorPath)
+                })
+                assertTrue(fixture.sessions.isLockPending)
+                assertEquals(input.length, input.position)
+                assertPattern(destination, input.length, 7)
+            } finally {
+                operation.close()
+            }
+            assertTrue(destination.isLockedCryptomatorPath)
+            assertFalse(fixture.sessions.hasUnlockedSessions())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun lockingVaultClosesCopySourceAndStopsTransfer() {
         val fixture = Fixture()
         try {
@@ -463,7 +489,7 @@ class CryptomatorFileSystemTest {
         private val store = LocalStore(backing.view())
         private val password = "mount integration test passphrase".toCharArray()
         private val session: VaultSession = VaultCreator.create(store, password)
-        private val sessions = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
+        val sessions = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
         lateinit var entry: CryptomatorSessions.Entry
             private set
         private var mountedPath: Path? = null

@@ -29,6 +29,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.doReturn
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -60,6 +61,51 @@ class BatchRenameDialogFragmentTest {
         Class.forName("me.zhanghai.android.files.app.AppProviderKt")
             .getDeclaredField("application").apply { isAccessible = true }
             .set(null, application)
+    }
+
+    @Test
+    fun mixedFilesAndFoldersKeepSelectionOrderForPreviewAndApply() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val parent = RenameHostFragment()
+            controller.get().supportFragmentManager.beginTransaction()
+                .add(parent, "rename-host").commitNow()
+            val files = fileItemSetOf(file("zeta.txt"), file("middle.folder", true), file("alpha.txt"))
+            val dialog = showDialog(parent, files)
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            await(dialog) { isApplyEnabled(dialog) }
+            assertEquals(listOf("zeta.txt", "middle.folder", "alpha.txt"), originalNames(dialog))
+            assertEquals(listOf("File_001.txt", "File_002", "File_003.txt"), previewNames(dialog))
+            (dialog.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(listOf("zeta.txt", "middle.folder", "alpha.txt"), parent.renamed?.first?.map { it.name })
+            assertEquals(listOf("File_001.txt", "File_002", "File_003.txt"), parent.renamed?.second)
+        }
+    }
+
+    @Test
+    fun manuallyReorderingAFolderAcrossAFileSurvivesRotationAndApply() {
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            var parent = RenameHostFragment()
+            controller.get().supportFragmentManager.beginTransaction()
+                .add(parent, "rename-host").commitNow()
+            var dialog = showDialog(parent,
+                fileItemSetOf(file("zeta.txt"), file("middle.folder", true), file("alpha.txt")))
+            dialog.requireDialog().findViewById<View>(R.id.templateModeRadio).performClick()
+            await(dialog) { isApplyEnabled(dialog) }
+            originalNames(dialog)
+            val recycler = dialog.requireDialog().findViewById<RecyclerView>(R.id.previewList)
+            recycler.findViewHolderForAdapterPosition(1)!!.itemView
+                .findViewById<View>(R.id.moveUpButton).performClick()
+            await(dialog) { isApplyEnabled(dialog) && originalNames(dialog).first() == "middle.folder" }
+            controller.recreate()
+            parent = controller.get().supportFragmentManager.findFragmentByTag("rename-host") as RenameHostFragment
+            dialog = parent.childFragmentManager.findFragmentByTag(DIALOG_TAG) as BatchRenameDialogFragment
+            await(dialog) { isApplyEnabled(dialog) }
+            assertEquals(listOf("middle.folder", "zeta.txt", "alpha.txt"), originalNames(dialog))
+            assertEquals(listOf("File_001", "File_002.txt", "File_003.txt"), previewNames(dialog))
+            (dialog.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            assertEquals(listOf("middle.folder", "zeta.txt", "alpha.txt"), parent.renamed?.first?.map { it.name })
+            assertEquals(listOf("File_001", "File_002.txt", "File_003.txt"), parent.renamed?.second)
+        }
     }
 
     @Test
@@ -331,11 +377,13 @@ class BatchRenameDialogFragmentTest {
     private fun isApplyEnabled(dialog: BatchRenameDialogFragment): Boolean =
         (dialog.requireDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled
 
-    private fun file(name: String) = FileItem(
+    private fun file(name: String, isDirectory: Boolean = false) = FileItem(
         LinuxFileSystemProvider.getPath(URI.create("file:///tmp/$name")),
         Collator.getInstance().getCollationKeyForFileName(name),
-        mock(java8.nio.file.attribute.BasicFileAttributes::class.java),
-        null, null, false, MimeType.TEXT_PLAIN
+        mock(java8.nio.file.attribute.BasicFileAttributes::class.java).apply {
+            doReturn(isDirectory).`when`(this).isDirectory
+        },
+        null, null, false, if (isDirectory) MimeType.DIRECTORY else MimeType.TEXT_PLAIN
     )
 
     companion object {

@@ -9,6 +9,7 @@ import android.text.InputType
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
@@ -27,6 +28,9 @@ import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
 import me.zhanghai.android.files.util.putArgs
 import org.deltavault.core.VaultSession
+import org.deltavault.core.RemoteStore
+import java.io.IOException
+import java.nio.ByteBuffer
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
@@ -41,6 +45,8 @@ class CryptomatorFileDialogFragment : DialogFragment() {
     private var textFile: VaultSession.ReadFile? = null
     private var loadJob: Job? = null
     private val lockListener = Runnable {
+        if (!args.path.isLockedCryptomatorPath) return@Runnable
+        loadJob?.cancel()
         editor?.text?.clear()
         textFile?.close()
         preview?.close()
@@ -74,26 +80,41 @@ class CryptomatorFileDialogFragment : DialogFragment() {
             var opened: AutoCloseable? = null
             try {
                 val extension = args.path.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                val solid = args.path.isSolidExplorerPath
                 val image = extension in setOf("jpg", "jpeg", "png", "webp", "avif", "gif")
                 val pdf = extension == "pdf"
-                if (!image && !pdf && extension !in setOf("txt", "md", "csv", "json", "xml", "log", "yaml", "yml")) {
+                val text = extension in setOf("txt", "md", "csv", "tsv", "json", "xml", "log", "ini", "yaml", "yml", "html", "css", "js")
+                if (!image && !pdf && !text) {
                     throw java.io.IOException("Unsupported preview")
                 }
                 withContext(Dispatchers.IO) {
-                    opened = if (pdf) CryptomatorFileSystemProvider.openVaultStream(args.path)
-                    else CryptomatorFileSystemProvider.readVaultFile(args.path)
+                    opened = when {
+                        solid && (image || pdf) -> CryptomatorFileSystemProvider.openMountedReader(args.path)
+                        solid -> SolidText.read(args.path)
+                        pdf -> CryptomatorFileSystemProvider.openVaultStream(args.path)
+                        else -> CryptomatorFileSystemProvider.readVaultFile(args.path)
+                    }
                 }
                 if (!isResumed || args.path.isLockedCryptomatorPath) return@launch
                 container.removeAllViews()
                 if (pdf || image) {
                     val views = SecureViews(requireActivity())
                     val failure = Runnable { dismissAllowingStateLoss() }
-                    preview = if (pdf) DocumentPreview(requireActivity(), views,
+                    preview = if (solid) DocumentPreview(requireActivity(), views,
+                        opened as RemoteStore.Reader, args.path.name, failure)
+                    else if (pdf) DocumentPreview(requireActivity(), views,
                         opened as org.deltavault.core.VaultStream, args.path.name, failure)
                     else DocumentPreview(requireActivity(), views,
                         opened as VaultSession.ReadFile, args.path.name, failure)
                     container.addView(preview!!.view)
                     dialog?.window?.setLayout(-1, -1)
+                } else if (solid) {
+                    val views = SecureViews(requireActivity())
+                    (opened as SolidText).use { content ->
+                        container.addView(ScrollView(requireContext()).apply {
+                            addView(views.text(content.text.toString(), 16, views.INK))
+                        })
+                    }
                 } else {
                     val file = opened as VaultSession.ReadFile
                     if (file.bytes.size > 1024 * 1024) throw java.io.IOException("Text exceeds size limit")
@@ -110,18 +131,48 @@ class CryptomatorFileDialogFragment : DialogFragment() {
                     }
                     if (decoded.hasArray()) decoded.array().fill('\u0000')
                     container.addView(editor)
-                    container.addView(views.button(getString(R.string.save)) { saveText() })
+                    if (args.path.fileSystem.isReadOnly) editor?.isEnabled = false
+                    else container.addView(views.button(getString(R.string.save)) { saveText() })
                     textFile = file
                 }
                 opened = null // The viewer/textFile now owns and wipes these resources.
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (_: Exception) {
-                if (isAdded) {
+                if (isAdded && !args.path.isLockedCryptomatorPath) {
                     container.removeAllViews()
                     container.addView(SecureViews(requireActivity()).text(
                         getString(R.string.cryptomator_preview_failed), 16, SecureViews(requireActivity()).MUTED))
                 }
             } finally {
                 opened?.close()
+            }
+        }
+    }
+
+    private class SolidText(val text: CharBuffer) : AutoCloseable {
+        override fun close() {
+            if (text.hasArray()) text.array().fill('\u0000')
+        }
+
+        companion object {
+            fun read(path: Path): SolidText = CryptomatorFileSystemProvider.openMountedReader(path).use { reader ->
+                val size = reader.size()
+                if (size < 0 || size > 1024 * 1024) throw IOException("Text exceeds preview size limit")
+                val bytes = ByteArray(size.toInt())
+                try {
+                    var offset = 0
+                    while (offset < bytes.size) {
+                        val count = minOf(bytes.size - offset, RemoteStore.MAX_RANGE_BYTES)
+                        reader.readFully(offset.toLong(), bytes, offset, count)
+                        offset += count
+                    }
+                    SolidText(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).apply {
+                        if (hasRemaining() && get(0) == '\uFEFF') position(1)
+                    })
+                } finally {
+                    bytes.fill(0)
+                }
             }
         }
     }

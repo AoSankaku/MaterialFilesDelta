@@ -84,8 +84,9 @@ class VaultCreationPaneTest {
             FileListFragment::class.java.getDeclaredField("isFileListInitialized")
                 .apply { isAccessible = true }.setBoolean(fragment, true)
             fragment.onVaultCreated(Paths.get("/storage/emulated/0/Documents/NewVault"))
-            host.supportFragmentManager.executePendingTransactions()
-            val shown = host.supportFragmentManager.findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY)
+            val paneManager = fragment.childFragmentManager
+            paneManager.executePendingTransactions()
+            val shown = paneManager.findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY)
             assertTrue("The result must resume the existing pane's unlock flow", shown is CryptomatorUnlockDialogFragment)
             val panes = FileListActivity::class.java.getDeclaredField("panes")
                 .apply { isAccessible = true }.get(host) as FilePaneNavigation
@@ -96,8 +97,8 @@ class VaultCreationPaneTest {
             assertNull(model.pendingCreatedVault)
             FileListFragment::class.java.getDeclaredMethod("showPendingCreatedVault")
                 .apply { isAccessible = true }.invoke(fragment)
-            host.supportFragmentManager.executePendingTransactions()
-            assertSame(shown, host.supportFragmentManager.findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY))
+            paneManager.executePendingTransactions()
+            assertSame(shown, paneManager.findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY))
             assertNull(shadowOf(host).nextStartedActivity)
         }
     }

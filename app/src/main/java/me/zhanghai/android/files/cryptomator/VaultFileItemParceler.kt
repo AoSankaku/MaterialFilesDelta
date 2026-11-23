@@ -28,7 +28,7 @@ object VaultFileItemParceler : Parceler<FileItem> {
         }
         val token = UUID.randomUUID().toString()
         items[token] = this
-        val root = path.cryptomatorVaultRoot
+        val root = path.physicalVaultLocation
         parcel.writeString(token)
         parcel.writeParcelable(copy(path = root,
             nameCollationKey = Collator.getInstance().getCollationKeyForFileName(root.name)), flags)

@@ -7,12 +7,13 @@ import android.app.Activity;
 import android.app.Application;
 import android.os.Handler;
 import android.os.Looper;
+import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder;
+import org.deltavault.core.RemoteStore;
 import android.os.SystemClock;
 import android.os.Bundle;
 
 import androidx.annotation.MainThread;
 
-import org.deltavault.core.LocalStore;
 import org.deltavault.core.VaultSession;
 
 import java8.nio.file.Path;
@@ -183,13 +184,25 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     }
 
     @MainThread
-    Entry create(Path root, VaultSession session, LocalStore store, int timeoutSeconds, Listener listener) {
+    Entry create(Path root, VaultSession session, RemoteStore store, int timeoutSeconds, Listener listener) {
+        return create(root, session, store, null, timeoutSeconds, listener);
+    }
+
+    @MainThread
+    Entry createSolid(Path root, SolidExplorerFolder folder, int timeoutSeconds) {
+        return create(root, null, null, folder, timeoutSeconds, null);
+    }
+
+    private Entry create(Path root, VaultSession session, RemoteStore store,
+                         SolidExplorerFolder folder, int timeoutSeconds, Listener listener) {
         if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
+        Entry parent = CryptomatorFileSystemKt.mountedVaultEntry(root);
+        if (CryptomatorFileSystemKt.isCryptomatorPath(root) && (parent == null || parent.revoked)) return null;
         String key = key(root);
         Entry entry;
         synchronized (entries) {
             if (entries.containsKey(key)) return null;
-            entry = new Entry(key, session, store, timeoutSeconds, handler, elapsedClock,
+            entry = new Entry(key, session, store, folder, parent, timeoutSeconds, handler, elapsedClock,
                     revoked -> requestLock(revoked, true));
             entry.attach(listener);
             entries.put(key, entry);
@@ -216,6 +229,9 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
             pendingLocks.remove(entry);
             listener = notifyListener ? entry.listener() : null;
             entry.markRevoked();
+        }
+        for (Entry child : snapshot()) {
+            if (child.parent == entry) revoke(child, notifyListener);
         }
         entry.closeResources();
         CryptomatorFileSystemProvider.INSTANCE.unmount(entry);
@@ -351,7 +367,9 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     public static final class Entry {
         final String key;
         final VaultSession session;
-        final LocalStore store;
+        final RemoteStore store;
+        final SolidExplorerFolder solidFolder;
+        final Entry parent;
         final int timeoutSeconds;
         final BackgroundAutoLock autoLock;
         private WeakReference<Listener> listener = new WeakReference<>(null);
@@ -360,11 +378,14 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         volatile boolean revoked;
         private final Runnable onTimeout;
 
-        Entry(String key, VaultSession session, LocalStore store, int timeoutSeconds,
+        Entry(String key, VaultSession session, RemoteStore store, SolidExplorerFolder solidFolder, Entry parent,
+              int timeoutSeconds,
               Handler handler, LongSupplier elapsedClock, java.util.function.Consumer<Entry> timeout) {
             this.key = key;
             this.session = session;
             this.store = store;
+            this.solidFolder = solidFolder;
+            this.parent = parent;
             this.timeoutSeconds = timeoutSeconds;
             onTimeout = () -> timeout.accept(this);
             autoLock = new BackgroundAutoLock(handler, elapsedClock, onTimeout);
@@ -409,8 +430,9 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         }
 
         void closeResources() {
-            try { store.close(); } catch (RuntimeException | LinkageError | OutOfMemoryError ignored) { }
-            try { session.close(); } catch (RuntimeException | LinkageError | OutOfMemoryError ignored) { }
+            try { if (solidFolder != null) solidFolder.close(); } catch (RuntimeException | LinkageError | OutOfMemoryError ignored) { }
+            try { if (store != null) store.close(); } catch (RuntimeException | LinkageError | OutOfMemoryError ignored) { }
+            try { if (session != null) session.close(); } catch (RuntimeException | LinkageError | OutOfMemoryError ignored) { }
         }
     }
 }

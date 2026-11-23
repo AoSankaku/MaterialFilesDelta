@@ -19,9 +19,11 @@ public final class SecureVideoSource implements AutoCloseable {
     }
 
     public static SecureVideoSource open(Context context, Path path) throws IOException {
-        VaultStream stream = CryptomatorFileSystemProvider.INSTANCE.openVaultStream(path);
-        return new SecureVideoSource(context, stream);
+        return new SecureVideoSource(new PreviewSource(context,
+                CryptomatorFileSystemProvider.INSTANCE.openMountedReader(path), MAX_VIDEO_BYTES, "Video"));
     }
+
+    private SecureVideoSource(PreviewSource source) { this.source = source; }
 
     public ParcelFileDescriptor getDescriptor() { return source.descriptor(); }
 

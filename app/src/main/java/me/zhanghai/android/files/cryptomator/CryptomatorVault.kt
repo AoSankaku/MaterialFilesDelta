@@ -18,8 +18,6 @@ import java.io.IOException
 object CryptomatorVault {
     private val markers = listOf("vault.cryptomator", "masterkey.cryptomator")
 
-    internal fun hasVaultFiles(fileNames: Set<String>): Boolean = fileNames.containsAll(markers)
-
     fun isVaultRoot(path: Path): Boolean = isVaultRootWithAttributes(path, null)
 
     internal fun isVaultRoot(path: Path, attributes: BasicFileAttributes): Boolean =
@@ -28,7 +26,7 @@ object CryptomatorVault {
     private fun isVaultRootWithAttributes(
         path: Path, knownAttributes: BasicFileAttributes?
     ): Boolean {
-        if (path.isCryptomatorPath) return false
+        if (path.isCryptomatorPath && !path.isSolidExplorerPath) return false
         try {
             val attributes = knownAttributes ?: path.readAttributes(
                 BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
@@ -38,15 +36,14 @@ object CryptomatorVault {
                 return target != path && isVaultRoot(target)
             }
             if (!attributes.isDirectory) return false
-            return markers.any { name ->
-                try {
-                    path.resolve(name).readAttributes(
-                        BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
-                    ).isRegularFile
-                } catch (_: IOException) {
-                    false
-                }
+            fun hasMarker(name: String): Boolean = try {
+                path.resolve(name).readAttributes(
+                    BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+                ).isRegularFile
+            } catch (_: IOException) {
+                false
             }
+            return if (path.isSolidExplorerPath) markers.all(::hasMarker) else markers.any(::hasMarker)
         } catch (_: IOException) {
             return false
         } catch (_: UnsupportedOperationException) {

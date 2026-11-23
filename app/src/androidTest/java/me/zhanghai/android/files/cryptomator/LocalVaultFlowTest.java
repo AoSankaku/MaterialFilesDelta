@@ -12,6 +12,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -122,9 +123,11 @@ public final class LocalVaultFlowTest extends InstrumentationTestCase {
         long deadline = SystemClock.elapsedRealtime() + 15_000;
         while (result.get() == null && SystemClock.elapsedRealtime() < deadline) {
             getInstrumentation().runOnMainSync(() -> {
-                androidx.fragment.app.Fragment fragment = activity.getSupportFragmentManager()
-                        .findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY);
-                if (fragment instanceof DialogFragment) {
+                for (Fragment pane : activity.getSupportFragmentManager().getFragments()) {
+                    if (!pane.isAdded()) continue;
+                    Fragment fragment = pane.getChildFragmentManager()
+                            .findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY);
+                    if (!(fragment instanceof DialogFragment)) continue;
                     android.app.Dialog dialog = ((DialogFragment) fragment).getDialog();
                     if (dialog instanceof AlertDialog && dialog.isShowing()) result.set((AlertDialog) dialog);
                 }

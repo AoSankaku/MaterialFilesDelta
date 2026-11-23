@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="solid_explorer_export_progress">復号したファイルをコピーしています…</string>
+    <string name="solid_explorer_export_action">復号してコピー</string>
+    <string name="solid_explorer_export_count">%1$d 件を復号してコピー</string>
+    <string name="solid_explorer_export_message">このフォルダーに復号したコピーを保存しますか？ コピーはパスワードなしで読めます。</string>
+    <string name="solid_explorer_export_location">この端末内の通常のフォルダーを選んでください。</string>
+    <string name="solid_explorer_conflict_keep_both">同じ名前のファイルがあります。両方を保存するには新しい名前を入力してください。</string>
     <string name="solid_explorer_unlock_title">Solid Explorer フォルダーのロック解除</string>
     <string name="solid_explorer_password">パスワード</string>
     <string name="solid_explorer_password_required">フォルダーのパスワードを入力してください。</string>

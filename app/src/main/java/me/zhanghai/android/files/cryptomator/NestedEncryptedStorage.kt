@@ -18,13 +18,24 @@ import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
 internal fun cryptomatorFolderStorage(root: CryptomatorPath): LocalStore.DocumentTree {
     val fileSystem = root.fileSystem
     fileSystem.ensureOpen(root)
-    val rootNode = fileSystem.resolveNode(root.toAbsolutePath().normalize())
+    val mountedNode = fileSystem.resolveNode(root.toAbsolutePath().normalize())
+    val rootNode = mountedNode?.let {
+        it.cryptomator ?: throw IOException("The directory is not backed by Cryptomator")
+    }
     if (rootNode != null && !rootNode.directory) throw IOException("The selected Cryptomator entry is not a folder")
     val directoryId = if (rootNode == null) "" else {
         rootNode.directoryId ?: throw IOException("Cryptomator folder has no authenticated directory ID")
     }
     val session = fileSystem.entry?.session ?: throw IOException("Cryptomator vault is locked")
     return CryptomatorDirectoryTree(session, directoryId) { fileSystem.ensureOpen(root) }
+}
+
+internal fun solidExplorerVaultStorage(root: CryptomatorPath): RemoteStore {
+    val mounted = root.fileSystem
+    val folder = mounted.entry?.solidFolder ?: throw IOException("Solid Explorer folder is locked")
+    val directory = mounted.getDirectoryNode(root)?.solid
+        ?: throw IOException("The nested vault directory is unavailable")
+    return SolidExplorerVaultStore(folder, directory)
 }
 
 /** Creates a read-only view rooted at an authenticated directory node. */

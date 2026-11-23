@@ -38,6 +38,7 @@ import me.zhanghai.android.files.provider.common.ProgressCopyOption
 import me.zhanghai.android.files.provider.common.moveTo
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
+import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
 import org.deltavault.core.LocalStore
 import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultCreator
@@ -68,6 +69,51 @@ private const val SAMPLE_SEC_FILE_BYTES =
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
+    @Test
+    fun mountedSolidExplorerEncryptsCopiesAndRevokesTheSamePathOnLock() {
+        val backing = MemoryDocuments().view()
+        val password = "testing one solid container".toCharArray()
+        val folder = SolidExplorerFolder.create(backing, password)
+        val physical = LinuxFileSystemProvider.getPath(URI.create("file:///solid-folder.sec"))
+        val sessions = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
+        val entry = checkNotNull(sessions.createSolid(physical, folder, 60))
+        try {
+            val root = CryptomatorFileSystemProvider.mount(physical, entry)
+            val target = root.resolve("notes.txt")
+            val original = ByteArray(196_735) { (it % 131).toByte() }
+            CryptomatorFileSystemProvider.copyFrom(
+                target, ByteArrayInputStream(original), original.size.toLong(), false, 0, null
+            )
+            val raw = backing.children(backing.rootId())
+            assertEquals(2, raw.size)
+            assertTrue(raw.none { it.name in setOf(".key", "notes.txt") })
+            val stored = raw.map { document -> backing.openReader(document.id).use { it.size() } }
+            assertEquals(listOf(36L, original.size.toLong() + 36), stored.sorted())
+            assertArrayEquals(original, read(target))
+            assertThrows(FileAlreadyExistsException::class.java) {
+                CryptomatorFileSystemProvider.copyFrom(
+                    target, ByteArrayInputStream(byteArrayOf(0)), 1, true, 0, null
+                )
+            }
+            assertArrayEquals(original, read(target))
+            assertThrows(IOException::class.java) {
+                CryptomatorFileSystemProvider.copyFrom(
+                    root.resolve("short.txt"), ByteArrayInputStream(byteArrayOf(0)), 2000, false, 0, null
+                )
+            }
+            assertEquals(2, backing.children(backing.rootId()).size)
+            CryptomatorFileSystemProvider.openMountedReader(target).use { reader ->
+                sessions.lockAll()
+                assertTrue(root.isLockedCryptomatorPath)
+                assertEquals(physical, root.lockedVaultLocation)
+                assertThrows(IOException::class.java) { reader.readFully(0, ByteArray(1), 0, 1) }
+            }
+        } finally {
+            sessions.revoke(entry, true)
+            password.fill('\u0000')
+        }
+    }
+
     @Test
     fun solidExplorerFolderInsideCryptomatorUsesScopedReadOnlyStorage() {
         val fixture = Fixture()

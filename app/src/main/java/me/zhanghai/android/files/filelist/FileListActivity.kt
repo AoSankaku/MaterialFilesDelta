@@ -41,8 +41,9 @@ import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.lockedVaultLocation
+import me.zhanghai.android.files.cryptomator.physicalVaultLocation
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
-import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.ui.FilePaneGestureLayout
 import me.zhanghai.android.files.ui.paneSwipePreviewTranslation
 
@@ -211,9 +212,8 @@ class FileListActivity : AppActivity() {
     private fun purgeLockedVaults() {
         FileListViewModel.clearLockedVaultPasteState()
         fileListStates.entries.toList().forEach { (id, state) ->
-            val locked = state.trailData.trail.firstOrNull { it.isLockedCryptomatorPath } ?: return@forEach
-            val path = if (state.trailData.currentPath.isCryptomatorPath) locked.cryptomatorVaultRoot
-                else state.trailData.currentPath
+            if (state.trailData.trail.none { it.isLockedCryptomatorPath }) return@forEach
+            val path = state.trailData.currentPath.lockedVaultLocation
             fileListStates[id] = FileListSavedState(TrailData.of(path), false, "", false, "",
                 FileItemSet(), state.isStorageAccessRequested, state.isNotificationPermissionRequested)
             paneStates[id] = FilePaneDescriptor(id, createViewIntent(path), path.name, path.toUserFriendlyString())
@@ -482,7 +482,7 @@ class FileListActivity : AppActivity() {
             val sensitivePath = state?.trailData?.trail?.firstOrNull { it.isCryptomatorPath }
             if (sensitivePath != null) {
                 val current = state.trailData.currentPath
-                val root = if (current.isCryptomatorPath) sensitivePath.cryptomatorVaultRoot else current
+                val root = current.physicalVaultLocation
                 FilePaneDescriptor(
                     id, intent = createViewIntent(root), title = root.name,
                     path = root.toUserFriendlyString(), state = null

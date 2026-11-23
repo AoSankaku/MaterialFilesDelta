@@ -21,7 +21,9 @@ import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
 import me.zhanghai.android.files.cryptomator.RawVaultBrowseScopeStack
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
-import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
+import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
+import me.zhanghai.android.files.cryptomator.lockedVaultLocation
+import me.zhanghai.android.files.cryptomator.physicalVaultLocation
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.filelist.FileSortOptions.By
 import me.zhanghai.android.files.filelist.FileSortOptions.Order
@@ -82,7 +84,7 @@ class FileListViewModel internal constructor(
         completedArchiveStatusRoot = null
         trailLiveData.saveScrollState(layoutState)
         clearRawVaultBrowseScope()
-        if (currentPath.isCryptomatorPath) trailLiveData.resetTo(currentPath.cryptomatorVaultRoot)
+        if (currentPath.isCryptomatorPath) trailLiveData.resetTo(currentPath.physicalVaultLocation)
         stopSearching()
         selectFiles(selectedFiles, false)
         _recentFilesLiveData.value = true
@@ -125,8 +127,7 @@ class FileListViewModel internal constructor(
         clearRawVaultScopes()
         val lockedPath = state.trailData.trail.firstOrNull { it.isLockedCryptomatorPath }
         val restoredState = if (lockedPath != null) {
-            val path = if (restoredPath.isCryptomatorPath) lockedPath.cryptomatorVaultRoot
-                else restoredPath
+            val path = restoredPath.lockedVaultLocation
             FileListSavedState(
                 TrailData.of(path), false, "", false, "", fileItemSetOf(),
                 state.isStorageAccessRequested, state.isNotificationPermissionRequested
@@ -196,7 +197,7 @@ class FileListViewModel internal constructor(
         get() = _rawVaultScopeLiveData.value
 
     fun navigateIntoRawVault(lastState: Parcelable, vaultRoot: Path) {
-        if (!CryptomatorVault.isVaultRoot(vaultRoot)) return
+        if (!vaultRoot.isSolidExplorerFolderLocation && !CryptomatorVault.isVaultRoot(vaultRoot)) return
         val scope = RawVaultBrowseScope.create(vaultRoot) ?: return
         if (!rawVaultScopeStack.push(scope)) return
         _rawVaultScopeLiveData.value = rawVaultScopeStack.active
@@ -565,7 +566,7 @@ class FileListViewModel internal constructor(
         if (removed && hasTrail && searchState.isSearching && !isShowingRecentFiles) {
             var source = currentPath
             while (source.isArchivePath) source = source.archiveFile
-            if (source.isCryptomatorPath) source = source.cryptomatorVaultRoot
+            if (source.isCryptomatorPath) source = source.physicalVaultLocation
             if (source.fileSystem == removedPath.fileSystem &&
                 (source == removedPath || source.startsWith(removedPath))) {
                 // A deleted search root must leave search mode so normal pane recovery can run.

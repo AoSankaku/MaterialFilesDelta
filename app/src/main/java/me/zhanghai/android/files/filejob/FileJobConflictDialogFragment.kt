@@ -36,6 +36,7 @@ import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.VaultFileItemParceler
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
@@ -99,9 +100,11 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
         val sourceFile = args.sourceFile
         val targetFile = args.targetFile
         val title = getTitle(sourceFile, targetFile, requireContext())
-        val message = getMessage(sourceFile, targetFile, args.type, requireContext())
         val isMerge = isMerge(sourceFile, targetFile)
-        val positiveButtonRes = if (isMerge) R.string.merge else R.string.replace
+        val solid = targetFile.path.isSolidExplorerPath
+        val message = if (solid && !isMerge) getString(R.string.solid_explorer_conflict_keep_both)
+            else getMessage(sourceFile, targetFile, args.type, requireContext())
+        val positiveButtonRes = if (isMerge) R.string.merge else if (solid) R.string.rename else R.string.replace
         return MaterialAlertDialogBuilder(requireContext(), theme)
             .setTitle(title)
             .setMessage(message)
@@ -144,6 +147,11 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
                         binding.nameEdit.showSoftInput()
                     }
                 }
+                if (solid && isMerge) binding.showNameLayout.isVisible = false
+                if (solid && !isMerge) {
+                    binding.showNameLayout.isVisible = false
+                    binding.nameLayout.isVisible = true
+                }
                 val targetFileName = targetFile.path.fileName.toString()
                 binding.nameEdit.setTextWithSelection(targetFileName)
                 binding.nameEdit.doAfterTextChanged {
@@ -155,6 +163,7 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
                     val positiveButton = requireDialog()
                         .requireViewByIdCompat<Button>(android.R.id.button1)
                     positiveButton.setText(if (hasNewName) R.string.rename else positiveButtonRes)
+                    if (solid && !isMerge) positiveButton.isEnabled = hasNewName
                 }
                 binding.nameLayout.setEndIconOnClickListener {
                     binding.nameEdit.setTextWithSelection(targetFileName)
@@ -288,6 +297,9 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
             linearLayout.addView(binding.root)
         }
         configureVaultSecurity()
+        if (args.targetFile.path.isSolidExplorerPath && !isMerge(args.sourceFile, args.targetFile)) {
+            (dialog as? AlertDialog)?.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = hasNewName()
+        }
     }
 
     override fun onCancel(dialog: DialogInterface) {

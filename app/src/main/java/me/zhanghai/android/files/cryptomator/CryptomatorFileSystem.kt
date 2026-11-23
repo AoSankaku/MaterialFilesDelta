@@ -5,6 +5,7 @@ package me.zhanghai.android.files.cryptomator
 import android.os.Parcel
 import android.os.Parcelable
 import java.io.IOException
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
@@ -62,8 +63,12 @@ import me.zhanghai.android.files.provider.common.create
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.FileTimeParceler
 import me.zhanghai.android.files.provider.common.decodedPathByteString
+import me.zhanghai.android.files.provider.document.isDocumentPath
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.util.readParcelable
 import me.zhanghai.android.files.util.readParcelableListCompat
+import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
+import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultSession
 import org.deltavault.core.VaultStream
 import java.nio.ByteBuffer
@@ -136,7 +141,15 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         val node = cryptomatorPath.fileSystem.resolveNode(cryptomatorPath)
             ?: throw IsDirectoryException(path.errorDescription())
         if (node.directory) throw IsDirectoryException(path.errorDescription())
-        return cryptomatorPath.fileSystem.entry!!.session.openStream(node)
+        return cryptomatorPath.fileSystem.entry!!.session.openStream(checkNotNull(node.cryptomator))
+    }
+
+    fun openMountedReader(path: Path): RemoteStore.Reader {
+        val mounted = path.requireCryptomatorPath()
+        val node = mounted.fileSystem.resolveNode(mounted)
+            ?: throw IsDirectoryException(path.errorDescription())
+        if (node.directory) throw IsDirectoryException(path.errorDescription())
+        return mounted.fileSystem.openReader(node)
     }
 
     /** Returns a wiping in-memory read and its strong ciphertext ETag for editor conflict checks. */
@@ -146,7 +159,7 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
             ?: throw IsDirectoryException(path.errorDescription())
         if (node.directory) throw IsDirectoryException(path.errorDescription())
         val fileSystem = cryptomatorPath.fileSystem
-        val read = fileSystem.entry!!.session.read(node)
+        val read = fileSystem.entry!!.session.read(checkNotNull(node.cryptomator))
         try {
             fileSystem.register(WipingReadResource(read))
         } catch (error: Exception) {
@@ -182,6 +195,7 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         try {
             fileSystem.register(source)
             fileSystem.ensureOpen(path)
+            fileSystem.ensureWritable(path)
             val existing = fileSystem.resolveNodeOrNull(path)
             if (existing != null && !replaceExisting) throw FileAlreadyExistsException(file.errorDescription())
             if (existing?.directory == true || path.toAbsolutePath().normalize().nameCount == 0) {
@@ -190,9 +204,9 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
             if (existing == null) {
                 val absolute = path.toAbsolutePath().normalize()
                 val parent = absolute.parent ?: fileSystem.rootDirectory
-                fileSystem.entry!!.session.writeNew(fileSystem.getDirectoryId(parent), absolute.fileName.toString(), source)
+                fileSystem.writeNew(fileSystem.getDirectoryNode(parent), absolute.fileName.toString(), source)
             } else {
-                fileSystem.entry!!.session.overwrite(existing, source)
+                fileSystem.overwrite(existing, source)
             }
             fileSystem.ensureOpen(path)
             fileSystem.notifyChanged()
@@ -214,7 +228,7 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
             ?: throw IsDirectoryException(file.errorDescription())
         if (node.directory) throw IsDirectoryException(file.errorDescription())
         val fileSystem = cryptomatorPath.fileSystem
-        val stream = VaultInputStream(fileSystem, fileSystem.entry!!.session.openStream(node))
+        val stream = VaultInputStream(fileSystem, fileSystem.openReader(node))
         try {
             fileSystem.register(stream)
         } catch (error: Exception) {
@@ -260,6 +274,7 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         }
         val fileSystem = path.fileSystem
         fileSystem.ensureOpen(path)
+        if (parsed.write) fileSystem.ensureWritable(path)
         if (path.toAbsolutePath().normalize().nameCount == 0) throw IsDirectoryException(file.errorDescription())
         val existing = fileSystem.resolveNodeOrNull(path)
         if (parsed.createNew && existing != null) throw FileAlreadyExistsException(file.errorDescription())
@@ -267,12 +282,12 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         if (existing?.directory == true) throw IsDirectoryException(file.errorDescription())
         if (existing == null) {
             val parent = path.toAbsolutePath().normalize().parent ?: fileSystem.rootDirectory
-            fileSystem.getDirectoryId(parent)
+            fileSystem.getDirectoryNode(parent)
         }
 
         if (!parsed.write) {
             val node = existing ?: throw NoSuchFileException(file.errorDescription())
-            val stream = fileSystem.entry!!.session.openStream(node)
+            val stream = fileSystem.openReader(node)
             val channel = ReadOnlyVaultChannel(fileSystem, stream)
             try {
                 fileSystem.register(channel)
@@ -286,7 +301,8 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         var data = ByteArray(0)
         var etag: String? = null
         if (existing != null) {
-            val read = fileSystem.entry!!.session.read(existing)
+            if (existing.solid != null) throw FileAlreadyExistsException(path.errorDescription())
+            val read = fileSystem.entry!!.session.read(checkNotNull(existing.cryptomator))
             try {
                 if (read.bytes.size > MAX_PLAINTEXT_BYTES) throw IOException("File exceeds the in-memory edit limit")
                 etag = read.etag
@@ -365,7 +381,7 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
             throw FileAlreadyExistsException(target.errorDescription())
         }
         if (existingTarget?.directory == true) throw IsDirectoryException(target.errorDescription())
-        val stream = sourcePath.fileSystem.entry!!.session.openStream(sourceNode)
+        val stream = sourcePath.fileSystem.openReader(sourceNode)
         val input = VaultInputStream(sourcePath.fileSystem, stream)
         try {
             sourcePath.fileSystem.register(input)
@@ -413,8 +429,8 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         val cryptomatorPath = path.requireCryptomatorPath()
         val accessModes = modes.toAccessModes()
         if (accessModes.execute) throw AccessDeniedException(path.errorDescription())
+        if (accessModes.write) cryptomatorPath.fileSystem.ensureWritable(cryptomatorPath)
         cryptomatorPath.fileSystem.resolveNode(cryptomatorPath)
-            ?: throw NoSuchFileException(path.errorDescription())
     }
 
     override fun <V : FileAttributeView> getFileAttributeView(
@@ -489,7 +505,7 @@ internal class CryptomatorFileSystem(
     override fun provider(): FileSystemProvider = fileSystemProvider
 
     fun ensureOpen(path: Path? = null) {
-        if (closed || entry == null || entry.revoked) throw IOException("Cryptomator vault is locked: " + (path?.errorDescription() ?: ""))
+        if (!isOpen) throw IOException("Encrypted folder is locked: " + (path?.errorDescription() ?: ""))
     }
 
     override fun close() {
@@ -509,11 +525,20 @@ internal class CryptomatorFileSystem(
         notify.forEach { it.notifyChanged() }
     }
 
-    override fun isOpen(): Boolean = !closed && entry?.revoked == false
+    override fun isOpen(): Boolean = !closed && entry?.revoked == false && !vaultRoot.isLockedCryptomatorPath
 
     val isLocked: Boolean get() = !isOpen
 
-    override fun isReadOnly(): Boolean = false
+    override fun isReadOnly(): Boolean {
+        val mounted = entry ?: return true
+        if (mounted.revoked) return true
+        return mounted.solidFolder?.let { !it.isWritable } ?: (mounted.parent != null)
+    }
+
+    fun ensureWritable(path: Path) {
+        ensureOpen(path)
+        if (isReadOnly) throw AccessDeniedException(path.errorDescription())
+    }
 
     override fun getSeparator(): String = "/"
 
@@ -582,67 +607,108 @@ internal class CryptomatorFileSystem(
         synchronized(lock) { observables -= observable }
     }
 
-    fun resolveNode(path: CryptomatorPath): VaultSession.Node? {
+    fun resolveNode(path: CryptomatorPath): MountedVaultNode? {
         val absolute = path.toAbsolutePath().normalize()
         val node = resolveNodeOrNull(path)
         if (node == null && absolute.nameCount != 0) throw NoSuchFileException(absolute.errorDescription())
         return node
     }
 
-    fun resolveNodeOrNull(path: CryptomatorPath): VaultSession.Node? {
+    fun resolveNodeOrNull(path: CryptomatorPath): MountedVaultNode? {
         if (path.fileSystem !== this) throw ProviderMismatchException(path.errorDescription())
         ensureOpen(path)
         val absolute = path.toAbsolutePath().normalize()
-        var directoryId = ""
-        var current: VaultSession.Node? = null
+        var current: MountedVaultNode? = null
         val count = absolute.nameCount
         for (index in 0 until count) {
             val name = absolute.getName(index).toString()
-            val child = entry!!.session.list(directoryId).singleOrNull { it.name == name } ?: return null
+            val child = listEntries(current).singleOrNull { it.name == name } ?: return null
             current = child
             if (index != count - 1) {
                 if (!child.directory) throw NotDirectoryException(absolute.errorDescription())
-                directoryId = child.directoryId
             }
         }
         return current
     }
 
-    fun getDirectoryId(path: CryptomatorPath): String {
+    fun getDirectoryNode(path: CryptomatorPath): MountedVaultNode? {
         if (path.fileSystem !== this) throw ProviderMismatchException(path.errorDescription())
         val node = resolveNode(path)
-        if (node == null) return ""
-        if (!node.directory) throw NotDirectoryException(path.errorDescription())
-        return node.directoryId
+        if (node != null && !node.directory) throw NotDirectoryException(path.errorDescription())
+        return node
     }
 
     fun getDirectoryChildren(directory: CryptomatorPath): List<Path> {
-        val directoryId = getDirectoryId(directory)
+        val node = getDirectoryNode(directory)
         ensureOpen(directory)
-        return entry!!.session.list(directoryId).map { node ->
-            directory.toAbsolutePath().normalize().resolve(node.name.toByteString())
+        return listEntries(node).map { child ->
+            directory.toAbsolutePath().normalize().resolve(child.name.toByteString())
         }
     }
 
+    private fun listEntries(parent: MountedVaultNode?): List<MountedVaultNode> {
+        ensureOpen()
+        val solid = entry!!.solidFolder
+        return if (solid != null) {
+            solid.list(parent?.solid).map { MountedVaultNode(it.name, it.isDirectory, it.document.id, solid = it) }
+        } else {
+            entry.session.list(parent?.cryptomator?.directoryId ?: "").map {
+                MountedVaultNode(it.name, it.directory, it.path, cryptomator = it)
+            }
+        }
+    }
+
+    fun openReader(node: MountedVaultNode): RemoteStore.Reader {
+        ensureOpen()
+        val opened = if (node.solid != null) {
+            val folder = entry!!.solidFolder
+            try {
+                folder.openReader(node.solid)
+            } catch (error: IOException) {
+                if (Thread.currentThread().isInterrupted || !isOpen) throw error
+                WipingByteReader(folder.readFile(node.solid, MAX_PLAINTEXT_BYTES))
+            }
+        } else {
+            entry!!.session.openNestedReader(checkNotNull(node.cryptomator))
+        }
+        return MountedVaultReader(this, opened).also {
+            try { register(it) } catch (error: Exception) { it.close(); throw error }
+        }
+    }
+
+    fun writeNew(parent: MountedVaultNode?, name: String, source: RemoteStore.Reader) {
+        val solid = entry!!.solidFolder
+        if (solid != null) solid.writeNew(parent?.solid, name, source)
+        else entry.session.writeNew(parent?.cryptomator?.directoryId ?: "", name, source)
+    }
+
+    fun overwrite(node: MountedVaultNode, source: RemoteStore.Reader) {
+        val cryptomator = node.cryptomator ?: throw FileAlreadyExistsException(node.name)
+        entry!!.session.overwrite(cryptomator, source)
+    }
+
     fun createDirectory(directory: CryptomatorPath) {
-        ensureOpen(directory)
+        ensureWritable(directory)
         val absolute = directory.toAbsolutePath().normalize()
         if (absolute.nameCount == 0) throw FileAlreadyExistsException(directory.errorDescription())
         val parent = absolute.parent ?: rootDirectory
-        val parentId = getDirectoryId(parent)
+        val parentNode = getDirectoryNode(parent)
         if (resolveNodeOrNull(absolute) != null) throw FileAlreadyExistsException(directory.errorDescription())
-        entry!!.session.createDirectory(parentId, absolute.fileName.toString())
+        val solid = entry!!.solidFolder
+        if (solid != null) solid.createDirectory(parentNode?.solid, absolute.fileName.toString())
+        else entry.session.createDirectory(parentNode?.cryptomator?.directoryId ?: "", absolute.fileName.toString())
         ensureOpen(directory)
         notifyChanged()
     }
 
     fun overwrite(path: CryptomatorPath, bytes: ByteArray, etag: String) {
         if (path.fileSystem !== this) throw ProviderMismatchException(path.errorDescription())
-        ensureOpen(path)
+        ensureWritable(path)
         if (bytes.size > 16 * 1024 * 1024) throw IOException("File exceeds the in-memory edit limit")
         val node = resolveNode(path) ?: throw NoSuchFileException(path.errorDescription())
         if (node.directory) throw IsDirectoryException(path.errorDescription())
-        entry!!.session.overwrite(node, bytes, etag)
+        val cryptomator = node.cryptomator ?: throw FileAlreadyExistsException(path.errorDescription())
+        entry!!.session.overwrite(cryptomator, bytes, etag)
         ensureOpen(path)
         notifyChanged()
     }
@@ -650,11 +716,11 @@ internal class CryptomatorFileSystem(
     internal fun readAttributes(path: CryptomatorPath): CryptomatorFileAttributes {
         val node = resolveNode(path)
         val size = if (node == null || node.directory) 0 else {
-            val stream = entry!!.session.openStream(node)
+            val stream = openReader(node)
             try { stream.size() } finally { stream.close() }
         }
         ensureOpen(path)
-        val cipherPath = node?.path ?: "root"
+        val cipherPath = node?.encryptedId ?: "root"
         return CryptomatorFileAttributes(
             FileTime.fromMillis(0), FileTime.fromMillis(0), FileTime.fromMillis(0),
             if (node == null || node.directory) BasicFileType.DIRECTORY else BasicFileType.REGULAR_FILE,
@@ -667,6 +733,14 @@ internal class CryptomatorFileSystem(
 
     override fun hashCode(): Int = 31 * mountId.hashCode() + vaultRoot.hashCode()
 }
+
+internal data class MountedVaultNode(
+    val name: String,
+    val directory: Boolean,
+    val encryptedId: String,
+    val cryptomator: VaultSession.Node? = null,
+    val solid: SolidExplorerFolder.Entry? = null
+)
 
 internal class CryptomatorPath : ByteStringListPath<CryptomatorPath> {
     val fileSystem: CryptomatorFileSystem
@@ -754,9 +828,51 @@ private class WipingReadResource(read: VaultSession.ReadFile) : VaultMemoryResou
     }
 }
 
+private class MountedVaultReader(
+    private val fileSystem: CryptomatorFileSystem,
+    private val delegate: RemoteStore.Reader
+) : RemoteStore.Reader, VaultMemoryResource {
+    private val closed = java.util.concurrent.atomic.AtomicBoolean()
+
+    override fun size(): Long {
+        fileSystem.ensureOpen()
+        return delegate.size()
+    }
+
+    override fun readFully(position: Long, destination: ByteArray, offset: Int, length: Int) {
+        fileSystem.ensureOpen()
+        if (closed.get()) throw IOException("Vault reader is closed")
+        delegate.readFully(position, destination, offset, length)
+        if (!fileSystem.isOpen || closed.get()) {
+            destination.fill(0, offset, offset + length)
+            throw IOException("Vault reader is closed")
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        try { delegate.close() } finally { fileSystem.unregister(this) }
+    }
+    override fun revoke() = close()
+}
+
+private class WipingByteReader(private val bytes: ByteArray) : RemoteStore.Reader {
+    private var closed = false
+    @Synchronized override fun size(): Long = bytes.size.toLong()
+    @Synchronized override fun readFully(position: Long, destination: ByteArray, offset: Int, length: Int) {
+        if (closed) throw IOException("Vault reader is closed")
+        RemoteStore.checkRange(size(), position, destination, offset, length)
+        bytes.copyInto(destination, offset, position.toInt(), position.toInt() + length)
+    }
+    @Synchronized override fun close() {
+        closed = true
+        bytes.fill(0)
+    }
+}
+
 private class ReadOnlyVaultChannel(
     private val fileSystem: CryptomatorFileSystem,
-    private val stream: VaultStream
+    private val stream: RemoteStore.Reader
 ) : SeekableByteChannel, VaultMemoryResource {
     private var position = 0L
     private var closed = false
@@ -770,11 +886,10 @@ private class ReadOnlyVaultChannel(
         if (position >= size) return@synchronized -1
         val buffer = ByteArray(minOf(destination.remaining().toLong(), READ_BUFFER_BYTES.toLong(), size - position).toInt())
         try {
-            val count = stream.read(position, buffer, 0, buffer.size)
-            if (count <= 0) return@synchronized -1
-            destination.put(buffer, 0, count)
-            position += count
-            count
+            stream.readFully(position, buffer, 0, buffer.size)
+            destination.put(buffer)
+            position += buffer.size
+            buffer.size
         } finally {
             buffer.fill(0)
         }
@@ -817,7 +932,7 @@ private class ReadOnlyVaultChannel(
 private class WritableVaultChannel(
     private val fileSystem: CryptomatorFileSystem,
     private val path: CryptomatorPath,
-    private val existingNode: VaultSession.Node?,
+    private val existingNode: MountedVaultNode?,
     private val etag: String?,
     initial: ByteArray,
     private val append: Boolean
@@ -891,17 +1006,19 @@ private class WritableVaultChannel(
                 fileSystem.ensureOpen(path)
                 if (existingNode == null) {
                     val parent = path.toAbsolutePath().normalize().parent ?: fileSystem.rootDirectory
-                    val parentId = fileSystem.getDirectoryId(parent)
+                    val parentNode = fileSystem.getDirectoryNode(parent)
                     val plaintext = bytes.copyOf(length)
                     try {
-                        fileSystem.entry!!.session.writeNew(parentId, path.fileName.toString(), plaintext)
+                        VaultInputSource(ByteArrayInputStream(plaintext), length.toLong(), 0, null).use {
+                            fileSystem.writeNew(parentNode, path.fileName.toString(), it)
+                        }
                     } finally {
                         plaintext.fill(0)
                     }
                 } else {
                     val plaintext = bytes.copyOf(length)
                     try {
-                        fileSystem.entry!!.session.overwrite(existingNode, plaintext, etag)
+                        fileSystem.entry!!.session.overwrite(checkNotNull(existingNode.cryptomator), plaintext, etag)
                     } finally {
                         plaintext.fill(0)
                     }
@@ -945,7 +1062,7 @@ private class WritableVaultChannel(
 
 private class VaultInputStream(
     private val fileSystem: CryptomatorFileSystem,
-    private val stream: VaultStream
+    private val stream: RemoteStore.Reader
 ) : InputStream(), VaultMemoryResource {
     private var position = 0L
     private var closed = false
@@ -968,8 +1085,8 @@ private class VaultInputStream(
             if (position >= size) return -1
             buffer.fill(0)
             bufferOffset = 0
-            bufferLength = stream.read(position, buffer, 0, minOf(buffer.size.toLong(), size - position).toInt())
-            if (bufferLength <= 0) return -1
+            bufferLength = minOf(buffer.size.toLong(), size - position).toInt()
+            stream.readFully(position, buffer, 0, bufferLength)
             position += bufferLength
         }
         val count = minOf(length, bufferLength - bufferOffset)
@@ -1070,6 +1187,32 @@ private fun Path.errorDescription(): String =
     if (this is CryptomatorPath) toUri().toString() else toString()
 
 val Path.isCryptomatorPath: Boolean get() = this is CryptomatorPath
+
+internal fun mountedVaultEntry(path: Path): CryptomatorSessions.Entry? =
+    (path as? CryptomatorPath)?.fileSystem?.entry
+
+val Path.isSolidExplorerPath: Boolean get() = mountedVaultEntry(this)?.solidFolder != null
+
+internal val Path.isSolidExplorerFolderLocation: Boolean
+    get() = fileName?.toString()?.endsWith(".sec", ignoreCase = true) == true &&
+        (isLinuxPath || isDocumentPath || (isCryptomatorPath && !isSolidExplorerPath))
+
+val Path.isSolidExplorerExportable: Boolean
+    get() = isSolidExplorerPath && !isLockedCryptomatorPath && !cryptomatorVaultRoot.isCryptomatorPath
+
+internal val Path.physicalVaultLocation: Path
+    get() {
+        var path = this
+        while (path.isCryptomatorPath) path = path.cryptomatorVaultRoot
+        return path
+    }
+
+internal val Path.lockedVaultLocation: Path
+    get() {
+        var path = this
+        while (path.isLockedCryptomatorPath) path = path.cryptomatorVaultRoot
+        return path
+    }
 
 val Path.cryptomatorVaultRoot: Path
     get() = requireCryptomatorPath().fileSystem.vaultRoot

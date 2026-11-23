@@ -6,6 +6,7 @@
 package me.zhanghai.android.files.filelist
 
 import android.os.AsyncTask
+import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
@@ -20,7 +21,9 @@ import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
 import me.zhanghai.android.files.cryptomator.isAllowedRawVaultPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
-import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
+import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
+import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
+import me.zhanghai.android.files.cryptomator.physicalVaultLocation
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.FileItemMetadata
 import me.zhanghai.android.files.file.loadFileItem
@@ -147,7 +150,10 @@ internal class FileListLiveData(
                             checkRequestActive(cancellation, cancellationSignal)
                         }
                     } else {
-                        CryptomatorVault.findContainingVault(path)
+                        CryptomatorVault.findContainingVault(path) ?: path.takeIf {
+                            (Build.VERSION.SDK_INT >= 26 && it.isSolidExplorerFolderLocation) ||
+                                (it.isSolidExplorerPath && CryptomatorVault.isVaultRoot(it))
+                        }
                     }
                     checkRequestActive(cancellation, cancellationSignal)
                     if (vaultRoot != null) {
@@ -477,7 +483,7 @@ internal class FileListLiveData(
             if (isSameOrDescendant(source, removedPath)) return true
         }
         return source.isCryptomatorPath &&
-            isSameOrDescendant(source.cryptomatorVaultRoot, removedPath)
+            isSameOrDescendant(source.physicalVaultLocation, removedPath)
     }
 
     private fun isAncestorOfChange(changedPath: Path): Boolean =

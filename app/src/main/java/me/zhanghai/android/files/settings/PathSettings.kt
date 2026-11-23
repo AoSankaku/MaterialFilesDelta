@@ -11,7 +11,7 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filelist.FileSortOptions
 import me.zhanghai.android.files.filelist.FileViewType
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
-import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
+import me.zhanghai.android.files.cryptomator.physicalVaultLocation
 
 object PathSettings {
     private const val NAME_SUFFIX = "path"
@@ -35,5 +35,5 @@ object PathSettings {
 
     // Only the encrypted root may identify a persistent preference, never a decrypted subpath.
     private val Path.preferencePathKey: String
-        get() = if (isCryptomatorPath) cryptomatorVaultRoot.toUri().toString() else toString()
+        get() = if (isCryptomatorPath) physicalVaultLocation.toUri().toString() else toString()
 }

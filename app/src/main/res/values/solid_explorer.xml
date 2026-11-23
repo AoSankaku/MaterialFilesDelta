@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="solid_explorer_export_action">Decrypt and copy</string>
+    <string name="solid_explorer_export_progress">Copying decrypted files…</string>
+    <string name="solid_explorer_export_count">%1$d items to decrypt and copy</string>
+    <string name="solid_explorer_export_message">Save decrypted copies in this folder? The copies can be read without a password.</string>
+    <string name="solid_explorer_export_location">Choose an ordinary folder on this device.</string>
+    <string name="solid_explorer_conflict_keep_both">A file already has this name. Enter a new name to keep both copies.</string>
     <string name="solid_explorer_unlock_title">Unlock Solid Explorer folder</string>
     <string name="solid_explorer_password">Password</string>
     <string name="solid_explorer_password_required">Enter the folder password.</string>

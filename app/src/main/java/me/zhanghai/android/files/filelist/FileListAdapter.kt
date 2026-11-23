@@ -28,6 +28,7 @@ import me.zhanghai.android.fastscroll.PopupTextProvider
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isSolidExplorerExportable
 import me.zhanghai.android.files.coil.AppIconPackageName
 import me.zhanghai.android.files.coil.disableCryptomatorThumbnailCaching
 import me.zhanghai.android.files.compat.foregroundCompat
@@ -557,7 +558,12 @@ class FileListAdapter(
         bindDescription(holder, file)
         val isArchivePath = path.isArchivePath
         menu.findItem(R.id.action_copy)
-            .setTitle(if (isArchivePath) R.string.file_item_action_extract else R.string.copy)
+            .setTitle(when {
+                isArchivePath -> R.string.file_item_action_extract
+                path.isSolidExplorerExportable -> R.string.solid_explorer_export_action
+                else -> R.string.copy
+            })
+            .isVisible = !path.isCryptomatorPath || path.isSolidExplorerExportable
         menu.findItem(R.id.action_delete).isVisible = !isReadOnly
         menu.findItem(R.id.action_rename).isVisible = !isShowingRecentFiles && !isReadOnly
         menu.findItem(R.id.action_encrypt_folder).isVisible = !isReadOnly && isDirectory &&

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="solid_explorer_create_title">Solid Explorer フォルダーを作成</string>
+    <string name="solid_explorer_create_message">空の Solid Explorer 暗号化フォルダーをここに作成します。.sec 拡張子は自動で追加されます。</string>
+    <string name="solid_explorer_create_name">フォルダー名</string>
+    <string name="solid_explorer_create_password">パスワード</string>
+    <string name="solid_explorer_create_confirm_password">パスワードを確認</string>
+    <string name="solid_explorer_create_action">作成</string>
+    <string name="solid_explorer_create_working">暗号化フォルダーを作成しています…</string>
+    <string name="solid_explorer_create_failed">暗号化フォルダーを作成できませんでした。</string>
+    <string name="solid_explorer_create_unsupported">Cryptomator Vault の外にある書き込み可能なローカルフォルダーを選択してください。</string>
+    <string name="solid_explorer_create_exists">同じ名前のフォルダーがすでにあります。</string>
+    <string name="solid_explorer_create_name_required">フォルダー名を入力してください。</string>
+    <string name="solid_explorer_create_name_invalid">有効なフォルダー名を入力してください。</string>
+    <string name="solid_explorer_create_password_required">パスワードを入力してください。</string>
+    <string name="solid_explorer_create_password_mismatch">パスワードが一致しません。</string>
+</resources>

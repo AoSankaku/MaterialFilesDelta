@@ -49,7 +49,8 @@ import me.zhanghai.android.files.filelist.OpenFileAsDialogActivity
 import me.zhanghai.android.files.filelist.OpenFileAsDialogFragment
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
-import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
+import me.zhanghai.android.files.cryptomator.physicalVaultLocation
+import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
 import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveWriter
@@ -125,6 +126,10 @@ fun FileJob.getQuantityString(
     vararg formatArguments: Any?
 ): String {
     return service.getQuantityString(pluralRes, quantity, *formatArguments)
+}
+
+internal fun FileJob.postSolidExplorerExportNotification() {
+    postNotification(getString(R.string.solid_explorer_export_progress), null, null, null, 0, 0, true, true)
 }
 
 private fun FileJob.postNotification(
@@ -1334,7 +1339,7 @@ class MoveFileJob(
 
 private fun getDisplayFileName(path: Path, context: Context): String =
     if (path.isCryptomatorPath) {
-        path.cryptomatorVaultRoot.fileName?.toString()
+        path.physicalVaultLocation.fileName?.toString()
             ?: context.getString(R.string.cryptomator_vault)
     } else if (path.isAbsolute && path.nameCount == 0) {
         path.fileSystem.separator
@@ -1503,7 +1508,7 @@ private fun FileJob.copyOrMove(
                 transferInfo.addTransferredFile(target)
                 postCopyMoveNotification(transferInfo, source, type)
                 return true
-            } else if (!isMerge && actionAllInfo.replace) {
+            } else if (!isMerge && !target.isSolidExplorerPath && actionAllInfo.replace) {
                 replaceExisting = true
                 retry = true
                 continue
@@ -1528,12 +1533,24 @@ private fun FileJob.copyOrMove(
                         postCopyMoveNotification(transferInfo, source, type)
                         true
                     } else {
+                        if (target.isSolidExplorerPath) {
+                            transferInfo.skipFile(source)
+                            postCopyMoveNotification(transferInfo, source, type)
+                            return false
+                        }
                         replaceExisting = true
                         retry = true
                         continue
                     }
                 }
                 FileJobConflictAction.RENAME -> {
+                    if (target.isSolidExplorerPath && (isMerge || result.name.isNullOrEmpty() ||
+                            result.name == "." || result.name == ".." ||
+                            result.name.any { it == '/' || it == '\\' })) {
+                        transferInfo.skipFile(source)
+                        postCopyMoveNotification(transferInfo, source, type)
+                        return false
+                    }
                     target = target.resolveSibling(result.name)
                     retry = true
                     continue

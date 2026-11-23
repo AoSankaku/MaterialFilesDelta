@@ -26,11 +26,13 @@ import me.zhanghai.android.files.provider.document.documentTreeUri
 import me.zhanghai.android.files.provider.document.documentUri
 import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.provider.linux.LinuxPath
+import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
 import me.zhanghai.android.files.util.putArgs
 import org.deltavault.core.LocalStore
+import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultSession
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -43,22 +45,41 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     private val gate = Any()
     private var generation = 0
     private var secret: CharArray? = null
-    private var candidateStore: LocalStore? = null
-    private var candidateSession: VaultSession? = null
+    private var candidateStore: AutoCloseable? = null
+    private var candidateSession: AutoCloseable? = null
     private var busy = false
     private var tree: Uri? = null
     private var rootId: String? = null
     private var localRoot: Path? = null
     private val hasStorageAccess: Boolean
-        get() = localRoot != null || (tree != null && rootId != null)
+        get() = localRoot != null || (tree != null && rootId != null) ||
+            (args.root.isCryptomatorPath && !args.root.isLockedCryptomatorPath)
     private lateinit var password: TextInputEditText
     private lateinit var input: TextInputLayout
+    private var parentSessionOwner: CryptomatorSessions? = null
+    private val onParentLocked = Runnable {
+        if (args.root.isLockedCryptomatorPath) {
+            password.text?.clear()
+            cancelCandidate()
+            dismissAllowingStateLoss()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (args.root.isCryptomatorPath) {
+            parentSessionOwner = CryptomatorSessions.get(requireActivity().application).also {
+                it.addLockListener(onParentLocked)
+            }
+            onParentLocked.run()
+        }
+    }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         input = TextInputLayout(requireContext()).apply {
             val padding = (24 * resources.displayMetrics.density).toInt()
             setPadding(padding, 0, padding, 0)
-            hint = getString(R.string.cryptomator_password)
+            hint = getString(if (args.solid) R.string.solid_explorer_password else R.string.cryptomator_password)
             endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
             isSaveEnabled = false
         }
@@ -74,12 +95,19 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             input.error = getString(R.string.cryptomator_access_unavailable)
         }
         password.isEnabled = hasStorageAccess
-        return MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.cryptomator_unlock)
+        val builder = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(if (args.solid) R.string.solid_explorer_unlock_title else R.string.cryptomator_unlock)
             .setView(input)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.cryptomator_unlock_action, null)
-            .create().apply {
+        if (args.solid) builder.setNeutralButton(R.string.solid_explorer_open_raw) { _, _ ->
+            if (!args.root.isLockedCryptomatorPath) {
+                parentFragmentManager.setFragmentResult(RESULT_RAW, Bundle().apply {
+                    putParcelable(RESULT_PATH, args.root as Parcelable)
+                })
+            }
+        }
+        return builder.create().apply {
                 window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(true)
                 setOnShowListener {
@@ -94,17 +122,21 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
 
     private fun initializeAccess() {
         val root = args.root
+        if (root.isCryptomatorPath) {
+            check(!root.isLockedCryptomatorPath)
+            return
+        }
         if (root.isDocumentPath) {
             val grantedTree = root.documentTreeUri
             check(requireContext().contentResolver.persistedUriPermissions.any {
-                it.uri == grantedTree && it.isReadPermission && it.isWritePermission
+                it.uri == grantedTree && it.isReadPermission && (args.solid || it.isWritePermission)
             })
             tree = grantedTree
             rootId = DocumentsContract.getDocumentId(root.documentUri)
         } else {
             check(root is LinuxPath)
             val absolute = root.toAbsolutePath().normalize()
-            LocalVaultAccess.documentIdForPath(absolute.toString())
+            if (!args.solid) LocalVaultAccess.documentIdForPath(absolute.toString())
             localRoot = absolute
         }
     }
@@ -116,6 +148,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             isEnabled = !busy && hasStorageAccess
         }
         shown.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = !busy
+        shown.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = !busy
         isCancelable = !busy
     }
 
@@ -125,7 +158,9 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         for (index in chars.indices) chars[index] = password.text!![index]
         password.text?.clear()
         if (chars.isEmpty()) {
-            input.error = getString(R.string.cryptomator_password_required)
+            input.error = getString(
+                if (args.solid) R.string.solid_explorer_password_required else R.string.cryptomator_password_required
+            )
             return
         }
         val context = requireContext().applicationContext
@@ -135,32 +170,45 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         val selectedTree = tree
         val selectedId = rootId
         val selectedLocalRoot = localRoot
+        val root = args.root
+        val solid = args.solid
         val epoch = synchronized(gate) { secret = chars; generation }
         busy = true
         password.isEnabled = false
         input.error = null
-        input.helperText = getString(R.string.cryptomator_unlocking)
+        input.helperText = getString(if (solid) R.string.solid_explorer_unlocking else R.string.cryptomator_unlocking)
         updateButtons()
         io.execute {
-            var store: LocalStore? = null
-            var session: VaultSession? = null
+            var store: AutoCloseable? = null
+            var session: AutoCloseable? = null
             try {
-                val storage = if (selectedLocalRoot != null) {
-                    LocalDocumentTree(selectedLocalRoot.toString())
-                } else {
-                    SafDocumentTree(context.contentResolver, checkNotNull(selectedTree), checkNotNull(selectedId))
+                val storage: AutoCloseable = when {
+                    root is CryptomatorPath && solid -> cryptomatorFolderStorage(root)
+                    root is CryptomatorPath -> solidExplorerVaultStorage(root)
+                    selectedLocalRoot != null -> LocalDocumentTree(selectedLocalRoot.toString())
+                    else -> SafDocumentTree(
+                        context.contentResolver, checkNotNull(selectedTree), checkNotNull(selectedId),
+                        !solid, null
+                    )
                 }
-                store = try {
-                    LocalStore(storage)
-                } catch (error: Exception) {
-                    storage.close()
-                    throw error
-                }
+                store = storage
                 synchronized(gate) {
                     if (generation != epoch) throw IOException("Unlock canceled")
                     candidateStore = store
                 }
-                session = VaultSession.unlock(store, chars)
+                session = if (solid) {
+                    SolidExplorerFolder.unlock(
+                        storage as LocalStore.DocumentTree, chars, allowWrite = selectedLocalRoot != null
+                    )
+                } else {
+                    val cryptoStore = (storage as? RemoteStore) ?: LocalStore(storage as LocalStore.DocumentTree)
+                    store = cryptoStore
+                    synchronized(gate) {
+                        if (generation != epoch) throw IOException("Unlock canceled")
+                        candidateStore = cryptoStore
+                    }
+                    VaultSession.unlock(cryptoStore, chars)
+                }
                 synchronized(gate) {
                     if (generation != epoch) throw IOException("Unlock canceled")
                     candidateSession = session
@@ -168,19 +216,23 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                 val openedStore = store
                 val openedSession = session
                 main.post {
-                    if (generation != epoch || !isResumed) {
+                    if (generation != epoch || !isResumed || root.isLockedCryptomatorPath) {
                         openedStore.close()
                         openedSession.close()
                         return@post
                     }
-                    val entry = owner.create(args.root, openedSession, openedStore, timeout, null)
+                    val entry = if (openedSession is SolidExplorerFolder) {
+                        owner.createSolid(root, openedSession, timeout)
+                    } else {
+                        owner.create(root, openedSession as VaultSession, openedStore as RemoteStore, timeout, null)
+                    }
                     if (entry == null) {
                         openedStore.close()
                         openedSession.close()
                         showFailure()
                         return@post
                     }
-                    val path = CryptomatorFileSystemProvider.mount(args.root, entry)
+                    val path = CryptomatorFileSystemProvider.mount(root, entry)
                     synchronized(gate) { candidateSession = null; candidateStore = null }
                     parentFragmentManager.setFragmentResult(RESULT_KEY, Bundle().apply {
                         putParcelable(RESULT_PATH, path as Parcelable)
@@ -203,12 +255,14 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     private fun showFailure() {
         busy = false
         input.helperText = null
-        input.error = getString(R.string.cryptomator_unlock_failed)
+        input.error = getString(if (args.solid) R.string.solid_explorer_unlock_error else R.string.cryptomator_unlock_failed)
         password.isEnabled = true
         updateButtons()
     }
 
     override fun onStop() {
+        parentSessionOwner?.removeLockListener(onParentLocked)
+        parentSessionOwner = null
         password.text?.clear()
         cancelCandidate()
         if (busy) showFailure()
@@ -234,14 +288,15 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     }
 
     @Parcelize
-    class Args(val root: @WriteWith<ParcelableParceler> Path) : ParcelableArgs
+    class Args(val root: @WriteWith<ParcelableParceler> Path, val solid: Boolean = false) : ParcelableArgs
 
     companion object {
         const val RESULT_KEY = "cryptomator.unlock"
+        const val RESULT_RAW = "cryptomator.openRaw"
         const val RESULT_PATH = "path"
-        fun show(fragment: androidx.fragment.app.Fragment, root: Path) {
+        fun show(fragment: androidx.fragment.app.Fragment, root: Path, solid: Boolean = false) {
             if (Build.VERSION.SDK_INT < 26) return
-            val manager = fragment.parentFragmentManager
+            val manager = fragment.childFragmentManager
             if (manager.isStateSaved || manager.findFragmentByTag(RESULT_KEY) != null) return
             val owner = CryptomatorSessions.get(fragment.requireActivity().application)
             owner.hasUnlockedSessions()
@@ -252,7 +307,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                 })
                 return
             }
-            CryptomatorUnlockDialogFragment().putArgs(Args(root)).show(manager, RESULT_KEY)
+            CryptomatorUnlockDialogFragment().putArgs(Args(root, solid)).show(manager, RESULT_KEY)
         }
     }
 }

@@ -42,6 +42,7 @@ import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.app.AppActivity
 import org.deltavault.core.LocalStore
+import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultSession
 import org.deltavault.core.VaultStream
 
@@ -76,7 +77,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
     private val hasStorageAccess: Boolean
         get() = localRoot != null || (selectedTreeUri != null && selectedRootId != null)
     @Volatile private var session: VaultSession? = null
-    @Volatile private var store: LocalStore? = null
+    @Volatile private var store: RemoteStore? = null
     private var pendingCompletion: Completion? = null
     private var currentDirectoryId = ""
     private val parents = ArrayList<String>()
@@ -843,7 +844,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
     }
 
     private fun lock(visible: Boolean, sessionAlreadyRevoked: Boolean = false) {
-        val activeStore: LocalStore?
+        val activeStore: RemoteStore?
         val activeImport: VaultImportSource?
         val plaintext: List<ByteArray>
         val passwords: List<CharArray>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="solid_explorer_create_title">Create Solid Explorer folder</string>
+    <string name="solid_explorer_create_message">Creates an empty Solid Explorer encrypted folder here. The .sec extension is added automatically.</string>
+    <string name="solid_explorer_create_name">Folder name</string>
+    <string name="solid_explorer_create_password">Password</string>
+    <string name="solid_explorer_create_confirm_password">Confirm password</string>
+    <string name="solid_explorer_create_action">Create</string>
+    <string name="solid_explorer_create_working">Creating encrypted folder…</string>
+    <string name="solid_explorer_create_failed">Could not create the encrypted folder.</string>
+    <string name="solid_explorer_create_unsupported">Choose a writable local folder outside a Cryptomator vault.</string>
+    <string name="solid_explorer_create_exists">A folder with that name already exists.</string>
+    <string name="solid_explorer_create_name_required">Enter a folder name.</string>
+    <string name="solid_explorer_create_name_invalid">Enter a valid folder name.</string>
+    <string name="solid_explorer_create_password_required">Enter a password.</string>
+    <string name="solid_explorer_create_password_mismatch">The passwords do not match.</string>
+</resources>

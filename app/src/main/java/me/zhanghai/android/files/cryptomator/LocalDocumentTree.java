@@ -212,7 +212,8 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             android.system.StructStat opened = Os.fstat(createdFd);
             if (directory) requireDirectory(opened);
             else requireRegular(opened.st_mode, opened.st_nlink, opened.st_size);
-            me.zhanghai.android.files.provider.linux.syscall.StructStat stat = statAt(parentFd, name);
+            // Record the new entry before observing cancellation so callers can roll it back.
+            me.zhanghai.android.files.provider.linux.syscall.StructStat stat = inspectAt(parentFd, name);
             if (opened.st_dev != stat.getSt_dev() || opened.st_ino != stat.getSt_ino()) {
                 throw new IOException("The created local entry was replaced before it could be recorded.");
             }
@@ -265,6 +266,33 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
         FileDescriptor parentFd = openDirectory(target.parentId);
         try {
             deleteEntry(target, parentFd);
+        } finally { closeQuietly(parentFd); }
+    }
+
+    /** Deletes a directory only when it is empty; never recursively removes unowned children. */
+    void deleteEmptyDirectory(String id) throws IOException {
+        requireWritable();
+        Node target = node(id);
+        if (target.id.equals(root) || !target.directory) {
+            throw new IOException("The requested entry is not a deletable folder.");
+        }
+        FileDescriptor parentFd = openDirectory(target.parentId);
+        try {
+            verifyAt(parentFd, target);
+            FileDescriptor directoryFd = openChildDirectory(parentFd, target);
+            try {
+                if (!enumerateNodes(target, directoryFd).isEmpty()) {
+                    throw new IOException("The folder contains entries that this operation did not create.");
+                }
+                verifyAt(parentFd, target);
+                checkIo();
+                try {
+                    Syscall.INSTANCE.unlinkAt(parentFd, byteName(target.name), AT_REMOVEDIR);
+                    forget(target);
+                } catch (SyscallException e) {
+                    throw io("Unable to delete the empty local folder", e);
+                }
+            } finally { closeQuietly(directoryFd); }
         } finally { closeQuietly(parentFd); }
     }
 
@@ -462,8 +490,13 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
 
     private me.zhanghai.android.files.provider.linux.syscall.StructStat statAt(FileDescriptor parentFd, String name)
             throws IOException {
+        checkIo();
+        return inspectAt(parentFd, name);
+    }
+
+    private me.zhanghai.android.files.provider.linux.syscall.StructStat inspectAt(FileDescriptor parentFd, String name)
+            throws IOException {
         try {
-            checkIo();
             me.zhanghai.android.files.provider.linux.syscall.StructStat stat =
                     Syscall.INSTANCE.fstatat(parentFd, byteName(name), AT_SYMLINK_NOFOLLOW);
             validateStat(stat, OsConstants.S_ISDIR(stat.getSt_mode()));

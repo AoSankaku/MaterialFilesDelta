@@ -24,7 +24,7 @@ import me.zhanghai.android.files.util.ParcelableState
 import me.zhanghai.android.files.util.use
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
-import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
+import me.zhanghai.android.files.cryptomator.physicalVaultLocation
 
 /** A compact activity reference points to the pane descriptors kept in the cache. */
 @Parcelize
@@ -124,7 +124,7 @@ internal class FilePaneStateStore internal constructor(
                 )
             }
             if (path?.isCryptomatorPath == true) {
-                val root = path.cryptomatorVaultRoot
+                val root = path.physicalVaultLocation
                 FilePaneDescriptor(pane.id, intent = FileListActivity.createViewIntent(root), title = root.name,
                     path = root.toUserFriendlyString(), state = null)
             } else FilePaneDescriptor(

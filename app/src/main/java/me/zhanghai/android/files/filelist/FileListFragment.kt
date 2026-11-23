@@ -86,12 +86,15 @@ import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
-import me.zhanghai.android.files.cryptomator.SolidExplorerFolderDialogFragment
+import me.zhanghai.android.files.cryptomator.SolidExplorerCreateDialogFragment
+import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
+import me.zhanghai.android.files.cryptomator.isSolidExplorerExportable
+import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
+import me.zhanghai.android.files.cryptomator.lockedVaultLocation
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
-import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.app.application
 import me.zhanghai.android.files.app.RecoveryStore
 import me.zhanghai.android.files.app.clipboardManager
@@ -122,7 +125,6 @@ import me.zhanghai.android.files.navigation.NavigationRootMapLiveData
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
-import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
 import me.zhanghai.android.files.terminal.Terminal
@@ -275,7 +277,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         } else {
             argsPath ?: Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
         }
-        if (path.isLockedCryptomatorPath) path.cryptomatorVaultRoot else path
+        path.lockedVaultLocation
     }
 
     private var currentVaultRoot: Path? = null
@@ -323,19 +325,27 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        parentFragmentManager.setFragmentResultListener(
+        childFragmentManager.setFragmentResultListener(
             CryptomatorUnlockDialogFragment.RESULT_KEY, this
         ) { _, result ->
             val path = result.getParcelable<android.os.Parcelable>(CryptomatorUnlockDialogFragment.RESULT_PATH) as? Path
             if (path != null && this::layoutManager.isInitialized) navigateTo(path)
         }
         childFragmentManager.setFragmentResultListener(
-            SolidExplorerFolderDialogFragment.RAW_FOLDER_RESULT, this
+            CryptomatorUnlockDialogFragment.RESULT_RAW, this
         ) { _, result ->
             val path = result.getParcelableSafe<android.os.Parcelable>(
-                SolidExplorerFolderDialogFragment.RAW_FOLDER_PATH
+                CryptomatorUnlockDialogFragment.RESULT_PATH
             ) as? Path
-            if (path != null && this::layoutManager.isInitialized) navigateTo(path)
+            if (path != null && !path.isLockedCryptomatorPath && this::layoutManager.isInitialized) {
+                layoutManager.onSaveInstanceState()?.let { viewModel.navigateIntoRawVault(it, path) }
+            }
+        }
+        childFragmentManager.setFragmentResultListener(
+            SolidExplorerCreateDialogFragment.RESULT_KEY, this
+        ) { _, result ->
+            val path = result.getParcelableSafe<android.os.Parcelable>(SolidExplorerCreateDialogFragment.RESULT_PATH) as? Path
+            if (path != null) CryptomatorUnlockDialogFragment.show(this, path, solid = true)
         }
 
         setHasOptionsMenu(true)
@@ -460,6 +470,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 R.id.action_create_file -> showCreateFileDialog()
                 R.id.action_create_directory -> showCreateDirectoryDialog()
                 R.id.action_create_vault -> createVault()
+                R.id.action_create_solid_explorer -> createSolidExplorerFolder()
             }
             // Returning false causes the speed dial to close without animation.
             //return false
@@ -566,7 +577,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             if (path == null) {
                 path = Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
             }
-            if (path.isLockedCryptomatorPath) path = path.cryptomatorVaultRoot
+            path = path.lockedVaultLocation
             if (!viewModel.hasTrail) {
                 viewModel.resetTo(path)
             }
@@ -1094,6 +1105,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         adapter.setDirectoryContentsSharedCacheEnabled(viewModel.rawVaultScope == null)
         if (stateful is Success) initialPanePath = null
         if (stateful is Failure) {
+            if (currentPath.isLockedCryptomatorPath) {
+                resetLockedVault()
+                return
+            }
             // Missing archive entries or volumes do not prove the pane's folder was deleted.
             if (!currentPath.isArchivePath && isMissingPanePathFailure(stateful.throwable)) {
                 // App mutations can remove this pane's directory after its initial load too.
@@ -1112,7 +1127,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 requestedInitialVaultUnlock = true
                 val root = currentVaultRoot!!
                 binding.root.post {
-                    if (isResumed) CryptomatorUnlockDialogFragment.show(this, root)
+                    if (isResumed) CryptomatorUnlockDialogFragment.show(
+                        this, root, solid = root.isSolidExplorerFolderLocation && !CryptomatorVault.isVaultRoot(root)
+                    )
                 }
             }
             updateBottomToolbar()
@@ -1523,11 +1540,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     internal fun resetLockedVault() {
         if (!viewModel.hasTrail) return
         val snapshot = viewModel.saveState(null)
-        val locked = snapshot.trailData.trail.firstOrNull { it.isLockedCryptomatorPath } ?: return
+        if (snapshot.trailData.trail.none { it.isLockedCryptomatorPath }) return
         viewModel.selectFiles(viewModel.selectedFiles, false)
         viewModel.clearPasteState()
         collapseSearchView()
-        viewModel.resetTo(if (currentPath.isCryptomatorPath) locked.cryptomatorVaultRoot else currentPath)
+        viewModel.resetTo(currentPath.lockedVaultLocation)
     }
 
     override fun copyPath(path: Path) {
@@ -1843,7 +1860,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun copyFiles(files: FileItemSet) {
-        if (!allowVaultOperation(files.map { it.path })) return
+        val export = files.isNotEmpty() && files.all { it.path.isSolidExplorerExportable }
+        if (!export && !allowVaultOperation(files.map { it.path })) return
+        if (viewModel.pasteState.files.any { it.path.isSolidExplorerExportable != export }) {
+            viewModel.clearPasteState()
+        }
         viewModel.addToPasteState(true, files)
         viewModel.selectFiles(files, false)
     }
@@ -1975,7 +1996,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             val areAllFilesArchivePaths = files.all { it.path.isArchivePath }
             bottomActionMode.title = getString(
                 if (pasteState.copy) {
-                    if (areAllFilesArchivePaths) {
+                    if (files.all { it.path.isSolidExplorerExportable }) {
+                        R.string.solid_explorer_export_count
+                    } else if (areAllFilesArchivePaths) {
                         R.string.file_list_paste_extract_title_format
                     } else {
                         R.string.file_list_paste_copy_title_format
@@ -1989,7 +2012,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             val isCurrentPathReadOnly = viewModel.currentPath.fileSystem.isReadOnly
             bottomActionMode.menu.findItem(R.id.action_paste)
                 .setTitle(
-                    if (areAllFilesArchivePaths) R.string.file_list_paste_action_extract_here else R.string.paste
+                    when {
+                        areAllFilesArchivePaths -> R.string.file_list_paste_action_extract_here
+                        files.all { it.path.isSolidExplorerExportable } && !currentPath.isCryptomatorPath ->
+                            R.string.solid_explorer_export_action
+                        else -> R.string.paste
+                    }
                 )
                 .isEnabled = !isCurrentPathReadOnly
         }
@@ -2021,8 +2049,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 if (areAllFilesArchivePaths) R.drawable.extract_icon_control_normal_24dp
                 else R.drawable.copy_icon_control_normal_24dp
             )
-            .setTitle(if (areAllFilesArchivePaths) R.string.file_list_select_action_extract else R.string.copy)
-            .isVisible = files.none { it.path.isCryptomatorContentPath }
+            .setTitle(when {
+                areAllFilesArchivePaths -> R.string.file_list_select_action_extract
+                files.all { it.path.isSolidExplorerExportable } -> R.string.solid_explorer_export_action
+                else -> R.string.copy
+            })
+            .isVisible = files.all { it.path.isSolidExplorerExportable } ||
+                files.none { it.path.isCryptomatorContentPath }
         val hasSameParent = files.map { it.path.parent }.distinct().size == 1
         val canRename = !isShowingRecentFiles && !isAnyFileReadOnly &&
             (files.size == 1 || (!viewModel.searchState.isSearching && hasSameParent))
@@ -2099,6 +2132,30 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun pasteFiles(targetDirectory: Path) {
         if (!requireOrdinaryDirectory()) return
         val pasteState = viewModel.pasteState
+        if (pasteState.copy && pasteState.files.isNotEmpty() &&
+            pasteState.files.all { it.path.isSolidExplorerExportable }
+        ) {
+            val sources = makePathListForJob(pasteState.files)
+            if (targetDirectory.isCryptomatorPath) {
+                FileJobService.copy(sources, targetDirectory, requireContext())
+                viewModel.clearPasteState()
+            } else if (!targetDirectory.isLinuxPath) {
+                showToast(R.string.solid_explorer_export_location)
+            } else {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.solid_explorer_export_action)
+                    .setMessage(R.string.solid_explorer_export_message)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.solid_explorer_export_action) { _, _ ->
+                        if (sources.all { it.isSolidExplorerExportable }) {
+                            FileJobService.exportSolidExplorer(sources, targetDirectory, requireContext())
+                        } else showToast(R.string.solid_explorer_unlock_error)
+                        viewModel.clearPasteState()
+                    }
+                    .show()
+            }
+            return
+        }
         if (pasteState.files.any { it.path.isCryptomatorContentPath }) {
             showToast(R.string.cryptomator_operation_unsupported)
             viewModel.clearPasteState()
@@ -2148,7 +2205,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val pickOptions = viewModel.pickOptions
         if (pickOptions != null) {
             if (file.attributes.isDirectory) {
-                navigateTo(file.path)
+                if (file.isVaultLauncher && file.path.isSolidExplorerFolderLocation) {
+                    val state = layoutManager.onSaveInstanceState() ?: return
+                    viewModel.navigateIntoRawVault(state, file.path)
+                } else navigateTo(file.path)
             } else {
                 when (pickOptions.mode) {
                     PickOptions.Mode.OPEN_FILE -> pickFiles(fileItemSetOf(file))
@@ -2159,10 +2219,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return
         }
         if (Build.VERSION.SDK_INT >= 26 && file.attributesNoFollowLinks.isDirectory &&
-            (file.path.isLinuxPath || file.path.isDocumentPath || file.path.isCryptomatorPath) &&
-            file.path.name.endsWith(".sec", ignoreCase = true)
-        ) {
-            SolidExplorerFolderDialogFragment.show(this, file.path)
+            file.path.isSolidExplorerFolderLocation) {
+            CryptomatorUnlockDialogFragment.show(this, file.path, solid = true)
             return
         }
         if (file.path.isCryptomatorPath && !file.attributes.isDirectory) {
@@ -2241,6 +2299,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         if (shouldOpenAudioPreview(mimeType, withChooser, path.isCryptomatorPath)) {
             startActivitySafe(VideoPreviewActivity.createIntent(requireContext(), path, mimeType))
+            return
+        }
+        if (path.isSolidExplorerPath && mimeType.isImage) {
+            me.zhanghai.android.files.cryptomator.CryptomatorFileDialogFragment.show(this, path)
             return
         }
         if ((mimeType.isImage || mimeType.isVideo) && (!withChooser || path.isCryptomatorPath)) {
@@ -2492,6 +2554,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return
         }
         createVaultLauncher.launch(CryptomatorCreateActivity.createIntent(requireContext(), currentPath))
+    }
+
+    private fun createSolidExplorerFolder() {
+        if (!requireOrdinaryDirectory()) return
+        if (Build.VERSION.SDK_INT < 26 || !currentPath.isLinuxPath) {
+            showToast(R.string.cryptomator_create_unsupported)
+            return
+        }
+        SolidExplorerCreateDialogFragment.show(this, currentPath)
     }
 
     override fun encryptFolder(file: FileItem) {

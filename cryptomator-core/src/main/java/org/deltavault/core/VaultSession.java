@@ -524,7 +524,8 @@ public final class VaultSession implements AutoCloseable {
 		}
 	}
 
-	boolean isOpenForStream() {
+	/** Returns whether this session can still serve vault operations. */
+	public boolean isOpen() {
 		return !closed;
 	}
 

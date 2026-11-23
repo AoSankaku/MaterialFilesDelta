@@ -18,6 +18,8 @@ import java.io.IOException
 object CryptomatorVault {
     private val markers = listOf("vault.cryptomator", "masterkey.cryptomator")
 
+    internal fun hasVaultFiles(fileNames: Set<String>): Boolean = fileNames.containsAll(markers)
+
     fun isVaultRoot(path: Path): Boolean = isVaultRootWithAttributes(path, null)
 
     internal fun isVaultRoot(path: Path, attributes: BasicFileAttributes): Boolean =

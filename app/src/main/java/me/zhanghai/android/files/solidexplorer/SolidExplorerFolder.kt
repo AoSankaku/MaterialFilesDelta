@@ -127,6 +127,10 @@ internal class SolidExplorerFolder private constructor(
         override fun close() = source.close()
     }
 
+    internal fun ensureOpen() {
+        withKey {}
+    }
+
     private inline fun <T> withKey(block: (ByteArray) -> T): T = synchronized(keyLock) {
         if (closed) throw IOException("Solid Explorer folder is locked")
         block(key)

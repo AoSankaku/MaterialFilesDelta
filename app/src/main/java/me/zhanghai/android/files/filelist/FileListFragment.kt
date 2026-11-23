@@ -2159,7 +2159,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return
         }
         if (Build.VERSION.SDK_INT >= 26 && file.attributesNoFollowLinks.isDirectory &&
-            (file.path.isLinuxPath || file.path.isDocumentPath) &&
+            (file.path.isLinuxPath || file.path.isDocumentPath || file.path.isCryptomatorPath) &&
             file.path.name.endsWith(".sec", ignoreCase = true)
         ) {
             SolidExplorerFolderDialogFragment.show(this, file.path)

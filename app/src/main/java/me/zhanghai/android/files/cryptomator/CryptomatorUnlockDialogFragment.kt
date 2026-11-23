@@ -64,9 +64,8 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         }
         password = TextInputEditText(input.context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSingleLine = true
-            isSaveEnabled = false
-            if (Build.VERSION.SDK_INT >= 26) importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            if (Build.VERSION.SDK_INT >= 26) SecureViews.secure(this)
+            else isSaveEnabled = false
         }
         input.addView(password)
         try {

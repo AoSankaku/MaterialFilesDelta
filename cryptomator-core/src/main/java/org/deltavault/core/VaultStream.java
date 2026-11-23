@@ -104,7 +104,7 @@ public final class VaultStream implements AutoCloseable {
 	void initialize(RemoteStore.Reader newReader) throws IOException {
 		if (newReader == null) throw new IOException("Storage provider returned no ciphertext reader");
 		synchronized (readerGate) {
-			if (closed || !owner.isOpenForStream()) {
+			if (closed || !owner.isOpen()) {
 				newReader.close();
 				throw new IOException("Vault session was closed while opening the file");
 			}
@@ -210,7 +210,7 @@ public final class VaultStream implements AutoCloseable {
 	}
 
 	private void ensureActive() throws IOException {
-		if (closed || !owner.isOpenForStream()) throw new IOException("Vault session or encrypted file stream is closed");
+		if (closed || !owner.isOpen()) throw new IOException("Vault session or encrypted file stream is closed");
 	}
 
 	private void wipeCache() {

@@ -13,6 +13,13 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.channels.ReadableByteChannel
 import java.nio.charset.StandardCharsets
+import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import java8.nio.file.LinkOption
 import java8.nio.file.FileSystem
 import java8.nio.file.FileAlreadyExistsException
@@ -38,6 +45,7 @@ import org.deltavault.core.VaultSession
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,9 +58,184 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
+private const val SAMPLE_SEC_KEY_NAME = "cH09dxvNAvxFA47kTOJyGG8nloU"
+private const val SAMPLE_SEC_FILE_NAME = "uPM9LnKIYqUNZDwhrQZl53NBOQ_2Na6w"
+private const val SAMPLE_SEC_KEY_BYTES =
+    "b6f7da809b5e8c331cbe4cc2c0258499647558088413189c912dd76764044f076dd65415"
+private const val SAMPLE_SEC_FILE_BYTES =
+    "b6f7da809b5e8c331cbe4cc2c02584995de64e2513a197a6ef857053502e08f51ab44d28558b3a2a8ac59f9f37836365"
+
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
+    @Test
+    fun solidExplorerFolderInsideCryptomatorUsesScopedReadOnlyStorage() {
+        val fixture = Fixture()
+        try {
+            val root = fixture.mount()
+            val secPath = root.resolve("sample.sec")
+            CryptomatorFileSystemProvider.createDirectory(secPath)
+            write(secPath.resolve(SAMPLE_SEC_KEY_NAME), hex(SAMPLE_SEC_KEY_BYTES))
+            write(secPath.resolve(SAMPLE_SEC_FILE_NAME), hex(SAMPLE_SEC_FILE_BYTES))
+
+            val session = fixture.entry.session
+            val directory = session.list("").single { it.name == "sample.sec" }
+            val tree = cryptomatorFolderStorage(secPath as CryptomatorPath)
+            val nodeTree = cryptomatorFolderStorage(session, directory)
+            val folder = me.zhanghai.android.files.solidexplorer.SolidExplorerFolder.unlock(
+                tree, "test".toCharArray()
+            )
+            try {
+                val entry = folder.list().single()
+                assertEquals("test.txt", entry.name)
+                assertEquals("testtesttest", folder.readFile(entry, 12).toString(Charsets.UTF_8))
+                val reader = folder.openReader(entry)
+                try {
+                    assertEquals(12L, reader.size())
+                    val range = ByteArray(7)
+                    reader.readFully(3, range, 1, 5)
+                    assertEquals("ttest", String(range, 1, 5, Charsets.UTF_8))
+                    assertEquals(setOf(SAMPLE_SEC_KEY_NAME, SAMPLE_SEC_FILE_NAME),
+                        nodeTree.children(nodeTree.rootId()).map { it.name }.toSet())
+
+                    assertThrows(IOException::class.java) {
+                        tree.create(tree.rootId(), "not-allowed", false)
+                    }
+                    val fileDocument = tree.children(tree.rootId()).single { it.name != SAMPLE_SEC_KEY_NAME }
+                    assertThrows(IOException::class.java) {
+                        tree.write(fileDocument.id, byteArrayOf(1))
+                    }
+
+                    // The dialog's child storage scope and any open preview reader must stop on parent lock.
+                    fixture.revoke()
+                    assertThrows(IOException::class.java) { tree.children(tree.rootId()) }
+                    assertThrows(IOException::class.java) { nodeTree.children(nodeTree.rootId()) }
+                    assertThrows(IOException::class.java) { folder.list() }
+                    assertThrows(IOException::class.java) { reader.readFully(0, ByteArray(1), 0, 1) }
+                } finally {
+                    reader.close()
+                }
+            } finally {
+                folder.close()
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun solidExplorerMetadataAndTextWorkWithNonSeekableCryptomatorStorage() {
+        val backing = MemoryDocuments()
+        val rawTree = NonSeekableTree(backing.view())
+        val password = "nonseekable outer passphrase".toCharArray()
+        val session = VaultCreator.create(LocalStore(rawTree), password)
+        try {
+            val directory = session.createDirectoryNode("", "sample.sec")
+            session.writeNew(directory.directoryId, SAMPLE_SEC_KEY_NAME, hex(SAMPLE_SEC_KEY_BYTES))
+            session.writeNew(directory.directoryId, SAMPLE_SEC_FILE_NAME, hex(SAMPLE_SEC_FILE_BYTES))
+
+            val rawFile = rawTree.children(rawTree.rootId()).first { !it.directory }
+            rawTree.read(rawFile.id).use { assertTrue(it.read() >= 0) }
+            assertThrows(IOException::class.java) { rawTree.openReader(rawFile.id) }
+
+            val scopedTree = cryptomatorFolderStorage(session, directory)
+            me.zhanghai.android.files.solidexplorer.SolidExplorerFolder.unlock(
+                scopedTree, "test".toCharArray()
+            ).use { folder ->
+                val entry = folder.list().single()
+                assertEquals("test.txt", entry.name)
+                assertEquals("testtesttest", folder.readFile(entry, 12).toString(Charsets.UTF_8))
+                folder.openReader(entry).use { reader ->
+                    val text = ByteArray(reader.size().toInt())
+                    reader.readFully(0, text, 0, text.size)
+                    assertEquals("testtesttest", String(text, Charsets.UTF_8))
+                }
+            }
+        } finally {
+            session.close()
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun cryptomatorVaultInsideSolidExplorerFolderUnlocksAndReadsNestedFile() {
+        for (supportsSeekableReads in listOf(true, false)) {
+            verifyCryptomatorVaultInsideSolidExplorerFolder(supportsSeekableReads)
+        }
+    }
+
+    private fun verifyCryptomatorVaultInsideSolidExplorerFolder(supportsSeekableReads: Boolean) {
+        val password = "nested vault passphrase".toCharArray()
+        val backing = MemoryDocuments()
+        val rawTree = backing.view()
+        val rawStore = LocalStore(rawTree)
+        val nestedSession = VaultCreator.create(rawStore, password)
+        val content = "inside the nested vault".toByteArray(Charsets.UTF_8)
+        val secTree = MemorySolidTree("outer folder password".toCharArray(), supportsSeekableReads)
+        try {
+            val innerDirectory = nestedSession.createDirectoryNode("", "nested")
+            nestedSession.writeNew(innerDirectory.directoryId, "inside.txt", content)
+            val outerRoot = secTree.create(secTree.rootId(), "vault", true)
+            copyEncryptedTree(rawTree, rawTree.rootId(), secTree, outerRoot.id)
+            nestedSession.close()
+
+            val encryptedMetadata = secTree.children(secTree.rootId()).single { !it.directory }
+            secTree.read(encryptedMetadata.id).use { assertTrue(it.read() >= 0) }
+            if (supportsSeekableReads) {
+                secTree.openReader(encryptedMetadata.id).close()
+            } else {
+                assertThrows(IOException::class.java) { secTree.openReader(encryptedMetadata.id) }
+            }
+
+            me.zhanghai.android.files.solidexplorer.SolidExplorerFolder.unlock(
+                secTree, "outer folder password".toCharArray()
+            ).use { solidFolder ->
+                val rootEntry = solidFolder.list().single()
+                val failedAttemptStore = SolidExplorerVaultStore(solidFolder, rootEntry)
+                try {
+                    assertThrows(IOException::class.java) {
+                        VaultSession.unlock(failedAttemptStore, "wrong inner password".toCharArray())
+                    }
+                } finally {
+                    failedAttemptStore.close()
+                }
+                assertEquals("vault", solidFolder.list().single().name)
+
+                val remoteStore = SolidExplorerVaultStore(solidFolder, rootEntry)
+                try {
+                    assertThrows(IOException::class.java) {
+                        remoteStore.put("d/forbidden", byteArrayOf(1), null, true)
+                    }
+                    val opened = VaultSession.unlock(remoteStore, password.clone())
+                    try {
+                        val directory = opened.list("").single()
+                        assertEquals("nested", directory.name)
+                        val node = opened.list(directory.directoryId).single()
+                        assertEquals("inside.txt", node.name)
+                        opened.read(node).use { assertArrayEquals(content, it.bytes) }
+                        opened.openNestedReader(node).use { reader ->
+                            assertEquals(content.size.toLong(), reader.size())
+                            val range = ByteArray(9)
+                            reader.readFully(4, range, 2, range.size - 2)
+                            assertEquals(content.copyOfRange(4, 11).toString(Charsets.UTF_8),
+                                String(range, 2, range.size - 2, Charsets.UTF_8))
+                        }
+                    } finally {
+                        opened.close()
+                    }
+                    // Closing the inner session must not close the containing Solid Explorer folder.
+                    assertEquals("vault", solidFolder.list().single().name)
+                } finally {
+                    remoteStore.close()
+                }
+            }
+        } finally {
+            // VaultSession.close() owns and closes the raw store, including this tree.
+            nestedSession.close()
+            password.fill('\u0000')
+        }
+    }
+
     @Test
     fun foreignMoveNotifiesTheRemovedSourceAndPublishedTarget() {
         TestFileSystemProvider.install()
@@ -412,6 +595,204 @@ class CryptomatorFileSystemTest {
     }
 
     private fun read(path: Path): ByteArray = CryptomatorFileSystemProvider.newInputStream(path).use { it.readBytes() }
+
+    private fun write(path: Path, bytes: ByteArray) {
+        CryptomatorFileSystemProvider.newOutputStream(path).use { it.write(bytes) }
+    }
+
+    private fun hex(value: String): ByteArray = ByteArray(value.length / 2) {
+        value.substring(it * 2, it * 2 + 2).toInt(16).toByte()
+    }
+
+    private fun copyEncryptedTree(
+        source: LocalStore.DocumentTree,
+        sourceParentId: String,
+        destination: MemorySolidTree,
+        destinationParentId: String
+    ) {
+        for (document in source.children(sourceParentId)) {
+            if (document.directory) {
+                val directory = destination.create(destinationParentId, document.name, true)
+                copyEncryptedTree(source, document.id, destination, directory.id)
+            } else {
+                val bytes = source.read(document.id).use { it.readBytes() }
+                try {
+                    destination.addFile(destinationParentId, document.name, bytes)
+                } finally {
+                    bytes.fill(0)
+                }
+            }
+        }
+    }
+
+    private class NonSeekableTree(
+        private val delegate: LocalStore.DocumentTree
+    ) : LocalStore.DocumentTree by delegate {
+        override fun openReader(id: String): RemoteStore.Reader =
+            throw IOException("Seekable reads are not supported")
+    }
+
+    /** Builds an in-memory, legacy-name .sec tree around a real format-8 vault. */
+    private class MemorySolidTree(
+        password: CharArray,
+        private val supportsSeekableReads: Boolean
+    ) : LocalStore.DocumentTree {
+        private data class Item(
+            val id: String,
+            val parentId: String?,
+            val name: String,
+            val directory: Boolean,
+            var bytes: ByteArray = ByteArray(0)
+        )
+
+        private val lock = Any()
+        private val salt = ByteArray(16) { it.toByte() }
+        private val nameIv = ByteArray(16) { (0x30 + it).toByte() }
+        private val key: ByteArray
+        private val items = linkedMapOf("root" to Item("root", null, "", true))
+        private var nextId = 0
+        private var nextFileIv = 1
+        private var closed = false
+
+        init {
+            val spec = PBEKeySpec(password, salt, 1024, 256)
+            try {
+                key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1")
+                    .generateSecret(spec).encoded
+            } finally {
+                spec.clearPassword()
+                password.fill('\u0000')
+            }
+            addRaw("root", encryptName(".key"), false, makeHeader(nameIv))
+        }
+
+        override fun rootId(): String = "root"
+
+        override fun children(id: String): List<LocalStore.Document> = synchronized(lock) {
+            ensureOpen()
+            val parent = item(id)
+            if (!parent.directory) throw IOException("Not a folder")
+            items.values.filter { it.parentId == id }
+                .map { LocalStore.Document(it.id, it.name, it.directory) }
+        }
+
+        override fun read(id: String): InputStream = synchronized(lock) {
+            ensureOpen()
+            val value = item(id)
+            if (value.directory) throw IOException("Cannot read a folder")
+            ByteArrayInputStream(value.bytes.clone())
+        }
+
+        override fun openReader(id: String): RemoteStore.Reader {
+            if (!supportsSeekableReads) throw IOException("Seekable reads are not supported")
+            val bytes = synchronized(lock) {
+                ensureOpen()
+                val value = item(id)
+                if (value.directory) throw IOException("Cannot read a folder")
+                value.bytes.clone()
+            }
+            return object : RemoteStore.Reader {
+                private var readerClosed = false
+                override fun size(): Long = bytes.size.toLong()
+                override fun readFully(position: Long, destination: ByteArray, offset: Int, length: Int) {
+                    if (readerClosed) throw IOException("Reader closed")
+                    RemoteStore.checkRange(bytes.size.toLong(), position, destination, offset, length)
+                    System.arraycopy(bytes, position.toInt(), destination, offset, length)
+                }
+                override fun close() {
+                    if (readerClosed) return
+                    readerClosed = true
+                    bytes.fill(0)
+                }
+            }
+        }
+
+        override fun write(id: String, ciphertext: ByteArray) = readOnly()
+        override fun write(id: String, ciphertext: ReadableByteChannel, size: Long) = readOnly()
+
+        override fun create(parentId: String, name: String, directory: Boolean): LocalStore.Document {
+            if (!directory) throw IOException("Files must be added with ciphertext")
+            val encoded = encryptName(name)
+            return addRaw(parentId, encoded, true, ByteArray(0))
+        }
+
+        fun addFile(parentId: String, name: String, plaintext: ByteArray): LocalStore.Document {
+            val encoded = encryptName(name)
+            val iv = ByteArray(16).also {
+                val counter = nextFileIv++
+                it[12] = (counter ushr 24).toByte()
+                it[13] = (counter ushr 16).toByte()
+                it[14] = (counter ushr 8).toByte()
+                it[15] = counter.toByte()
+            }
+            val header = makeHeader(iv)
+            val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+            }
+            val encrypted = cipher.doFinal(plaintext)
+            val bytes = header + encrypted
+            try {
+                return addRaw(parentId, encoded, false, bytes)
+            } finally {
+                iv.fill(0)
+                header.fill(0)
+                encrypted.fill(0)
+                bytes.fill(0)
+            }
+        }
+
+        override fun rename(id: String, newName: String): LocalStore.Document = readOnly()
+        override fun delete(id: String) = readOnly()
+
+        override fun close() {
+            synchronized(lock) {
+                if (closed) return
+                closed = true
+                key.fill(0)
+                items.values.forEach { it.bytes.fill(0) }
+                items.clear()
+            }
+        }
+
+        private fun addRaw(
+            parentId: String,
+            encodedName: String,
+            directory: Boolean,
+            bytes: ByteArray
+        ): LocalStore.Document = synchronized(lock) {
+            ensureOpen()
+            val parent = item(parentId)
+            if (!parent.directory) throw IOException("Not a folder")
+            if (items.values.any { it.parentId == parentId && it.name == encodedName }) {
+                throw IOException("Duplicate encrypted name")
+            }
+            val id = "solid-${++nextId}"
+            val item = Item(id, parentId, encodedName, directory, bytes.clone())
+            items[id] = item
+            LocalStore.Document(id, encodedName, directory)
+        }
+
+        private fun encryptName(name: String): String {
+            val cipher = Cipher.getInstance("AES/CTR/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(nameIv))
+            }
+            return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(cipher.doFinal(name.toByteArray(Charsets.UTF_8)))
+        }
+
+        private fun makeHeader(iv: ByteArray): ByteArray {
+            val mac = Mac.getInstance("HmacSHA256").apply {
+                init(SecretKeySpec(key, "HmacSHA256"))
+                update("SE-check".toByteArray(Charsets.US_ASCII))
+            }
+            val check = mac.doFinal(iv).copyOf(4)
+            return (salt + iv + check).also { check.fill(0) }
+        }
+
+        private fun item(id: String): Item = items[id] ?: throw IOException("Unknown document")
+        private fun ensureOpen() { if (closed) throw IOException("Tree is closed") }
+        private fun readOnly(): Nothing = throw IOException("Read-only")
+    }
 
     private fun expectCopyFailure(copy: () -> Unit) {
         try {

@@ -17,12 +17,15 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.deltavault.core.RemoteStore;
 import org.deltavault.core.VaultSession;
 import org.deltavault.core.VaultStream;
 
 import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
+
+import me.zhanghai.android.files.R;
 
 /** Key-owning UI shell. All untrusted document parsing runs in PreviewRendererService. */
 final class DocumentPreview implements DocumentViewer {
@@ -83,6 +86,12 @@ final class DocumentPreview implements DocumentViewer {
         this(activity, views, () -> new PreviewSource(activity, imageFile), PreviewImageDecoder.expectedKind(filename), filename, failure);
     }
 
+    DocumentPreview(Activity activity, SecureViews views, RemoteStore.Reader reader, String filename, Runnable failure) throws IOException {
+        this(activity, views, () -> new PreviewSource(activity, reader,
+                        isPdf(filename) ? PreviewSource.MAX_PDF_BYTES : PreviewSource.MAX_IMAGE_BYTES, "Document"),
+                isPdf(filename) ? "pdf" : PreviewImageDecoder.expectedKind(filename), filename, failure);
+    }
+
     private DocumentPreview(Activity activity, SecureViews views, SourceFactory sourceFactory, String kind, String filename, Runnable failure) throws IOException {
         this.activity = activity;
         PreviewSource source = null;
@@ -98,10 +107,10 @@ final class DocumentPreview implements DocumentViewer {
             view.setSaveEnabled(false);
             view.setFocusable(false);
             TextView heading = views.text(filename, 16, views.INK);
-            status = views.text("読み込み中…", 14, views.MUTED);
+            status = views.text(activity.getString(R.string.loading), 14, views.MUTED);
             image = new ZoomImageView(activity);
-            previous = views.button("前のページ", () -> changePage(-1));
-            next = views.button("次のページ", () -> changePage(1));
+            previous = views.button(activity.getString(R.string.secure_preview_previous_page), () -> changePage(-1));
+            next = views.button(activity.getString(R.string.secure_preview_next_page), () -> changePage(1));
             pageCount = views.text("", 14, views.MUTED);
             LinearLayout pager = new LinearLayout(activity);
             pager.setOrientation(LinearLayout.HORIZONTAL);
@@ -265,7 +274,7 @@ final class DocumentPreview implements DocumentViewer {
         // The callback's bitmap was discarded while hidden. If the Activity resumed before
         // this main-thread bookkeeping ran, request a fresh result now.
         if (foreground) {
-            status.setText("読み込み中…");
+            status.setText(R.string.loading);
             requestPage(currentPage);
         }
     }
@@ -282,7 +291,7 @@ final class DocumentPreview implements DocumentViewer {
         if (closed || loading || current == null || page < 0 || page >= totalPages) return;
         loading = true;
         image.clearImage();
-        status.setText("読み込み中…");
+        status.setText(R.string.loading);
         updatePager();
         try {
             current.renderPage(token, page);
@@ -330,10 +339,10 @@ final class DocumentPreview implements DocumentViewer {
             // Keep an in-flight deadline active. Otherwise a stuck parser hidden in the
             // background could lose its timeout and remain bound after the Activity returns.
             image.clearImage();
-            status.setText("一時停止中");
+            status.setText(R.string.secure_preview_paused);
             updatePager();
         } else if (image.currentImage() == null && totalPages > 0) {
-            status.setText("読み込み中…");
+            status.setText(R.string.loading);
             requestPage(currentPage);
         }
     }

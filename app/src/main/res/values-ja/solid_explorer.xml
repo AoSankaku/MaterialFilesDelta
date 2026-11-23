@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="solid_explorer_unlock_title">Solid Explorer フォルダーのロック解除</string>
+    <string name="solid_explorer_password">パスワード</string>
+    <string name="solid_explorer_password_required">フォルダーのパスワードを入力してください。</string>
+    <string name="solid_explorer_unlocking">フォルダーをロック解除しています…</string>
+    <string name="solid_explorer_unlock_error">フォルダーのロックを解除できませんでした。パスワードと、暗号化フォルダーのファイルがそろっていることを確認してください。</string>
+    <string name="solid_explorer_open_raw">通常のフォルダーとして開く</string>
+    <string name="solid_explorer_empty">このフォルダーは空です。</string>
+    <string name="solid_explorer_list_error">フォルダーを開けませんでした。</string>
+    <string name="solid_explorer_preview_unsupported">この種類のファイルはプレビューできません。</string>
+    <string name="solid_explorer_preview_error">ファイルをプレビューできませんでした。</string>
+</resources>

@@ -86,6 +86,7 @@ import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
+import me.zhanghai.android.files.cryptomator.SolidExplorerFolderDialogFragment
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
@@ -121,6 +122,7 @@ import me.zhanghai.android.files.navigation.NavigationRootMapLiveData
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
 import me.zhanghai.android.files.terminal.Terminal
@@ -168,6 +170,7 @@ import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.util.fadeToVisibilityUnsafe
 import me.zhanghai.android.files.util.getDimensionDp
 import me.zhanghai.android.files.util.getQuantityString
+import me.zhanghai.android.files.util.getParcelableSafe
 import me.zhanghai.android.files.util.hasSw600Dp
 import me.zhanghai.android.files.util.isOrientationLandscape
 import me.zhanghai.android.files.util.putArgs
@@ -324,6 +327,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             CryptomatorUnlockDialogFragment.RESULT_KEY, this
         ) { _, result ->
             val path = result.getParcelable<android.os.Parcelable>(CryptomatorUnlockDialogFragment.RESULT_PATH) as? Path
+            if (path != null && this::layoutManager.isInitialized) navigateTo(path)
+        }
+        childFragmentManager.setFragmentResultListener(
+            SolidExplorerFolderDialogFragment.RAW_FOLDER_RESULT, this
+        ) { _, result ->
+            val path = result.getParcelableSafe<android.os.Parcelable>(
+                SolidExplorerFolderDialogFragment.RAW_FOLDER_PATH
+            ) as? Path
             if (path != null && this::layoutManager.isInitialized) navigateTo(path)
         }
 
@@ -2145,6 +2156,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     PickOptions.Mode.OPEN_DIRECTORY -> {}
                 }
             }
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 26 && file.attributesNoFollowLinks.isDirectory &&
+            (file.path.isLinuxPath || file.path.isDocumentPath) &&
+            file.path.name.endsWith(".sec", ignoreCase = true)
+        ) {
+            SolidExplorerFolderDialogFragment.show(this, file.path)
             return
         }
         if (file.path.isCryptomatorPath && !file.attributes.isDirectory) {

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="solid_explorer_unlock_title">Unlock Solid Explorer folder</string>
+    <string name="solid_explorer_password">Password</string>
+    <string name="solid_explorer_password_required">Enter the folder password.</string>
+    <string name="solid_explorer_unlocking">Unlocking folder…</string>
+    <string name="solid_explorer_unlock_error">Couldn’t unlock this folder. Check the password and make sure the encrypted folder is complete.</string>
+    <string name="solid_explorer_open_raw">Open as folder</string>
+    <string name="solid_explorer_empty">This folder is empty.</string>
+    <string name="solid_explorer_list_error">Couldn’t open this folder.</string>
+    <string name="solid_explorer_preview_unsupported">This file type doesn’t have a preview.</string>
+    <string name="solid_explorer_preview_error">Couldn’t preview this file.</string>
+</resources>

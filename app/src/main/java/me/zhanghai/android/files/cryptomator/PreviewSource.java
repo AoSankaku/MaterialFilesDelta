@@ -34,11 +34,18 @@ final class PreviewSource implements AutoCloseable {
         long length;
         try { length = stream.size(); }
         catch (IOException | RuntimeException | LinkageError | OutOfMemoryError e) { stream.close(); throw e; }
-        if (length < 0 || length > maxBytes) { stream.close(); throw new IOException(description + " exceeds the preview size limit"); }
-        ReadCallback created;
-        try { created = new ReadCallback(stream, null, length); }
-        catch (OutOfMemoryError e) { stream.close(); throw e; }
-        callback = created;
+        callback = forStream(length, maxBytes, description, stream::read, stream::close);
+        open(context);
+    }
+
+    PreviewSource(Context context, RemoteStore.Reader reader, long maxBytes, String description) throws IOException {
+        long length;
+        try { length = reader.size(); }
+        catch (RuntimeException | LinkageError | OutOfMemoryError e) { reader.close(); throw e; }
+        callback = forStream(length, maxBytes, description, (position, data, offset, amount) -> {
+            reader.readFully(position, data, offset, amount);
+            return amount;
+        }, reader::close);
         open(context);
     }
 
@@ -48,7 +55,12 @@ final class PreviewSource implements AutoCloseable {
             throw new IOException("Image exceeds the preview size limit");
         }
         ReadCallback created;
-        try { created = new ReadCallback(null, image, image.bytes.length); }
+        try {
+            created = new ReadCallback((position, data, offset, amount) -> {
+                System.arraycopy(image.bytes, Math.toIntExact(position), data, offset, amount);
+                return amount;
+            }, image::close, image.bytes.length);
+        }
         catch (OutOfMemoryError e) { image.close(); throw e; }
         callback = created;
         open(context);
@@ -86,16 +98,32 @@ final class PreviewSource implements AutoCloseable {
         }
     }
 
+    private static ReadCallback forStream(long length, long maxBytes, String description,
+                                          RangeRead read, Runnable release) throws IOException {
+        if (length < 0 || length > maxBytes) {
+            release.run();
+            throw new IOException(description + " exceeds the preview size limit");
+        }
+        try { return new ReadCallback(read, release, length); }
+        catch (OutOfMemoryError e) { release.run(); throw e; }
+    }
+
+    interface RangeRead {
+        int read(long position, byte[] data, int offset, int amount) throws IOException;
+    }
+
     private static final class ReadCallback extends ProxyFileDescriptorCallback implements AutoCloseable {
-        private final VaultStream stream;
-        private final VaultSession.ReadFile image;
+        private final RangeRead read;
+        private final Runnable release;
         private final long length;
         private final AtomicBoolean closed = new AtomicBoolean();
         private final Object gate = new Object();
         private byte[] lastBuffer;
 
-        ReadCallback(VaultStream stream, VaultSession.ReadFile image, long length) {
-            this.stream = stream; this.image = image; this.length = length;
+        ReadCallback(RangeRead read, Runnable release, long length) {
+            this.read = read;
+            this.release = release;
+            this.length = length;
         }
 
         @Override public long onGetSize() throws ErrnoException {
@@ -117,14 +145,9 @@ final class PreviewSource implements AutoCloseable {
                 while (copied < wanted) {
                     if (closed.get()) throw new IOException("Preview source closed");
                     int amount = Math.min(wanted - copied, RemoteStore.MAX_RANGE_BYTES);
-                    if (image != null) {
-                        System.arraycopy(image.bytes, Math.toIntExact(offset + copied), data, copied, amount);
-                        copied += amount;
-                    } else {
-                        int count = stream.read(offset + copied, data, copied, amount);
-                        if (count <= 0) throw new IOException("Unexpected end of PDF stream");
-                        copied += count;
-                    }
+                    int count = read.read(offset + copied, data, copied, amount);
+                    if (count <= 0) throw new IOException("Unexpected end of preview stream");
+                    copied += count;
                 }
                 synchronized (gate) {
                     if (closed.get()) { Arrays.fill(data, (byte) 0); throw new IOException("Preview source closed"); }
@@ -142,16 +165,12 @@ final class PreviewSource implements AutoCloseable {
 
         @Override public void close() {
             if (!closed.compareAndSet(false, true)) return;
-            try { if (stream != null) stream.close(); }
+            try { release.run(); }
             catch (RuntimeException ignored) { }
             finally {
-                try { if (image != null) image.close(); }
-                catch (RuntimeException ignored) { }
-                finally {
-                    synchronized (gate) {
-                        if (lastBuffer != null) Arrays.fill(lastBuffer, (byte) 0);
-                        lastBuffer = null;
-                    }
+                synchronized (gate) {
+                    if (lastBuffer != null) Arrays.fill(lastBuffer, (byte) 0);
+                    lastBuffer = null;
                 }
             }
         }

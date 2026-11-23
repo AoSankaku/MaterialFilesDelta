@@ -10,7 +10,6 @@ import android.os.storage.StorageManager;
 import android.widget.LinearLayout;
 
 import org.deltavault.core.VaultSession;
-import org.deltavault.core.VaultStream;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -95,9 +94,9 @@ public class DocumentPreviewConstructionTest {
         HandlerThread thread = new HandlerThread("test-preview-construction");
         thread.start();
         Class<?> type = Class.forName("me.zhanghai.android.files.cryptomator.PreviewSource$ReadCallback");
-        Constructor<?> constructor = type.getDeclaredConstructor(VaultStream.class, VaultSession.ReadFile.class, long.class);
+        Constructor<?> constructor = type.getDeclaredConstructor(PreviewSource.RangeRead.class, Runnable.class, long.class);
         constructor.setAccessible(true);
-        Object callback = constructor.newInstance(null, image, (long) image.bytes.length);
+        Object callback = constructor.newInstance(null, (Runnable) image::close, (long) image.bytes.length);
         setField(source, "thread", thread);
         setField(source, "callback", callback);
         return source;

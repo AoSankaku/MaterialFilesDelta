@@ -1,4 +1,7 @@
 <resources>
+    <string name="secure_preview_previous_page">Previous page</string>
+    <string name="secure_preview_next_page">Next page</string>
+    <string name="secure_preview_paused">Paused</string>
     <string name="cryptomator_vault">Cryptomator encrypted vault</string>
     <string name="cryptomator_requires_android_8">Cryptomator vaults require Android 8.0 or newer.</string>
     <string name="cryptomator_vault_not_pickable">Open this encrypted vault in Material Files. It cannot be selected as an ordinary folder.</string>

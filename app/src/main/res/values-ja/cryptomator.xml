@@ -1,4 +1,7 @@
 <resources>
+    <string name="secure_preview_previous_page">前のページ</string>
+    <string name="secure_preview_next_page">次のページ</string>
+    <string name="secure_preview_paused">一時停止中</string>
     <string name="cryptomator_vault">Cryptomator 暗号化保管庫</string>
     <string name="cryptomator_requires_android_8">Cryptomator 保管庫には Android 8.0 以降が必要です。</string>
     <string name="cryptomator_vault_not_pickable">この暗号化保管庫は Material Files 内で開いてください。通常のフォルダとしては選択できません。</string>

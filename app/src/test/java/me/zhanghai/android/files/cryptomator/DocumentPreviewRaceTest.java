@@ -10,9 +10,11 @@ import android.os.ParcelFileDescriptor;
 import android.widget.Button;
 import android.widget.TextView;
 
+import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
@@ -26,11 +28,19 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import me.zhanghai.android.files.app.AppProviderKt;
+
 import static org.junit.Assert.*;
 
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class DocumentPreviewRaceTest {
+    @Before public void setUpApplication() throws Exception {
+        Field field = AppProviderKt.class.getDeclaredField("application");
+        field.setAccessible(true);
+        field.set(null, RuntimeEnvironment.getApplication());
+    }
+
     @Test public void initialLoadTimeoutSurvivesBackgroundReturnAndClosesResourcesOnce() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             byte[] callbackBuffer = new byte[32]; Arrays.fill(callbackBuffer, (byte) 9);
@@ -211,9 +221,9 @@ public class DocumentPreviewRaceTest {
         PreviewSource source = (PreviewSource) allocate(PreviewSource.class);
         Class<?> callbackType = Class.forName("me.zhanghai.android.files.cryptomator.PreviewSource$ReadCallback");
         Constructor<?> callbackConstructor = callbackType.getDeclaredConstructor(
-                org.deltavault.core.VaultStream.class, org.deltavault.core.VaultSession.ReadFile.class, long.class);
+                PreviewSource.RangeRead.class, Runnable.class, long.class);
         callbackConstructor.setAccessible(true);
-        Object callback = callbackConstructor.newInstance(null, null, (long) buffer.length);
+        Object callback = callbackConstructor.newInstance(null, (Runnable) () -> {}, (long) buffer.length);
         put(callback, "lastBuffer", buffer);
         put(source, "thread", new HandlerThread("test-preview-read"));
         put(source, "callback", callback);

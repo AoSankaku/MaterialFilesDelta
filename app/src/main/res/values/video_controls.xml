@@ -2,6 +2,7 @@
 <resources>
     <string name="video_controls_previous_video">Previous video</string>
     <string name="video_controls_next_video">Next video</string>
+    <string name="video_controls_rotate">Rotate screen</string>
     <string name="video_controls_seek_back">Back 10 seconds</string>
     <string name="video_controls_seek_forward">Forward 10 seconds</string>
     <string name="video_controls_seek_position">Playback position</string>

@@ -720,10 +720,12 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
 
     private final class LocalReader implements RemoteStore.Reader, Closeable {
         private final OpenFile file;
-        private volatile boolean ended;
+        private boolean ended;
         LocalReader(OpenFile file) { this.file = file; }
         @Override public long size() { return file.size; }
-        @Override public void readFully(long position, byte[] destination, int offset, int length) throws IOException {
+        // Keep the descriptors alive across identity checks and the bounded read. Playback can
+        // close this reader on another thread while a proxy descriptor callback is still running.
+        @Override public synchronized void readFully(long position, byte[] destination, int offset, int length) throws IOException {
             RemoteStore.checkRange(file.size, position, destination, offset, length);
             checkReader();
             if (length == 0) {

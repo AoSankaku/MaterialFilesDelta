@@ -108,6 +108,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     private val playPauseButton = controlButton(R.drawable.video_control_play, R.string.video_preview_play, isPrimary = true)
     private val seekForwardButton = controlButton(R.drawable.video_control_forward_10, R.string.video_controls_seek_forward)
     private val nextButton = controlButton(R.drawable.video_control_next, R.string.video_controls_next_video)
+    private val rotateButton = controlButton(R.drawable.video_control_rotate, R.string.video_controls_rotate)
     private val speedButton = speedButton()
     private val resetSpeedButton = controlButton(
         R.drawable.video_control_reset_speed, R.string.video_controls_reset_speed
@@ -176,12 +177,12 @@ class VideoPlaybackView @JvmOverloads constructor(
     var onPreviousVideo: (() -> Unit)? = null
         set(value) {
             field = value
-            previousButton.visibility = if (value == null) View.GONE else View.VISIBLE
+            previousButton.visibility = if (value == null) View.INVISIBLE else View.VISIBLE
         }
     var onNextVideo: (() -> Unit)? = null
         set(value) {
             field = value
-            nextButton.visibility = if (value == null) View.GONE else View.VISIBLE
+            nextButton.visibility = if (value == null) View.INVISIBLE else View.VISIBLE
         }
 
     /** Observes playback failures while the view keeps its own error details visible. */
@@ -281,10 +282,15 @@ class VideoPlaybackView @JvmOverloads constructor(
         seekForwardButton.setOnClickListener { skipBy(DOUBLE_TAP_SEEK_MS) }
         speedButton.setOnClickListener { showPlaybackSpeedDialog() }
         resetSpeedButton.setOnClickListener { setPlaybackRate(VideoPlaybackRate.DEFAULT) }
-        listOf(previousButton, seekBackButton, playPauseButton, seekForwardButton, nextButton, speedButton, resetSpeedButton, seekBar)
-            .forEach(::protectControlTouch)
-        previousButton.visibility = View.GONE
-        nextButton.visibility = View.GONE
+        rotateButton.setOnClickListener {
+            activity?.let { orientationSession?.rotate(orientationOwner, it) }
+            showControls()
+        }
+        listOf(previousButton, seekBackButton, playPauseButton, seekForwardButton, nextButton,
+            speedButton, resetSpeedButton, rotateButton, seekBar).forEach(::protectControlTouch)
+        previousButton.visibility = View.INVISIBLE
+        nextButton.visibility = View.INVISIBLE
+        TooltipCompat.setTooltipText(rotateButton, context.getString(R.string.video_controls_rotate))
         elapsedTimeLabel.apply {
             gravity = Gravity.CENTER_VERTICAL
             setTextColor(Color.WHITE)
@@ -370,6 +376,7 @@ class VideoPlaybackView @JvmOverloads constructor(
             addView(Space(context), LinearLayout.LayoutParams(0, 1, 1f))
             addView(speedButton, buttonLayoutParams())
             addView(resetSpeedButton, buttonLayoutParams())
+            addView(rotateButton, buttonLayoutParams())
         }
         controls.apply {
             orientation = LinearLayout.VERTICAL
@@ -450,6 +457,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         boundPath = path
         this.mimeType = mimeType
         isAudioMode = mimeType.isAudio
+        rotateButton.visibility = if (isAudioMode) View.GONE else View.VISIBLE
         videoLayout.visibility = if (isAudioMode) View.GONE else View.VISIBLE
         audioIdentity.visibility = if (isAudioMode) View.VISIBLE else View.GONE
         audioTitle.text = path.fileName?.toString() ?: path.toString()
@@ -470,8 +478,11 @@ class VideoPlaybackView @JvmOverloads constructor(
         setControlsVisible(true)
         resetZoom()
         if (active) {
-            if (!isAudioMode) brightnessSession.activate(this, activity?.window)
-            updateAutomaticOrientation()
+            if (isAudioMode) stopAutomaticOrientation(clear = true)
+            else {
+                startAutomaticOrientation()
+                brightnessSession.activate(this, activity?.window)
+            }
             startPlayback()
         }
     }
@@ -482,8 +493,10 @@ class VideoPlaybackView @JvmOverloads constructor(
         if (this.active == active) return
         this.active = active
         if (active) {
-            startAutomaticOrientation()
-            if (!isAudioMode) brightnessSession.activate(this, activity?.window)
+            if (!isAudioMode) {
+                startAutomaticOrientation()
+                brightnessSession.activate(this, activity?.window)
+            }
             gestureSurface.isEnabled = true
             val controlsWereVisible = areControlsVisible
             showControls()

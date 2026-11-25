@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.mockito.Answers
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.spy
@@ -75,9 +76,11 @@ class ImageViewerPlaybackRestorationTest {
         vault: Boolean = false
     ) {
         val root = if (vault) {
-            CryptomatorFileSystemProvider.mount(
-                Paths.get("/vault"), mock(CryptomatorSessions.Entry::class.java)
-            )
+            val entry = mock(CryptomatorSessions.Entry::class.java) { invocation ->
+                if (invocation.method.name == "isUsable") true
+                else Answers.RETURNS_DEFAULTS.answer(invocation)
+            }
+            CryptomatorFileSystemProvider.mount(Paths.get("/vault"), entry)
         } else Paths.get("/movies")
         try {
             val paths = listOf(root.resolve("first.mp4"), root.resolve("second.mp4"))

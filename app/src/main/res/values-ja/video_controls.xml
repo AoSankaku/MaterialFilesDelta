@@ -2,6 +2,7 @@
 <resources>
     <string name="video_controls_previous_video">前の動画</string>
     <string name="video_controls_next_video">次の動画</string>
+    <string name="video_controls_rotate">画面を回転</string>
     <string name="video_controls_seek_back">10 秒戻る</string>
     <string name="video_controls_seek_forward">10 秒進む</string>
     <string name="video_controls_seek_position">再生位置</string>

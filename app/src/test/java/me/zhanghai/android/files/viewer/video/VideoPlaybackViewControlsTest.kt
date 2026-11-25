@@ -58,9 +58,12 @@ class VideoPlaybackViewControlsTest {
                 view.setActive(true)
                 val width = (320 * view.resources.displayMetrics.density).toInt()
                 val height = (480 * view.resources.displayMetrics.density).toInt()
-                view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
-                view.layout(0, 0, width, height)
+                fun layoutControls() {
+                    view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    view.layout(0, 0, width, height)
+                }
+                layoutControls()
                 val row = field(view, "buttonRow") as ViewGroup
                 assertEquals(5, row.childCount)
                 for (index in 0 until row.childCount) {
@@ -71,6 +74,20 @@ class VideoPlaybackViewControlsTest {
                     assertEquals(button.width, button.height)
                     assertTrue(button.right <= row.width)
                 }
+                val originalLefts = (0 until row.childCount).map { row.getChildAt(it).left }
+                val play = field(view, "playPauseButton") as View
+                assertTrue(kotlin.math.abs(play.left + play.right - row.width) <= 1)
+                for ((hasPrevious, hasNext) in listOf(false to true, true to false, false to false)) {
+                    view.onPreviousVideo = if (hasPrevious) ({ }) else null
+                    view.onNextVideo = if (hasNext) ({ }) else null
+                    layoutControls()
+                    assertEquals(originalLefts, (0 until row.childCount).map { row.getChildAt(it).left })
+                    assertEquals(if (hasPrevious) View.VISIBLE else View.INVISIBLE, row.getChildAt(0).visibility)
+                    assertEquals(if (hasNext) View.VISIBLE else View.INVISIBLE, row.getChildAt(4).visibility)
+                }
+                val rotate = field(view, "rotateButton") as View
+                assertEquals((rotate.parent as View).width, rotate.right)
+                assertEquals(controller.get().getString(R.string.video_controls_rotate), rotate.contentDescription)
                 val seekBar = field(view, "seekBar") as SeekBar
                 val maximumTrackHeight = (2 * view.resources.displayMetrics.density + 0.5f).toInt()
                 val trackHeight = seekBar.progressDrawable.bounds.height()
@@ -127,6 +144,7 @@ class VideoPlaybackViewControlsTest {
                 assertTrue((field(view, "playPauseButton") as ImageButton).isEnabled)
                 assertTrue((field(view, "seekBar") as SeekBar).isEnabled)
                 assertTrue((field(view, "speedButton") as View).isEnabled)
+                assertEquals(View.GONE, (field(view, "rotateButton") as View).visibility)
             } finally {
                 view.clearSource()
             }

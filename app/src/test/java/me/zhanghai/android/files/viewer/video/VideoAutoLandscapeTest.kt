@@ -157,6 +157,43 @@ class VideoAutoLandscapeTest {
     }
 
     @Test
+    fun rotationButtonOverridesAutoOrientationAcrossVideoPagesAndRecreation() {
+        Settings.VIDEO_AUTO_LANDSCAPE.putValue(true)
+        Robolectric.buildActivity(Host::class.java).setup().use { controller ->
+            val host = controller.get()
+            host.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER
+            val view = VideoPlaybackView(host)
+            var next: VideoPlaybackView? = null
+            try {
+                view.setActive(true)
+                deliverTrack(view, 1920, 1080)
+                clickRotate(view)
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, host.requestedOrientation)
+                view.setActive(false)
+                controller.recreate()
+                val recreated = controller.get()
+                val player = VideoPlaybackView(recreated).also { next = it; it.setActive(true) }
+                deliverTrack(player, 1920, 1080)
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, recreated.requestedOrientation)
+                clickRotate(player)
+                deliverTrack(player, 1080, 1920)
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, recreated.requestedOrientation)
+                player.clearSource()
+                assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER, recreated.requestedOrientation)
+            } finally {
+                view.clearSource()
+                next?.clearSource()
+            }
+        }
+    }
+
+    private fun clickRotate(view: VideoPlaybackView) {
+        val button = VideoPlaybackView::class.java.getDeclaredField("rotateButton")
+            .apply { isAccessible = true }.get(view) as android.view.View
+        assertTrue(button.performClick())
+    }
+
+    @Test
     fun selectingAnImageRemovesTheVideoOrientationOverride() {
         Settings.VIDEO_AUTO_LANDSCAPE.putValue(true)
         val application = RuntimeEnvironment.getApplication()

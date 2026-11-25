@@ -4,6 +4,7 @@ package me.zhanghai.android.files.viewer.video
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.annotation.MainThread
 import androidx.lifecycle.ViewModel
 import org.videolan.libvlc.interfaces.IMedia
@@ -13,19 +14,32 @@ import org.videolan.libvlc.interfaces.IMedia
 internal class VideoOrientationSession : ViewModel() {
     private var activeOwner: Any? = null
     private var originalOrientation: Int? = null
+    private var manualOrientation: Int? = null
 
     fun activate(owner: Any, activity: Activity, enabled: Boolean) {
         activeOwner = owner
-        if (!enabled) restore(activity)
-        else if (originalOrientation != null) requestLandscape(activity)
+        val manual = manualOrientation
+        if (manual != null) request(activity, manual)
+        else if (!enabled) restore(activity)
+        else if (originalOrientation != null) request(activity, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
     }
 
     fun update(owner: Any, activity: Activity, landscape: Boolean) {
-        if (activeOwner !== owner) return
+        if (activeOwner !== owner || manualOrientation != null) return
         if (landscape) {
-            if (originalOrientation == null) originalOrientation = activity.requestedOrientation
-            requestLandscape(activity)
+            request(activity, ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
         } else restore(activity)
+    }
+
+    fun rotate(owner: Any, activity: Activity) {
+        if (activeOwner !== owner) return
+        val landscape = manualOrientation?.let { it == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
+            ?: (originalOrientation != null ||
+                activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        val rotation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        manualOrientation = rotation
+        request(activity, rotation)
     }
 
     fun deactivate(owner: Any) {
@@ -45,16 +59,19 @@ internal class VideoOrientationSession : ViewModel() {
         restore(activity)
     }
 
-    private fun requestLandscape(activity: Activity) {
-        if (activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    private fun request(activity: Activity, orientation: Int) {
+        if (originalOrientation == null) originalOrientation = activity.requestedOrientation
+        if (activity.requestedOrientation != orientation) {
+            activity.requestedOrientation = orientation
         }
     }
 
     private fun restore(activity: Activity) {
         val original = originalOrientation ?: return
         originalOrientation = null
-        if (activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+        val lastRequest = manualOrientation ?: ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        manualOrientation = null
+        if (activity.requestedOrientation == lastRequest) {
             activity.requestedOrientation = original
         }
     }

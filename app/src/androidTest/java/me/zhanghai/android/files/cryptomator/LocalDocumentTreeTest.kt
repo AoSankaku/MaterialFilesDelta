@@ -10,6 +10,9 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.HashSet
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Exercises the descriptor-relative adapter against ordinary app-owned local files. */
 class LocalDocumentTreeTest : InstrumentationTestCase() {
@@ -273,6 +276,47 @@ class LocalDocumentTreeTest : InstrumentationTestCase() {
                 Thread.interrupted()
                 stream.close()
             }
+        }
+    }
+
+    fun testClosingAReaderWhileSwitchingFilesDoesNotReportAStorageChange() {
+        val oldBytes = ByteArray(256 * 1024) { 23 }
+        File(fixture, "outgoing").writeBytes(oldBytes)
+        File(fixture, "incoming").writeBytes(byteArrayOf(41))
+        val reads = Executors.newSingleThreadExecutor()
+        try {
+            LocalDocumentTree(fixture.absolutePath, false).useAuto { tree ->
+                val outgoing = checkNotNull(tree.findChild(tree.rootId(), "outgoing"))
+                val incoming = checkNotNull(tree.findChild(tree.rootId(), "incoming"))
+                repeat(256) {
+                    val reader = tree.openReader(outgoing.id)
+                    val started = CountDownLatch(1)
+                    val read = reads.submit {
+                        val bytes = ByteArray(oldBytes.size)
+                        started.countDown()
+                        try {
+                            repeat(4) {
+                                reader.readFully(0, bytes, 0, bytes.size)
+                                assertTrue(oldBytes.contentEquals(bytes))
+                            }
+                        } catch (error: IOException) {
+                            // Closing during the read is expected. An identity error is not.
+                            if (error is LocalDocumentTree.IdentityChangedException ||
+                                error.message != "The local reader is closed.") throw error
+                        }
+                    }
+                    assertTrue(started.await(5, TimeUnit.SECONDS))
+                    reader.close()
+                    tree.openReader(incoming.id).useAuto { next ->
+                        val byte = ByteArray(1)
+                        next.readFully(0, byte, 0, 1)
+                        assertEquals(41.toByte(), byte.single())
+                    }
+                    read.get(5, TimeUnit.SECONDS)
+                }
+            }
+        } finally {
+            reads.shutdownNow()
         }
     }
 

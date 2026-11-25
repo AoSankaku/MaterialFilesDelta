@@ -294,6 +294,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private var currentVaultRoot: Path? = null
     private var currentVaultRootIsSolid = false
     private var lastVaultPanePath: Path? = null
+    private var lastPaneShowingRecentFiles = false
     private val vaultExitPrompt = VaultExitPrompt(this)
     private var requestedInitialVaultUnlock: Path? = null
     private var requestedVaultReopen: VaultReopenLocation? = null
@@ -442,6 +443,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         dismissViewSortMenu()
         isFileListInitialized = false
         lastVaultPanePath = null
+        lastPaneShowingRecentFiles = false
         invalidatePendingPickRequest()
         debouncedSearchRunnable.cancel()
         if (this::layoutManager.isInitialized && viewModel.hasTrail) {
@@ -1040,6 +1042,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onCurrentPathChanged(path: Path) {
         val pathChanged = lastVaultPanePath != path
+        val recentFilesChanged = lastPaneShowingRecentFiles != isShowingRecentFiles
         if (viewModel.vaultLockNotice?.first != path) viewModel.vaultLockNotice = null
         if (requestedInitialVaultUnlock != path) requestedInitialVaultUnlock = null
         if (requestedVaultReopen?.root != path) requestedVaultReopen = null
@@ -1048,6 +1051,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 as? CryptomatorUnlockDialogFragment)?.closeInline()
         }
         lastVaultPanePath = path
+        lastPaneShowingRecentFiles = isShowingRecentFiles
         viewModel.rememberArchiveNameEncoding(path)
         binding.archiveEncodingRecovery.clear()
         binding.swipeRefreshLayout.isVisible = true
@@ -1070,9 +1074,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         val host = requireActivity() as FileListActivity
         host.onPanePathChanged(this, path)
-        if (pathChanged && !cancellingVaultUnlock && !isShowingRecentFiles && viewModel.rawVaultScope == null &&
-            viewModel.pickOptions == null && viewModel.vaultReopenLocation?.root != path) {
-            path.vaultResumeDirectory()?.let { host.checkpointVaultDirectory(this, it, viewModel.saveState(null)) }
+        if ((pathChanged || recentFilesChanged) && !cancellingVaultUnlock &&
+            viewModel.rawVaultScope == null && viewModel.pickOptions == null) {
+            val vaultDirectory = path.vaultResumeDirectory()
+            if (vaultDirectory == null) {
+                host.checkpointPaneLocation(this) { viewModel.saveState(null) }
+            } else if (pathChanged && !isShowingRecentFiles && viewModel.vaultReopenLocation?.root != path) {
+                host.checkpointVaultDirectory(this, vaultDirectory, viewModel.saveState(null))
+            }
         }
         updateOverlayToolbar()
         updateBottomToolbar()

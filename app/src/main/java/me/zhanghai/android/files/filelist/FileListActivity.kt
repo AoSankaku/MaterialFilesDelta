@@ -108,7 +108,8 @@ class FileListActivity : AppActivity() {
             val restoredIntent = fragment?.originalIntent ?: Intent(intent)
             panes = FilePaneNavigation(listOf(id), id, id + 1)
             paneStates[id] = FilePaneDescriptor(id, restoredIntent)
-        } else if (restoredPaneId != null && restoredPaneId != panes.selectedId) {
+        } else if (!usesPersistentLauncherSession && restoredPaneId != null &&
+            restoredPaneId != panes.selectedId) {
             if (restoredPaneId in panes.ids) {
                 panes = panes.select(restoredPaneId)
             } else {
@@ -126,9 +127,12 @@ class FileListActivity : AppActivity() {
             panes.selectedId,
             FilePaneDescriptor(panes.selectedId, fragment?.originalIntent ?: Intent(intent))
         )
-        if (fragment == null) {
-            displayPane(null, 0)
+        // A restored Android task can contain a fragment from an older snapshot. The launcher
+        // session is updated on pane changes, including changes made after that snapshot.
+        if (fragment == null || usesPersistentLauncherSession && restoredPaneId != panes.selectedId) {
+            displayPane(fragment, 0)
         }
+        persistChangedLauncherPaneLayout()
         CryptomatorSessions.forApplication(application).addLockListener(lockListener)
     }
 
@@ -248,6 +252,10 @@ class FileListActivity : AppActivity() {
         if (paneId !in panes.ids) return
         fileListStates[paneId] = state
         paneStatePersistence.writePaneState(paneSessionId, paneId, state)
+    }
+
+    internal fun checkpointPaneLocation(source: FileListFragment, snapshot: () -> FileListSavedState) {
+        if (usesPersistentLauncherSession && source === fragment) saveFileListState(source, snapshot())
     }
 
     internal fun checkpointVaultDirectory(source: FileListFragment, directory: Path, state: FileListSavedState) {
@@ -456,14 +464,15 @@ class FileListActivity : AppActivity() {
         val wasSelected = panes.selectedId == id
         paneStates.remove(id)
         fileListStates.remove(id)
-        paneStatePersistence.deletePaneState(paneSessionId, id)
-        paneStatePersistence.deleteVaultResume(paneSessionId, id)
         panes = remaining
         if (wasSelected) {
             displayPane(fragment, 0)
         } else {
             updatePaneHeader()
+            persistChangedLauncherPaneLayout()
         }
+        paneStatePersistence.deletePaneState(paneSessionId, id)
+        paneStatePersistence.deleteVaultResume(paneSessionId, id)
     }
 
     private fun saveCurrentPane() {
@@ -516,6 +525,11 @@ class FileListActivity : AppActivity() {
             }
             (next.view as? FilePaneGestureLayout)?.settleIncomingPane(incomingOffset, width)
         }
+        persistChangedLauncherPaneLayout()
+    }
+
+    private fun persistChangedLauncherPaneLayout() {
+        if (usesPersistentLauncherSession && persistedPaneLayout != panes) persistPaneSession()
     }
 
     private fun persistPaneSession() {

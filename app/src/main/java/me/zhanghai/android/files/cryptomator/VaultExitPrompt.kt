@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -100,7 +101,8 @@ internal class VaultExitPrompt(private val fragment: Fragment) {
     private fun show(mount: Mount, selected: (VaultExitAction, Boolean, Boolean) -> Unit) {
         val builder = MaterialAlertDialogBuilder(fragment.requireContext())
         val context = builder.context
-        val padding = (24 * context.resources.displayMetrics.density).toInt()
+        val density = context.resources.displayMetrics.density
+        val padding = (24 * density).toInt()
         val remember = CheckBox(context).apply { setText(R.string.vault_exit_remember) }
         val onlyThis = RadioButton(context).apply {
             id = View.generateViewId()
@@ -146,6 +148,19 @@ internal class VaultExitPrompt(private val fragment: Fragment) {
             if (dialog === shown) dialog = null
         }
         shown.setOnShowListener {
+            val iconSize = (18 * density + .5f).toInt()
+            for ((which, iconRes) in listOf(
+                AlertDialog.BUTTON_POSITIVE to R.drawable.lock_icon_white_24dp,
+                AlertDialog.BUTTON_NEGATIVE to R.drawable.lock_open_icon_white_24dp,
+                AlertDialog.BUTTON_NEUTRAL to R.drawable.close_icon_white_24dp
+            )) {
+                val button = shown.getButton(which)
+                val icon = AppCompatResources.getDrawable(button.context, iconRes)?.mutate() ?: continue
+                icon.setTintList(button.textColors)
+                icon.setBounds(0, 0, iconSize, iconSize)
+                button.compoundDrawablePadding = (6 * density + .5f).toInt()
+                button.setCompoundDrawablesRelative(icon, null, null, null)
+            }
             for ((button, action) in listOf(
                 AlertDialog.BUTTON_POSITIVE to VaultExitAction.LOCK,
                 AlertDialog.BUTTON_NEGATIVE to VaultExitAction.KEEP_UNLOCKED

@@ -26,6 +26,7 @@ internal class VaultExitPrompt(private val fragment: Fragment) {
         source: Path,
         destination: Path?,
         valid: () -> Boolean,
+        onLock: (CryptomatorSessions.Entry) -> Unit = {},
         navigate: () -> Unit
     ) {
         if (dialog != null) return
@@ -53,6 +54,7 @@ internal class VaultExitPrompt(private val fragment: Fragment) {
                         activity.showToast(R.string.vault_exit_save_failed)
                     }
                 }
+                lock.forEach(onLock)
                 navigate()
                 val sessions = CryptomatorSessions.forApplication(activity.application)
                 lock.forEach(sessions::lockOnExit)

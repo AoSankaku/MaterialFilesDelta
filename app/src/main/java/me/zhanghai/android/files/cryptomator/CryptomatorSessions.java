@@ -5,14 +5,21 @@ package me.zhanghai.android.files.cryptomator;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import me.zhanghai.android.files.R;
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder;
 import org.deltavault.core.RemoteStore;
 import android.os.SystemClock;
 import android.os.Bundle;
 
 import androidx.annotation.MainThread;
+import androidx.preference.PreferenceManager;
 
 import org.deltavault.core.VaultSession;
 
@@ -28,11 +35,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 /** Process-memory owner for unlocked vaults that must survive in-app Activity transitions. */
 public final class CryptomatorSessions implements Application.ActivityLifecycleCallbacks {
-    public enum LockReason { MANUAL, BACKGROUND_TIMEOUT, STORAGE_CHANGED }
+    public enum LockReason { MANUAL, BACKGROUND_TIMEOUT, SCREEN_OFF, STORAGE_CHANGED }
 
     interface Listener {
         void onSessionRevoked(Entry entry);
@@ -45,9 +53,19 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
     public static synchronized void initialize(Application application) {
         if (instance != null) return;
+        String key = application.getString(R.string.pref_key_vault_lock_on_screen_off);
+        PowerManager power = (PowerManager) application.getSystemService(Context.POWER_SERVICE);
         CryptomatorSessions sessions = new CryptomatorSessions(
                 new Handler(Looper.getMainLooper()), SystemClock::elapsedRealtime,
-                () -> CryptomatorSessionService.update(application));
+                () -> CryptomatorSessionService.update(application),
+                () -> PreferenceManager.getDefaultSharedPreferences(application).getBoolean(key, true),
+                () -> power != null && power.isInteractive());
+        // ACTION_SCREEN_OFF is a protected system-only broadcast.
+        application.registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) sessions.onScreenOff();
+            }
+        }, new IntentFilter(Intent.ACTION_SCREEN_OFF));
         application.registerActivityLifecycleCallbacks(sessions);
         instance = sessions;
     }
@@ -64,6 +82,9 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     private final Handler handler;
     private final LongSupplier elapsedClock;
     private final Runnable stateChanged;
+    private final BooleanSupplier screenOffLockEnabled;
+    private final BooleanSupplier screenInteractive;
+    private long screenLockEpoch;
     private final Map<String, Entry> entries = new HashMap<>();
     private final Map<String, Object> lockedRootReservations = new HashMap<>();
     private final Map<Entry, Boolean> pendingLocks = new IdentityHashMap<>();
@@ -79,9 +100,36 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     }
 
     CryptomatorSessions(Handler handler, LongSupplier elapsedClock, Runnable stateChanged) {
+        this(handler, elapsedClock, stateChanged, () -> true, () -> true);
+    }
+
+    CryptomatorSessions(Handler handler, LongSupplier elapsedClock, Runnable stateChanged,
+                        BooleanSupplier screenOffLockEnabled, BooleanSupplier screenInteractive) {
         this.handler = handler;
         this.elapsedClock = elapsedClock;
         this.stateChanged = stateChanged;
+        this.screenOffLockEnabled = screenOffLockEnabled;
+        this.screenInteractive = screenInteractive;
+    }
+
+    @MainThread
+    void onScreenOff() {
+        if (!screenOffLockEnabled.getAsBoolean()) return;
+        ++screenLockEpoch;
+        for (Entry entry : snapshot()) {
+            entry.lockReason = LockReason.SCREEN_OFF;
+            revoke(entry, true);
+        }
+    }
+
+    @MainThread
+    long screenLockEpoch() {
+        return screenLockEpoch;
+    }
+
+    @MainThread
+    boolean blocksUnlock() {
+        return screenOffLockEnabled.getAsBoolean() && !screenInteractive.getAsBoolean();
     }
 
     @Override public void onActivityStarted(Activity activity) {
@@ -199,6 +247,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     private Entry create(Path root, VaultSession session, RemoteStore store,
                          SolidExplorerFolder folder, int timeoutSeconds, Listener listener) {
         if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
+        if (blocksUnlock()) return null;
         Entry parent = CryptomatorFileSystemKt.mountedVaultEntry(root);
         if (CryptomatorFileSystemKt.isCryptomatorPath(root) && (parent == null || !parent.isUsable())) return null;
         String key = key(root);

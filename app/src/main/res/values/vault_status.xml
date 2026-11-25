@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="pref_key_vault_lock_on_screen_off" translatable="false">vault_lock_on_screen_off</string>
+    <string name="vault_lock_on_screen_off_title">Lock vaults when the screen turns off</string>
+    <string name="vault_lock_on_screen_off_summary">Locks all Cryptomator and Solid Explorer folders immediately. File operations in those folders may be interrupted.</string>
+    <string name="vault_status_screen_off_locked">Locked when the screen turned off. Unlock to continue.</string>
+    <string name="vault_reopen_directory_missing">The previous folder is unavailable. Opened the nearest available folder.</string>
     <string name="vault_status_locked">Locked encrypted folder</string>
-    <string name="vault_status_reopen_locked">This folder was locked. Tap the folder to unlock it again.</string>
-    <string name="vault_status_auto_locked">This folder locked automatically while the app was in the background. Tap the folder to unlock it again.</string>
-    <string name="vault_status_storage_changed">Storage changed while this folder was open, so it was locked. Tap the folder to open it again.</string>
+    <string name="vault_status_reopen_locked">This folder was locked. Unlock to continue.</string>
+    <string name="vault_status_auto_locked">This folder locked automatically while the app was in the background. Unlock to continue.</string>
+    <string name="vault_status_storage_changed">Storage changed while this folder was open, so it was locked. Unlock to continue.</string>
     <string name="cryptomator_sessions_notification_locked">Encrypted folders locked</string>
     <plurals name="cryptomator_sessions_notification_count">
         <item quantity="one">%1$d encrypted folder unlocked</item>

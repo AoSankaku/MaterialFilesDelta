@@ -10,6 +10,9 @@ import kotlinx.parcelize.IgnoredOnParcel
 import me.zhanghai.android.files.util.ParcelableState
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
+import me.zhanghai.android.files.cryptomator.lockedVaultLocation
+import me.zhanghai.android.files.cryptomator.vaultLockNotice
 import me.zhanghai.android.files.file.FileItem
 
 @Parcelize
@@ -25,10 +28,30 @@ class FileListSavedState(
     val isShowingRecentFiles: Boolean = false,
     val recentLayoutState: android.os.Parcelable? = null,
     @IgnoredOnParcel val vaultLockReason: CryptomatorSessions.LockReason? = null
-) : ParcelableState
+) : ParcelableState {
+    @IgnoredOnParcel
+    internal var vaultReopenLocation: VaultReopenLocation? = null
+}
 
 internal val FileListSavedState.containsCryptomatorState: Boolean
     get() = trailData.trail.any { it.isCryptomatorPath } || selectedFiles.any { it.path.isCryptomatorPath }
 
 internal fun FileListSavedState.isValid(): Boolean =
     trailData.isValid() && (selectedFiles as Set<*>).all { it is FileItem }
+
+internal fun FileListSavedState.afterVaultLock(): FileListSavedState? {
+    val current = trailData.currentPath
+    val notice = current.vaultLockNotice()
+    val lockedTrail = trailData.trail.lastOrNull { it.isLockedCryptomatorPath }
+    if (notice == null && lockedTrail == null) return null
+    val destination = notice?.first ?: current.lockedVaultLocation
+    return FileListSavedState(
+        TrailData.of(destination), false, "", false, "", FileItemSet(),
+        isStorageAccessRequested, isNotificationPermissionRequested,
+        vaultLockReason = notice?.second ?: vaultLockReason
+    ).also {
+        it.vaultReopenLocation = VaultReopenLocation.capture(
+            if (notice != null) current else checkNotNull(lockedTrail), vaultReopenLocation
+        )
+    }
+}

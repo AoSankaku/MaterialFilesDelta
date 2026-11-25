@@ -88,6 +88,7 @@ class VaultCreationPaneTest {
             paneManager.executePendingTransactions()
             val shown = paneManager.findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY)
             assertTrue("The result must resume the existing pane's unlock flow", shown is CryptomatorUnlockDialogFragment)
+            assertFalse((shown as CryptomatorUnlockDialogFragment).showsDialog)
             val panes = FileListActivity::class.java.getDeclaredField("panes")
                 .apply { isAccessible = true }.get(host) as FilePaneNavigation
             assertEquals(listOf(0L, 1L, 2L), panes.ids)
@@ -100,6 +101,12 @@ class VaultCreationPaneTest {
             paneManager.executePendingTransactions()
             assertSame(shown, paneManager.findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY))
             assertNull(shadowOf(host).nextStartedActivity)
+
+            host.movePane(1)
+            val selected = FileListActivity::class.java.getDeclaredField("panes")
+                .apply { isAccessible = true }.get(host) as FilePaneNavigation
+            assertEquals(1L, selected.selectedId)
+            assertEquals(listOf(0L, 1L, 2L), selected.ids)
         }
     }
 

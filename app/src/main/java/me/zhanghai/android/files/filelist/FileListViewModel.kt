@@ -22,9 +22,7 @@ import me.zhanghai.android.files.cryptomator.RawVaultBrowseScopeStack
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
-import me.zhanghai.android.files.cryptomator.lockedVaultLocation
 import me.zhanghai.android.files.cryptomator.physicalVaultLocation
-import me.zhanghai.android.files.cryptomator.vaultLockNotice
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.filelist.FileSortOptions.By
@@ -69,6 +67,7 @@ class FileListViewModel internal constructor(
     // Physical encrypted root only; retain pending navigation through rotation, not on disk.
     internal var pendingCreatedVault: Path? = null
     internal var vaultLockNotice: Pair<Path, CryptomatorSessions.LockReason>? = null
+    internal var vaultReopenLocation: VaultReopenLocation? = null
     internal val archiveDownloadTrail: TrailData?
         get() = trailLiveData.value
 
@@ -120,27 +119,20 @@ class FileListViewModel internal constructor(
             isShowingRecentFiles = !isRawBrowsing && isShowingRecentFiles,
             recentLayoutState = if (isShowingRecentFiles) layoutState ?: recentLayoutState else null,
             vaultLockReason = vaultLockNotice?.takeIf { it.first == trailData.currentPath }?.second
-        )
+        ).also {
+            it.vaultReopenLocation = vaultReopenLocation.takeUnless { isRawBrowsing }
+        }
     }
 
     suspend fun restoreState(state: FileListSavedState) {
         if (hasTrail) return
         require(state.isValid()) { "Invalid saved browsing state" }
         // Raw browsing is an explicit, transient grant and must never survive restoration.
-        val restoredPath = state.trailData.currentPath
         // Restoration only copies state. Metadata and vault routing belong to the list worker,
         // so an offline remote folder cannot delay or prevent the UI from becoming usable.
         clearRawVaultScopes()
-        val lockedPath = state.trailData.trail.firstOrNull { it.isLockedCryptomatorPath }
-        val restoredState = if (lockedPath != null) {
-            val notice = restoredPath.vaultLockNotice()
-            val path = notice?.first ?: restoredPath.lockedVaultLocation
-            FileListSavedState(
-                TrailData.of(path), false, "", false, "", fileItemSetOf(),
-                state.isStorageAccessRequested, state.isNotificationPermissionRequested,
-                vaultLockReason = notice?.second
-            )
-        } else state
+        val restoredState = state.afterVaultLock() ?: state
+        vaultReopenLocation = restoredState.vaultReopenLocation
         vaultLockNotice = restoredState.vaultLockReason?.let { restoredState.trailData.currentPath to it }
         trailLiveData.restoreState(restoredState.trailData)
         _searchStateLiveData.value = SearchState(restoredState.isSearching, restoredState.searchQuery)

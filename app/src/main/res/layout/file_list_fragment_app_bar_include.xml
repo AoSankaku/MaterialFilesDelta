@@ -105,5 +105,10 @@
             android:paddingVertical="8dp"
             android:textAppearance="?textAppearanceBody2"
             android:visibility="gone" />
+
+        <FrameLayout
+            android:id="@+id/vaultUnlockPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
     </me.zhanghai.android.files.ui.CoordinatorAppBarLayout>
 </merge>

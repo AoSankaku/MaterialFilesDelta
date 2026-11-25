@@ -372,13 +372,14 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
     }
 
     private fun unlock(password: CharArray) {
-        if (busy || stopped) {
+        if (busy || stopped || sessionOwner.blocksUnlock()) {
             Arrays.fill(password, '\u0000')
             return
         }
         busy = true
         status?.text = "保管庫を解除しています…"
         val generation = epoch.get()
+        val screenEpoch = sessionOwner.screenLockEpoch()
         val uri = selectedTreeUri
         val documentId = selectedRootId
         val localPath = localRoot
@@ -411,6 +412,12 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
                 opened = successfulSession
                 val successfulStore = openedStore
                 main.post {
+                    if (sessionOwner.blocksUnlock() || sessionOwner.screenLockEpoch() != screenEpoch) {
+                        successfulSession.close()
+                        successfulStore.close()
+                        if (epoch.get() == generation) lock(false)
+                        return@post
+                    }
                     deliver(
                         Completion(
                             generation,

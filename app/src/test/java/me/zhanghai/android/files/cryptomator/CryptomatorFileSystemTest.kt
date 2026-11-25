@@ -33,6 +33,11 @@ import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.filelist.FileItemSet
+import me.zhanghai.android.files.filelist.FileListSavedState
+import me.zhanghai.android.files.filelist.TrailData
+import me.zhanghai.android.files.filelist.VaultReopenLocation
+import me.zhanghai.android.files.filelist.afterVaultLock
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.ForeignCopyMove
 import me.zhanghai.android.files.provider.common.ProgressCopyOption
@@ -74,6 +79,67 @@ private const val SAMPLE_SEC_FILE_BYTES =
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
+    @Test
+    fun lockedPaneKeepsItsOwnNestedDirectoryInMemoryAcrossMounts() {
+        val owner = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
+        val physicalRoot = LinuxFileSystemProvider.getPath(URI.create("file:///outer"))
+        fun openOuter(): Pair<CryptomatorSessions.Entry, Path> {
+            val entry = checkNotNull(owner.create(
+                physicalRoot, mock(VaultSession::class.java), mock(LocalStore::class.java), 60, null
+            ))
+            return entry to CryptomatorFileSystemProvider.mount(physicalRoot, entry)
+        }
+        fun openInner(location: Path): Pair<CryptomatorSessions.Entry, Path> {
+            val entry = checkNotNull(owner.createSolid(location, mock(SolidExplorerFolder::class.java), 60))
+            return entry to CryptomatorFileSystemProvider.mount(location, entry)
+        }
+        fun state(path: Path) = FileListSavedState(
+            TrailData.of(path), true, "sensitive search", true, "sensitive search", FileItemSet(), true, true
+        )
+
+        try {
+            val (outerEntry, outer) = openOuter()
+            val innerLocation = outer.resolve("nested/private.sec")
+            val (innerEntry, inner) = openInner(innerLocation)
+            val first = state(inner.resolve("deep/first"))
+            val second = state(inner.resolve("deep/second"))
+            val onExit = checkNotNull(VaultReopenLocation.capture(first.trailData.currentPath, null, outerEntry))
+            assertEquals(physicalRoot, onExit.root)
+
+            owner.revoke(innerEntry, true)
+            val firstWaitsForInner = checkNotNull(first.afterVaultLock())
+            assertEquals(innerLocation, firstWaitsForInner.trailData.currentPath)
+            assertEquals("", firstWaitsForInner.searchQuery)
+            val secondWaitsForInner = checkNotNull(second.afterVaultLock())
+            owner.onScreenOff()
+            val firstWaitsForOuter = checkNotNull(firstWaitsForInner.afterVaultLock())
+            val secondWaitsForOuter = checkNotNull(secondWaitsForInner.afterVaultLock())
+            assertEquals(physicalRoot, firstWaitsForOuter.trailData.currentPath)
+            assertEquals(CryptomatorSessions.LockReason.SCREEN_OFF, firstWaitsForOuter.vaultLockReason)
+
+            val serialized = Parcel.obtain()
+            try {
+                firstWaitsForOuter.writeToParcel(serialized, 0)
+                assertFalse(contains(serialized.marshall(), "deep/first".toByteArray(Charsets.UTF_16LE)))
+            } finally {
+                serialized.recycle()
+            }
+            val (_, reopenedOuter) = openOuter()
+            val nextLocation = reopenedOuter.resolve("nested/private.sec")
+            assertEquals(nextLocation, onExit.directoryIn(reopenedOuter))
+            val (_, reopenedInner) = openInner(nextLocation)
+            for ((saved, expected) in listOf(firstWaitsForOuter to "first", secondWaitsForOuter to "second")) {
+                val pending = checkNotNull(saved.vaultReopenLocation)
+                assertEquals(nextLocation, pending.directoryIn(reopenedOuter))
+                val next = checkNotNull(pending.afterOpening(nextLocation))
+                assertEquals(reopenedInner.resolve("deep/$expected"), next.directoryIn(reopenedInner))
+                assertEquals(null, next.afterOpening(reopenedInner))
+            }
+        } finally {
+            owner.revokeAll(false)
+        }
+    }
+
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 

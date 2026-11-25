@@ -3,6 +3,7 @@ package me.zhanghai.android.files.cryptomator;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
+import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder;
 
 import org.deltavault.core.LocalStore;
 import org.deltavault.core.VaultSession;
@@ -14,6 +15,7 @@ import java.net.URI;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.robolectric.shadows.ShadowLooper;
@@ -27,6 +29,45 @@ import static org.mockito.Mockito.*;
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class CryptomatorSessionsTest {
+    @Test public void screenOffRevokesBothFormatsImmediatelyAndCanBeDisabled() {
+        AtomicBoolean enabled = new AtomicBoolean(true);
+        AtomicBoolean interactive = new AtomicBoolean(true);
+        CryptomatorSessions sessions = new CryptomatorSessions(
+                new Handler(Looper.getMainLooper()), new FakeClock(), () -> { },
+                enabled::get, interactive::get);
+        Path vaultRoot = root("/vault");
+        Path solidRoot = root("/solid.sec");
+        VaultSession vault = mock(VaultSession.class);
+        SolidExplorerFolder solid = mock(SolidExplorerFolder.class);
+        CryptomatorSessions.Entry first = sessions.create(vaultRoot, vault, mock(LocalStore.class), 60, null);
+        CryptomatorSessions.Entry second = sessions.createSolid(solidRoot, solid, 60);
+        long before = sessions.screenLockEpoch();
+
+        try (CryptomatorSessions.FileOperation operation = sessions.beginFileOperation()) {
+            interactive.set(false);
+            sessions.onScreenOff();
+            assertTrue(first.revoked);
+            assertTrue(second.revoked);
+            assertEquals(CryptomatorSessions.LockReason.SCREEN_OFF, first.getLockReason());
+            assertEquals(CryptomatorSessions.LockReason.SCREEN_OFF, second.getLockReason());
+            assertFalse(sessions.hasUnlockedSessions());
+            assertEquals(before + 1, sessions.screenLockEpoch());
+            assertNull(sessions.create(vaultRoot, mock(VaultSession.class), mock(LocalStore.class), 60, null));
+            verify(vault).close();
+            verify(solid).close();
+        }
+
+        interactive.set(true);
+        CryptomatorSessions.Entry reopened = sessions.create(
+                vaultRoot, mock(VaultSession.class), mock(LocalStore.class), 60, null);
+        enabled.set(false);
+        interactive.set(false);
+        sessions.onScreenOff();
+        assertSame(reopened, sessions.find(vaultRoot));
+        assertEquals(before + 1, sessions.screenLockEpoch());
+        sessions.revokeAll(false);
+    }
+
     @Test public void changedStorageInvalidatesOnlyItsOwnSessionEvenWhileFileWorkIsActive() {
         CryptomatorSessions sessions = sessions(new FakeClock());
         Path changedRoot = root("/changed");

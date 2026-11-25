@@ -14,11 +14,19 @@ import android.provider.DocumentsContract
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.text.InputType
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.DialogFragment
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -46,7 +54,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.Executors
 
-/** Passwords and unlock candidates live only as long as this foreground modal. */
+/** Unlocks from a file pane or standalone dialog, keeping credentials out of saved state. */
 class CryptomatorUnlockDialogFragment : DialogFragment() {
     private val args by args<Args>()
     private val io = Executors.newSingleThreadExecutor()
@@ -65,6 +73,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             (args.root.isCryptomatorPath && !args.root.isLockedCryptomatorPath)
     private lateinit var password: TextInputEditText
     private lateinit var input: TextInputLayout
+    private var inlineUnlock: Button? = null
     private var parentSessionOwner: CryptomatorSessions? = null
     private val onParentLocked = Runnable {
         if (args.root.isLockedCryptomatorPath) {
@@ -85,6 +94,80 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        createPasswordInput()
+        val builder = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(if (args.solid) R.string.solid_explorer_unlock_title else R.string.cryptomator_unlock)
+            .setView(input)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.cryptomator_unlock_action, null)
+        if (args.solid) builder.setNeutralButton(R.string.solid_explorer_open_raw) { _, _ -> openRaw() }
+        return builder.create().apply {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(true)
+            if (hasStorageAccess) {
+                window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+            }
+            setOnShowListener {
+                getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { unlock() }
+                updateButtons()
+                password.post { focusPassword() }
+            }
+        }
+    }
+
+    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        if (showsDialog) return null
+        val window = requireActivity().window
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
+        createPasswordInput()
+        val context = requireContext()
+        val spacing = (16 * resources.displayMetrics.density).toInt()
+        val actions = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    setText(android.R.string.cancel)
+                    setOnClickListener { closeInline() }
+                })
+                addView(MaterialButton(context).apply {
+                    setText(R.string.cryptomator_unlock_action)
+                    filterTouchesWhenObscured = true
+                    setOnClickListener { unlock() }
+                    inlineUnlock = this
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = spacing / 2
+                })
+            })
+            if (args.solid) {
+                addView(MaterialButton(context, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
+                    setText(R.string.solid_explorer_open_raw)
+                    setOnClickListener {
+                        if (!busy) {
+                            openRaw()
+                            closeInline()
+                        }
+                    }
+                })
+            }
+        }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            isFocusableInTouchMode = true
+            addView(input)
+            actions.setPadding(spacing, 0, spacing, spacing / 4)
+            addView(actions, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            requestFocus()
+            updateButtons()
+            if (arguments?.getBoolean(FOCUS_PASSWORD, true) != false && savedInstanceState == null) {
+                post { focusPassword() }
+            }
+        }
+    }
+
+    private fun createPasswordInput() {
         input = TextInputLayout(requireContext()).apply {
             val padding = (24 * resources.displayMetrics.density).toInt()
             setPadding(padding, 0, padding, 0)
@@ -94,6 +177,12 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         }
         password = TextInputEditText(input.context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { _, action, _ ->
+                if (action != EditorInfo.IME_ACTION_DONE) return@setOnEditorActionListener false
+                unlock()
+                true
+            }
             if (Build.VERSION.SDK_INT >= 26) SecureViews.secure(this)
             else isSaveEnabled = false
         }
@@ -104,41 +193,30 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             input.error = getString(unlockIssue(error) ?: R.string.cryptomator_access_unavailable)
         }
         password.isEnabled = hasStorageAccess
-        val builder = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(if (args.solid) R.string.solid_explorer_unlock_title else R.string.cryptomator_unlock)
-            .setView(input)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.cryptomator_unlock_action, null)
-        if (args.solid) builder.setNeutralButton(R.string.solid_explorer_open_raw) { _, _ ->
-            if (!args.root.isLockedCryptomatorPath) {
-                parentFragmentManager.setFragmentResult(RESULT_RAW, Bundle().apply {
-                    putParcelable(RESULT_PATH, args.root as Parcelable)
-                })
+    }
+
+    private fun focusPassword() {
+        if (!isResumed || !hasStorageAccess || !password.requestFocus()) return
+        password.post {
+            if (isResumed && password.hasFocus()) {
+                val window = dialog?.window ?: activity?.window ?: return@post
+                WindowCompat.getInsetsController(window, password).show(WindowInsetsCompat.Type.ime())
             }
         }
-        return builder.create().apply {
-                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(true)
-                if (hasStorageAccess) {
-                    window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-                }
-                setOnShowListener {
-                    getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        if (hasStorageAccess) unlock()
-                    }
-                    updateButtons()
-                    if (hasStorageAccess && password.requestFocus()) {
-                        password.post {
-                            if (isShowing && password.hasFocus()) {
-                                window?.let {
-                                    WindowCompat.getInsetsController(it, password)
-                                        .show(WindowInsetsCompat.Type.ime())
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    }
+
+    private fun openRaw() {
+        if (!busy && !args.root.isLockedCryptomatorPath) {
+            parentFragmentManager.setFragmentResult(RESULT_RAW, Bundle().apply {
+                putParcelable(RESULT_PATH, args.root as Parcelable)
+            })
+        }
+    }
+
+    internal fun closeInline() {
+        if (showsDialog) return
+        clearCredentials()
+        dismissAllowingStateLoss()
     }
 
     private fun initializeAccess() {
@@ -163,6 +241,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     }
 
     private fun updateButtons() {
+        inlineUnlock?.isEnabled = !busy && hasStorageAccess
         val shown = dialog as? AlertDialog ?: return
         shown.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
             setText(R.string.cryptomator_unlock_action)
@@ -174,8 +253,10 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     }
 
     private fun unlock() {
-        if (busy || !isResumed) return
+        if (busy || !isResumed || !hasStorageAccess) return
         val owner = CryptomatorSessions.get(requireActivity().application)
+        if (owner.blocksUnlock()) return
+        val screenEpoch = owner.screenLockEpoch()
         if (owner.isRootReserved(args.root)) {
             password.text?.clear()
             showFailure(R.string.vault_unlock_backup_running)
@@ -243,9 +324,11 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                 val openedStore = store
                 val openedSession = session
                 main.post {
-                    if (generation != epoch || !isResumed || root.isLockedCryptomatorPath) {
+                    if (generation != epoch || !isResumed || root.isLockedCryptomatorPath ||
+                        owner.blocksUnlock() || owner.screenLockEpoch() != screenEpoch) {
                         openedStore.close()
                         openedSession.close()
+                        if (generation == epoch && isResumed) clearCredentials()
                         return@post
                     }
                     val entry = if (openedSession is SolidExplorerFolder) {
@@ -264,7 +347,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                     parentFragmentManager.setFragmentResult(RESULT_KEY, Bundle().apply {
                         putParcelable(RESULT_PATH, path as Parcelable)
                     })
-                    dismiss()
+                    if (showsDialog) dismiss() else closeInline()
                 }
             } catch (error: Exception) {
                 session?.close()
@@ -290,13 +373,39 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         updateButtons()
     }
 
+    override fun onPause() {
+        clearCredentials()
+        super.onPause()
+    }
+
     override fun onStop() {
         parentSessionOwner?.removeLockListener(onParentLocked)
         parentSessionOwner = null
-        password.text?.clear()
-        cancelCandidate()
-        if (busy) showFailure()
         super.onStop()
+    }
+
+    private fun clearCredentials() {
+        if (::password.isInitialized) {
+            if (!showsDialog && password.hasFocus()) {
+                activity?.window?.let {
+                    WindowCompat.getInsetsController(it, password).hide(WindowInsetsCompat.Type.ime())
+                }
+                password.clearFocus()
+            }
+            password.text?.clear()
+        }
+        cancelCandidate()
+        if (busy) {
+            busy = false
+            input.helperText = null
+            password.isEnabled = hasStorageAccess
+            updateButtons()
+        }
+    }
+
+    override fun onDestroyView() {
+        inlineUnlock = null
+        super.onDestroyView()
     }
 
     private fun cancelCandidate() {
@@ -324,6 +433,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         const val RESULT_KEY = "cryptomator.unlock"
         const val RESULT_RAW = "cryptomator.openRaw"
         const val RESULT_PATH = "path"
+        private const val FOCUS_PASSWORD = "focusPassword"
 
         internal fun unlockIssue(error: Throwable): Int? {
             for (cause in generateSequence(error) { it.cause }.take(12)) {
@@ -347,11 +457,16 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             }
             return null
         }
-        fun show(fragment: androidx.fragment.app.Fragment, root: Path, solid: Boolean = false) {
-            if (Build.VERSION.SDK_INT < 26) return
+        internal fun show(
+            fragment: androidx.fragment.app.Fragment, root: Path, solid: Boolean = false,
+            focusPassword: Boolean = true
+        ): Boolean {
+            if (Build.VERSION.SDK_INT < 26) return false
             val manager = fragment.childFragmentManager
-            if (manager.isStateSaved || manager.findFragmentByTag(RESULT_KEY) != null) return
+            if (manager.isStateSaved) return false
+            val previous = manager.findFragmentByTag(RESULT_KEY) as? CryptomatorUnlockDialogFragment
             val owner = CryptomatorSessions.get(fragment.requireActivity().application)
+            if (owner.blocksUnlock()) return false
             owner.hasUnlockedSessions()
             val entry = owner.find(root)
             val mounted = entry?.let {
@@ -363,12 +478,23 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                 }
             }
             if (mounted != null) {
+                previous?.closeInline()
                 manager.setFragmentResult(RESULT_KEY, Bundle().apply {
                     putParcelable(RESULT_PATH, mounted as Parcelable)
                 })
-                return
+                return true
             }
-            CryptomatorUnlockDialogFragment().putArgs(Args(root, solid)).show(manager, RESULT_KEY)
+            if (previous != null && !previous.showsDialog && previous.args.root == root && !previous.isRemoving) {
+                if (focusPassword && previous.isResumed) previous.focusPassword()
+                return true
+            }
+            val authentication = CryptomatorUnlockDialogFragment().putArgs(Args(root, solid)).apply {
+                requireArguments().putBoolean(FOCUS_PASSWORD, focusPassword)
+            }
+            if (previous?.showsDialog == true) previous.dismissAllowingStateLoss()
+            else previous?.closeInline()
+            manager.beginTransaction().replace(R.id.vaultUnlockPanel, authentication, RESULT_KEY).commit()
+            return true
         }
     }
 }

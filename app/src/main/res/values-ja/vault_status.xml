@@ -1,9 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="vault_lock_on_screen_off_title">画面消灯時に保管庫をロック</string>
+    <string name="vault_lock_on_screen_off_summary">Cryptomator と Solid Explorer のすべての保管庫をすぐにロックします。保管庫内で処理中のファイル操作が中断される場合があります。</string>
+    <string name="vault_status_screen_off_locked">画面が消えたためロックしました。続けるには解除してください。</string>
+    <string name="vault_reopen_directory_missing">前に開いていたフォルダーにアクセスできないため、最も近いフォルダーを開きました。</string>
     <string name="vault_status_locked">暗号化フォルダー · ロック済み</string>
-    <string name="vault_status_reopen_locked">フォルダーをロックしました。フォルダーをタップすると再び解除できます。</string>
-    <string name="vault_status_auto_locked">アプリがバックグラウンドにある間に自動でロックしました。フォルダーをタップして解除してください。</string>
-    <string name="vault_status_storage_changed">開いている間に保存先の内容が変わったため、フォルダーをロックしました。フォルダーをタップして開き直してください。</string>
+    <string name="vault_status_reopen_locked">フォルダーをロックしました。続けるには解除してください。</string>
+    <string name="vault_status_auto_locked">アプリがバックグラウンドにある間に自動でロックしました。続けるには解除してください。</string>
+    <string name="vault_status_storage_changed">開いている間に保存先の内容が変わったため、フォルダーをロックしました。続けるには解除してください。</string>
     <string name="cryptomator_sessions_notification_locked">暗号化フォルダーをロック済み</string>
     <plurals name="cryptomator_sessions_notification_count">
         <item quantity="other">%1$d 個の暗号化フォルダーをロック解除中</item>

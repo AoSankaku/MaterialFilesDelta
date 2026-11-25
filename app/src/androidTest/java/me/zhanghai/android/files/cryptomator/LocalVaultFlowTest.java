@@ -10,8 +10,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
-import androidx.appcompat.app.AlertDialog;
-import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import java.io.File;
 import java.util.ArrayList;
@@ -19,10 +17,12 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java8.nio.file.Files;
 import java8.nio.file.Path;
 import java8.nio.file.Paths;
 import me.zhanghai.android.files.R;
 import me.zhanghai.android.files.filelist.FileListActivity;
+import me.zhanghai.android.files.filelist.FileListFragment;
 
 /** Exercises the actual local-vault wizard without a document-tree permission. */
 public final class LocalVaultFlowTest extends InstrumentationTestCase {
@@ -70,23 +70,32 @@ public final class LocalVaultFlowTest extends InstrumentationTestCase {
                 assertNotNull(create);
                 create.performClick();
             });
-            vault = getInstrumentation().waitForMonitorWithTimeout(vaultMonitor, 30_000);
-            assertNotNull("Creation should open the vault in the app", vault);
+            Path vaultRoot = parent.resolve("test-vault");
+            File vaultConfig = new File(fixture, "test-vault/vault.cryptomator");
+            long creationDeadline = SystemClock.elapsedRealtime() + 30_000;
+            while (!vaultConfig.isFile() && SystemClock.elapsedRealtime() < creationDeadline) {
+                SystemClock.sleep(100);
+            }
+            assertTrue("The wizard should publish the vault", vaultConfig.isFile());
+            // The wizard now returns a result to its caller. This fixture launches it on its own.
+            context.startActivity(FileListActivity.Companion.createViewIntent(vaultRoot)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            vault = getInstrumentation().waitForMonitorWithTimeout(vaultMonitor, 15_000);
+            assertNotNull("The file pane should open the vault", vault);
             getInstrumentation().waitForIdleSync();
             FileListActivity activeVault = (FileListActivity) vault;
-            AlertDialog unlock = awaitUnlockDialog(activeVault);
+            View unlock = awaitUnlockPanel(activeVault);
             getInstrumentation().runOnMainSync(() -> {
-                assertEquals(context.getString(R.string.cryptomator_unlock_action),
-                        unlock.getButton(AlertDialog.BUTTON_POSITIVE).getText().toString());
-                assertTrue(unlock.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+                Button button = findButton(unlock, context.getString(R.string.cryptomator_unlock_action));
+                assertNotNull(button);
+                assertTrue(button.isEnabled());
                 List<EditText> fields = new ArrayList<>();
-                collectEdits(unlock.getWindow().getDecorView(), fields);
+                collectEdits(unlock, fields);
                 assertEquals(1, fields.size());
                 assertTrue(fields.get(0).isEnabled());
                 fields.get(0).setText("local-test-password-123");
-                unlock.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                button.performClick();
             });
-            Path vaultRoot = parent.resolve("test-vault");
             CryptomatorSessions owner = CryptomatorSessions.get(activeVault.getApplication());
             long deadline = SystemClock.elapsedRealtime() + 30_000;
             while (owner.find(vaultRoot) == null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(100);
@@ -95,7 +104,43 @@ public final class LocalVaultFlowTest extends InstrumentationTestCase {
             assertNull(LocalVaultAccess.findGrantedTree(context, LocalVaultAccess.expectedTree(parent)));
             assertNull(LocalVaultAccess.findGrantedTree(context,
                     LocalVaultAccess.expectedTree(parent.resolve("test-vault"))));
-            assertTrue(new File(fixture, "test-vault/vault.cryptomator").isFile());
+
+            AtomicReference<Path> previousDirectory = new AtomicReference<>();
+            getInstrumentation().runOnMainSync(() -> {
+                Path mounted = CryptomatorFileSystemProvider.INSTANCE.mount(vaultRoot, owner.find(vaultRoot));
+                previousDirectory.set(mounted.resolve("first").resolve("second"));
+            });
+            Files.createDirectory(previousDirectory.get().getParent());
+            Files.createDirectory(previousDirectory.get());
+            getInstrumentation().runOnMainSync(() -> currentPane(activeVault).navigateTo(previousDirectory.get()));
+            awaitPaneDirectory(activeVault, previousDirectory.get(), false);
+
+            getInstrumentation().runOnMainSync(owner::onScreenOff);
+            assertNull(owner.find(vaultRoot));
+            View resumeForm = awaitUnlockPanel(activeVault);
+            getInstrumentation().runOnMainSync(() -> {
+                FileListFragment originalPane = currentPane(activeVault);
+                List<EditText> fields = new ArrayList<>();
+                collectEdits(resumeForm, fields);
+                assertEquals("", fields.get(0).getText().toString());
+                fields.get(0).setText("discard-on-pane-switch");
+                assertTrue(activeVault.finishPaneSwipe(1, -100, 0));
+                assertNotSame(originalPane, currentPane(activeVault));
+                assertEquals("", fields.get(0).getText().toString());
+                activeVault.movePane(-1);
+            });
+
+            View restoredForm = awaitUnlockPanel(activeVault);
+            getInstrumentation().runOnMainSync(() -> {
+                List<EditText> fields = new ArrayList<>();
+                collectEdits(restoredForm, fields);
+                assertEquals("", fields.get(0).getText().toString());
+                fields.get(0).setText("local-test-password-123");
+                Button button = findButton(restoredForm, context.getString(R.string.cryptomator_unlock_action));
+                assertNotNull(button);
+                button.performClick();
+            });
+            awaitPaneDirectory(activeVault, previousDirectory.get(), true);
         } finally {
             if (vault != null) {
                 Activity closing = vault;
@@ -118,8 +163,29 @@ public final class LocalVaultFlowTest extends InstrumentationTestCase {
         }
     }
 
-    private AlertDialog awaitUnlockDialog(FileListActivity activity) {
-        AtomicReference<AlertDialog> result = new AtomicReference<>();
+    private static FileListFragment currentPane(FileListActivity activity) {
+        return (FileListFragment) activity.getSupportFragmentManager().getPrimaryNavigationFragment();
+    }
+
+    private void awaitPaneDirectory(FileListActivity activity, Path target, boolean onNewMount) {
+        AtomicReference<Path> result = new AtomicReference<>();
+        long deadline = SystemClock.elapsedRealtime() + 15_000;
+        while (result.get() == null && SystemClock.elapsedRealtime() < deadline) {
+            getInstrumentation().runOnMainSync(() -> {
+                Path path = currentPane(activity).getCurrentPath();
+                if (onNewMount ? path.getFileSystem() != target.getFileSystem() &&
+                        path.getFileSystem().provider() == target.getFileSystem().provider() &&
+                        path.toString().equals(target.toString()) : target.equals(path)) {
+                    result.set(path);
+                }
+            });
+            if (result.get() == null) SystemClock.sleep(100);
+        }
+        assertNotNull("The pane should be at the previous vault directory", result.get());
+    }
+
+    private View awaitUnlockPanel(FileListActivity activity) {
+        AtomicReference<View> result = new AtomicReference<>();
         long deadline = SystemClock.elapsedRealtime() + 15_000;
         while (result.get() == null && SystemClock.elapsedRealtime() < deadline) {
             getInstrumentation().runOnMainSync(() -> {
@@ -127,14 +193,16 @@ public final class LocalVaultFlowTest extends InstrumentationTestCase {
                     if (!pane.isAdded()) continue;
                     Fragment fragment = pane.getChildFragmentManager()
                             .findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY);
-                    if (!(fragment instanceof DialogFragment)) continue;
-                    android.app.Dialog dialog = ((DialogFragment) fragment).getDialog();
-                    if (dialog instanceof AlertDialog && dialog.isShowing()) result.set((AlertDialog) dialog);
+                    if (!(fragment instanceof CryptomatorUnlockDialogFragment)) continue;
+                    CryptomatorUnlockDialogFragment authentication = (CryptomatorUnlockDialogFragment) fragment;
+                    if (!authentication.getShowsDialog() && authentication.getView() != null) {
+                        result.set(authentication.getView());
+                    }
                 }
             });
             if (result.get() == null) SystemClock.sleep(100);
         }
-        assertNotNull("The current pane should offer the vault password dialog", result.get());
+        assertNotNull("The current pane should contain the vault password form", result.get());
         return result.get();
     }
 

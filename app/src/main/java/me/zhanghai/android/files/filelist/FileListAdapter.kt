@@ -5,6 +5,8 @@
 
 package me.zhanghai.android.files.filelist
 
+import android.os.Build
+
 import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
@@ -29,6 +31,8 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isSolidExplorerExportable
+import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.coil.AppIconPackageName
 import me.zhanghai.android.files.coil.disableCryptomatorThumbnailCaching
 import me.zhanghai.android.files.compat.foregroundCompat
@@ -573,6 +577,10 @@ class FileListAdapter(
         menu.findItem(R.id.action_open_with).isVisible = !file.isCryptomatorVault
         menu.findItem(R.id.action_open_raw_vault).isVisible =
             file.isCryptomatorVault && !hasPickOptions
+        menu.findItem(R.id.action_backup_vault).isVisible = Build.VERSION.SDK_INT >= 26 &&
+            !hasPickOptions && !isShowingRecentFiles && path.isLinuxPath &&
+            file.attributesNoFollowLinks.isDirectory &&
+            (file.isCryptomatorVault || path.isSolidExplorerFolderLocation)
         menu.findItem(R.id.action_add_bookmark).isVisible = isDirectory
         listOf(R.id.action_share, R.id.action_copy_path, R.id.action_create_shortcut,
             R.id.action_properties).forEach { menu.findItem(it)?.isVisible = !path.isCryptomatorPath }
@@ -585,6 +593,10 @@ class FileListAdapter(
         }
         holder.popupMenu.setOnMenuItemClickListener {
             when (it.itemId) {
+                R.id.action_backup_vault -> {
+                    listener.backUpEncryptedFolder(file)
+                    true
+                }
                 R.id.action_open_raw_vault -> {
                     listener.openAsOrdinaryFolder(file)
                     true
@@ -805,6 +817,7 @@ class FileListAdapter(
         fun selectFiles(files: FileItemSet, selected: Boolean)
         fun openFile(file: FileItem)
         fun openAsOrdinaryFolder(file: FileItem)
+        fun backUpEncryptedFolder(file: FileItem)
         fun openFileWith(file: FileItem)
         fun cutFile(file: FileItem)
         fun copyFile(file: FileItem)

@@ -87,6 +87,10 @@ import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
 import me.zhanghai.android.files.cryptomator.SolidExplorerCreateDialogFragment
+import me.zhanghai.android.files.cryptomator.VaultBackupDialogFragment
+import me.zhanghai.android.files.cryptomator.VaultMigrationDialogFragment
+import me.zhanghai.android.files.cryptomator.LocalVaultAccess
+import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
 import me.zhanghai.android.files.cryptomator.isSolidExplorerExportable
 import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
@@ -346,6 +350,16 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         ) { _, result ->
             val path = result.getParcelableSafe<android.os.Parcelable>(SolidExplorerCreateDialogFragment.RESULT_PATH) as? Path
             if (path != null) CryptomatorUnlockDialogFragment.show(this, path, solid = true)
+        }
+        childFragmentManager.setFragmentResultListener(
+            VaultBackupDialogFragment.RESULT_KEY, this
+        ) { _, result ->
+            val path = result.getParcelableSafe<android.os.Parcelable>(
+                VaultBackupDialogFragment.RESULT_PATH
+            ) as? Path ?: return@setFragmentResultListener
+            CryptomatorUnlockDialogFragment.show(
+                this, path, solid = result.getBoolean(VaultBackupDialogFragment.RESULT_SOLID)
+            )
         }
 
         setHasOptionsMenu(true)
@@ -789,6 +803,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
         menu.findItem(R.id.action_lock_vaults).isVisible =
             CryptomatorSessions.hasUnlockedSessions(requireActivity().application)
+        val vaultActions = canUseVaultActions()
+        menu.findItem(R.id.action_migrate_vault).isVisible =
+            vaultActions && VaultMigrationDialogFragment.isAvailable(currentPath)
+        menu.findItem(R.id.action_backup_vault).isVisible = vaultActions && localVaultBackupRoot() != null
+        menu.findItem(R.id.action_restore_vault).isVisible = vaultActions && canRestoreVaultHere()
         listOf(R.id.action_share, R.id.action_copy_path, R.id.action_open_in_terminal, R.id.action_navigate_to,
             R.id.action_add_bookmark, R.id.action_create_shortcut).forEach {
             menu.findItem(it)?.isVisible = !isShowingRecentFiles && !currentPath.isCryptomatorPath
@@ -816,6 +835,26 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 R.id.action_open_in_terminal, R.id.action_add_bookmark, R.id.action_create_shortcut,
                 R.id.action_navigate_to)) return true
         return when (item.itemId) {
+            R.id.action_migrate_vault -> {
+                if (canUseVaultActions() && VaultMigrationDialogFragment.isAvailable(currentPath)) {
+                    VaultMigrationDialogFragment.show(this, currentPath)
+                }
+                true
+            }
+            R.id.action_backup_vault -> {
+                if (canUseVaultActions()) localVaultBackupRoot()?.let { root ->
+                    val solid = if (currentPath.isCryptomatorPath) currentPath.isSolidExplorerPath
+                    else root.isSolidExplorerFolderLocation && !CryptomatorVault.isVaultRoot(root)
+                    VaultBackupDialogFragment.show(this, root, solid)
+                }
+                true
+            }
+            R.id.action_restore_vault -> {
+                if (canUseVaultActions() && canRestoreVaultHere()) {
+                    VaultBackupDialogFragment.showRestore(this, currentPath)
+                }
+                true
+            }
             R.id.action_lock_vaults -> {
                 CryptomatorSessions.forApplication(requireActivity().application).lockAll()
                 true
@@ -968,6 +1007,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         exitOnBackPressedCallback.reset()
         currentVaultRoot = null
+        updateVaultStatus(path)
         binding.root.isSaveFromParentEnabled = !path.isCryptomatorPath
         if (path.isCryptomatorPath) {
             requireActivity().window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -1122,6 +1162,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             currentVaultRoot = stateful.value.singleOrNull()?.takeIf {
                 it.isVaultLauncher
             }?.path
+            updateVaultStatus(currentPath)
+            requireActivity().invalidateOptionsMenu()
             if (!requestedInitialVaultUnlock && currentVaultRoot != null && argsPath == currentPath &&
                 viewModel.pickOptions == null) {
                 requestedInitialVaultUnlock = true
@@ -2251,6 +2293,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             .show()
     }
 
+    override fun backUpEncryptedFolder(file: FileItem) {
+        val path = file.path
+        if (!canUseVaultActions() || !path.isSharedVaultStorageDirectory() ||
+            !file.attributesNoFollowLinks.isDirectory) return
+        val solid = !file.isCryptomatorVault && path.isSolidExplorerFolderLocation
+        if (solid || file.isCryptomatorVault) VaultBackupDialogFragment.show(this, path, solid)
+    }
+
     private fun openApk(file: FileItem) {
         if (!file.isListable) {
             installApk(file)
@@ -2611,6 +2661,40 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             "${getString(R.string.file_pane_switch)}, $title, $path"
     }
 
+    private fun canUseVaultActions(): Boolean = Build.VERSION.SDK_INT >= 26 &&
+        !isShowingRecentFiles && viewModel.pickOptions == null && viewModel.rawVaultScope == null &&
+        viewModel.fileListStateful is Success
+
+    private fun localVaultBackupRoot(): Path? {
+        val path = currentPath
+        val root = if (path.isCryptomatorPath && path == path.root) path.cryptomatorVaultRoot
+        else currentVaultRoot ?: return null
+        return root.takeIf { it.isSharedVaultStorageDirectory() }
+    }
+
+    private fun canRestoreVaultHere(): Boolean =
+        currentVaultRoot == null && currentPath.isSharedVaultStorageDirectory()
+
+    private fun Path.isSharedVaultStorageDirectory(): Boolean = isLinuxPath && runCatching {
+        LocalVaultAccess.documentIdForPath(toAbsolutePath().normalize().toString())
+    }.isSuccess
+
+    private fun updateVaultStatus(path: Path) {
+        val message = when {
+            isShowingRecentFiles || viewModel.pickOptions != null -> null
+            currentVaultRoot != null || path.isLockedCryptomatorPath -> R.string.vault_status_locked
+            !path.isCryptomatorPath -> null
+            !path.fileSystem.isReadOnly -> R.string.vault_status_writable
+            path.cryptomatorVaultRoot.isCryptomatorPath -> R.string.vault_status_nested
+            path.isSolidExplorerPath && !path.cryptomatorVaultRoot.isLinuxPath ->
+                R.string.vault_status_provider
+            path.isSolidExplorerPath -> R.string.vault_status_legacy
+            else -> R.string.vault_status_read_only
+        }
+        binding.vaultStatus.isVisible = message != null
+        if (message != null) binding.vaultStatus.setText(message)
+    }
+
     private fun setListSubtitle(subtitle: CharSequence) {
         if (supportsPanes) {
             binding.paneSubtitleText.text = subtitle
@@ -2929,6 +3013,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val overlayToolbar: Toolbar,
         val breadcrumbLayout: BreadcrumbLayout,
         val archiveStatus: ArchiveStatusView,
+        val vaultStatus: TextView,
         val contentLayout: ViewGroup,
         val progress: ProgressBar,
         val errorText: ErrorView,
@@ -2961,7 +3046,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     appBarBinding.toolbar, appBarBinding.paneSelector,
                     appBarBinding.paneTitleText, appBarBinding.paneSubtitleText,
                     appBarBinding.overlayToolbar,
-                    appBarBinding.breadcrumbLayout, appBarBinding.archiveStatus, contentBinding.contentLayout,
+                    appBarBinding.breadcrumbLayout, appBarBinding.archiveStatus, appBarBinding.vaultStatus,
+                    contentBinding.contentLayout,
                     contentBinding.progress, contentBinding.errorText, contentBinding.emptyView,
                     contentBinding.archiveEncodingRecovery,
                     contentBinding.swipeRefreshLayout, contentBinding.recyclerView,

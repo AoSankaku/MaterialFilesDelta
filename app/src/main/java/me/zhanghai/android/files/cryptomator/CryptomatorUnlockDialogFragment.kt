@@ -11,6 +11,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Parcelable
 import android.provider.DocumentsContract
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.text.InputType
 import android.view.WindowManager
 import androidx.appcompat.app.AlertDialog
@@ -19,6 +21,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import java8.nio.file.Path
+import java8.nio.file.AccessDeniedException
+import java8.nio.file.NoSuchFileException
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
@@ -26,6 +30,7 @@ import me.zhanghai.android.files.provider.document.documentTreeUri
 import me.zhanghai.android.files.provider.document.documentUri
 import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.provider.linux.LinuxPath
+import me.zhanghai.android.files.provider.linux.syscall.SyscallException
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
@@ -34,6 +39,7 @@ import me.zhanghai.android.files.util.putArgs
 import org.deltavault.core.LocalStore
 import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultSession
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.Executors
 
@@ -91,8 +97,8 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         input.addView(password)
         try {
             initializeAccess()
-        } catch (_: Exception) {
-            input.error = getString(R.string.cryptomator_access_unavailable)
+        } catch (error: Exception) {
+            input.error = getString(unlockIssue(error) ?: R.string.cryptomator_access_unavailable)
         }
         password.isEnabled = hasStorageAccess
         val builder = MaterialAlertDialogBuilder(requireContext())
@@ -128,9 +134,9 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         }
         if (root.isDocumentPath) {
             val grantedTree = root.documentTreeUri
-            check(requireContext().contentResolver.persistedUriPermissions.any {
+            if (requireContext().contentResolver.persistedUriPermissions.none {
                 it.uri == grantedTree && it.isReadPermission && (args.solid || it.isWritePermission)
-            })
+            }) throw SecurityException("Vault permission is missing")
             tree = grantedTree
             rootId = DocumentsContract.getDocumentId(root.documentUri)
         } else {
@@ -154,6 +160,12 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
 
     private fun unlock() {
         if (busy || !isResumed) return
+        val owner = CryptomatorSessions.get(requireActivity().application)
+        if (owner.isRootReserved(args.root)) {
+            password.text?.clear()
+            showFailure(R.string.vault_unlock_backup_running)
+            return
+        }
         val chars = CharArray(password.text?.length ?: 0)
         for (index in chars.indices) chars[index] = password.text!![index]
         password.text?.clear()
@@ -164,7 +176,6 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             return
         }
         val context = requireContext().applicationContext
-        val owner = CryptomatorSessions.get(requireActivity().application)
         // This snapshot belongs to this unlock. Later settings changes affect future sessions.
         val timeout = AutoLockSettings(context).seconds()
         val selectedTree = tree
@@ -229,7 +240,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                     if (entry == null) {
                         openedStore.close()
                         openedSession.close()
-                        showFailure()
+                        showFailure(R.string.vault_unlock_backup_running.takeIf { owner.isRootReserved(root) })
                         return@post
                     }
                     val path = CryptomatorFileSystemProvider.mount(root, entry)
@@ -239,10 +250,11 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                     })
                     dismiss()
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 session?.close()
                 store?.close()
-                main.post { if (generation == epoch && isResumed) showFailure() }
+                val message = unlockIssue(error)
+                main.post { if (generation == epoch && isResumed) showFailure(message) }
             } finally {
                 synchronized(gate) {
                     chars.fill('\u0000')
@@ -252,10 +264,12 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         }
     }
 
-    private fun showFailure() {
+    private fun showFailure(message: Int? = null) {
         busy = false
         input.helperText = null
-        input.error = getString(if (args.solid) R.string.solid_explorer_unlock_error else R.string.cryptomator_unlock_failed)
+        input.error = getString(message ?: if (args.solid) {
+            R.string.solid_explorer_unlock_error
+        } else R.string.cryptomator_unlock_failed)
         password.isEnabled = true
         updateButtons()
     }
@@ -294,6 +308,29 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         const val RESULT_KEY = "cryptomator.unlock"
         const val RESULT_RAW = "cryptomator.openRaw"
         const val RESULT_PATH = "path"
+
+        internal fun unlockIssue(error: Throwable): Int? {
+            for (cause in generateSequence(error) { it.cause }.take(12)) {
+                when (cause) {
+                    is SecurityException, is AccessDeniedException ->
+                        return R.string.vault_unlock_permission_required
+                    is NoSuchFileException, is FileNotFoundException ->
+                        return R.string.vault_unlock_folder_missing
+                    is VaultSession.UnsupportedFormatException ->
+                        return R.string.vault_unlock_format_unsupported
+                }
+                val errno = when (cause) {
+                    is ErrnoException -> cause.errno
+                    is SyscallException -> cause.errno
+                    else -> continue
+                }
+                when (errno) {
+                    OsConstants.EACCES, OsConstants.EPERM -> return R.string.vault_unlock_permission_required
+                    OsConstants.ENOENT, OsConstants.ENOTDIR -> return R.string.vault_unlock_folder_missing
+                }
+            }
+            return null
+        }
         fun show(fragment: androidx.fragment.app.Fragment, root: Path, solid: Boolean = false) {
             if (Build.VERSION.SDK_INT < 26) return
             val manager = fragment.childFragmentManager

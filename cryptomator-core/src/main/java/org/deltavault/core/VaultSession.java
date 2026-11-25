@@ -69,6 +69,10 @@ public final class VaultSession implements AutoCloseable {
 		this.shorteningThreshold = shorteningThreshold;
 	}
 
+	public static final class UnsupportedFormatException extends IOException {
+		UnsupportedFormatException(String message) { super(message); }
+	}
+
 	/**
 	 * Unlocks a format-8 PASSWORD vault. Hub keys and unknown key identifiers are rejected.
 	 * Scrypt parameters are bounded before the cryptolib key loader is invoked.

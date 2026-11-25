@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_migration_title">Migrate to Cryptomator</string>
+    <string name="vault_migration_description">Copy this Solid Explorer folder to a new Cryptomator vault. The app rereads the copied files and verifies their contents. The original folder is kept.</string>
+    <string name="vault_migration_choose_destination">Choose destination folder</string>
+    <string name="vault_migration_destination_invalid">Choose an ordinary folder in local shared storage.</string>
+    <string name="vault_migration_name">New vault name</string>
+    <string name="vault_migration_name_invalid">Enter a valid folder name without the .sec extension.</string>
+    <string name="vault_migration_action">Migrate and verify</string>
+    <string name="vault_migration_locked">Unlock the source folder and start the migration again.</string>
+    <string name="vault_migration_scanning">Reading the source folder…</string>
+    <string name="vault_migration_writing">Writing encrypted files…</string>
+    <string name="vault_migration_verifying">Reading back and verifying the new vault…</string>
+    <string name="vault_migration_complete">Verified %1$d files and %2$d folders in the new Cryptomator vault.</string>
+    <string name="vault_migration_failed">Migration failed. Check the destination, available space, and source folder. A nested encrypted folder must be migrated separately.</string>
+    <string name="vault_migration_stage_retained">Migration could not be confirmed. The original folder was kept. Check the encrypted folder %1$s at the destination before retrying.</string>
+</resources>

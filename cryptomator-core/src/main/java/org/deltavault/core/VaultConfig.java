@@ -46,7 +46,7 @@ final class VaultConfig {
 		int n = integerClaim(root, "scryptCostParam");
 		int r = integerClaim(root, "scryptBlockSize");
 		if (version != 999) {
-			throw new IOException("Only Cryptomator format-8 password masterkey files are supported");
+			throw new VaultSession.UnsupportedFormatException("Only Cryptomator format-8 password masterkey files are supported");
 		}
 		if (n < 2 || n > 65_536 || (n & (n - 1)) != 0 || r < 1 || r > 8) {
 			throw new IOException("Masterkey scrypt parameters exceed the supported safety limits");
@@ -99,7 +99,7 @@ final class VaultConfig {
 				throw new IOException("Invalid vault configuration signature length");
 			}
 			if (!KID.equals(stringClaim(header, "kid")) || !"JWT".equals(stringClaim(header, "typ"))) {
-				throw new IOException("Unsupported vault configuration key source or token type");
+				throw new VaultSession.UnsupportedFormatException("Unsupported vault configuration key source or token type");
 			}
 			byte[] rawMasterkey = masterkey.getEncoded(); // Keep this copy intact while the cryptor is alive.
 			if (rawMasterkey.length != 64) {
@@ -119,11 +119,11 @@ final class VaultConfig {
 				throw new IOException("Unsupported vault configuration claims");
 			}
 			if (integerClaim(payload, "format") != 8) {
-				throw new IOException("Only Cryptomator vault format 8 is supported");
+				throw new VaultSession.UnsupportedFormatException("Only Cryptomator vault format 8 is supported");
 			}
 			String combo = stringClaim(payload, "cipherCombo");
 			if (!"SIV_GCM".equals(combo) && !"SIV_CTRMAC".equals(combo)) {
-				throw new IOException("Unsupported Cryptomator cipher combo: " + combo);
+				throw new VaultSession.UnsupportedFormatException("Unsupported Cryptomator cipher combo: " + combo);
 			}
 			int threshold = integerClaim(payload, "shorteningThreshold");
 			if (threshold < MIN_SHORTENING_THRESHOLD || threshold > MAX_SHORTENING_THRESHOLD) {

@@ -25,6 +25,65 @@ import java.util.concurrent.atomic.AtomicBoolean
 class VaultTreeTransactionTest {
 
     @Test
+    fun verifiedCopyKeepsTheSourceAndPublishesANewVault() {
+        val backing = MemoryDocuments()
+        val source = backing.create("parent", "source.sec", true)
+        val sourceTree = backing.view(source.id)
+        val empty = sourceTree.create(source.id, "empty", true)
+        val file = sourceTree.create(source.id, "note.txt", false)
+        val contents = "source remains available".toByteArray()
+        sourceTree.write(file.id, contents)
+        val password = "test-password".toCharArray()
+        try {
+            val result = VaultTreeTransaction.copyVerified(
+                backing.view("parent"), sourceTree, "migrated",
+                password, VaultTreeTransaction.Control()
+            ) { backing.view(it) }
+            assertEquals(VaultTreeTransaction.VerifiedCopy(1, 1), result)
+            val roots = backing.view("parent").children("parent")
+            assertEquals(setOf("source.sec", "migrated"), roots.map { it.name }.toSet())
+            assertEquals(source.id, roots.single { it.name == "source.sec" }.id)
+            assertTrue(backing.view(source.id).children(source.id).any { it.id == empty.id })
+            assertArrayEquals(contents, backing.bytes(file.id))
+            val published = roots.single { it.name == "migrated" }
+            LocalStore(backing.view(published.id)).use { store ->
+                VaultSession.unlock(store, password).use { vault ->
+                    val entries = vault.list("")
+                    assertTrue(entries.any { it.directory && it.name == "empty" })
+                    val migratedFile = entries.single { !it.directory && it.name == "note.txt" }
+                    vault.read(migratedFile).use { assertArrayEquals(contents, it.bytes) }
+                }
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
+    fun verifiedCopyRejectsASameLengthSourceChangeBeforePublication() {
+        val backing = MemoryDocuments()
+        val source = backing.create("parent", "source.sec", true)
+        val sourceTree = backing.view(source.id)
+        val file = sourceTree.create(source.id, "note.txt", false)
+        sourceTree.write(file.id, byteArrayOf(1, 2))
+        val edited = byteArrayOf(3, 4)
+        val control = VaultTreeTransaction.Control { stage ->
+            if (stage == 2) backing.replaceBytes(file.id, edited.copyOf())
+        }
+        try {
+            VaultTreeTransaction.copyVerified(
+                backing.view("parent"), sourceTree, "migrated",
+                "test-password".toCharArray(), control
+            ) { backing.view(it) }
+            throw AssertionError("An edited source must prevent publication")
+        } catch (expected: VaultTreeTransaction.StageFailure) {
+            assertTrue(expected.cause?.message.orEmpty().contains("changed during migration"))
+        }
+        assertFalse(backing.view("parent").children("parent").any { it.name == "migrated" })
+        assertArrayEquals(edited, backing.bytes(file.id))
+    }
+
+    @Test
     fun convertsNestedUnicodeAndLargeFilesAndKeepsPlaintextBackup() {
         val backing = MemoryDocuments()
         val source = backing.create("parent", "資料", true)

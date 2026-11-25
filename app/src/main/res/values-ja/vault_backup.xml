@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_backup_create">暗号化フォルダーをバックアップ</string>
+    <string name="vault_backup_restore">暗号化バックアップを復元</string>
+    <string name="vault_backup_create_action">バックアップを作成</string>
+    <string name="vault_backup_restore_action">復元してロックを解除</string>
+    <string name="vault_backup_create_message">バックアップの保存先を選んでください。ファイル、ファイル名、暗号化の設定をディスク上の形式のままコピーします。</string>
+    <string name="vault_backup_restore_message">バックアップの保存場所を選んでください。選んだバックアップを現在の場所に別のフォルダーとして復元します。</string>
+    <string name="vault_backup_choose_history">バックアップの保存場所を選択</string>
+    <string name="vault_backup_choose_destination">保存先フォルダーを選択</string>
+    <string name="vault_backup_choose_generation">バックアップを選択</string>
+    <string name="vault_backup_generation_label">%1$s・%2$s UTC</string>
+    <string name="vault_backup_select_generation_message">復元するバックアップを選んでください。</string>
+    <string name="vault_backup_destination_selected">バックアップの保存先\n%1$s</string>
+    <string name="vault_backup_restore_destination">復元先\n%1$s</string>
+    <string name="vault_backup_restore_name">復元するフォルダー名</string>
+    <string name="vault_backup_reading_history">バックアップを探しています…</string>
+    <string name="vault_backup_no_generations">このフォルダー内に読み取れるバックアップが見つかりませんでした。</string>
+    <string name="vault_backup_creating">暗号化フォルダーをコピーして検証しています…</string>
+    <string name="vault_backup_restoring">バックアップを検証して復元しています…</string>
+    <string name="vault_backup_created">検証したバックアップを保存しました\n%1$s</string>
+    <string name="vault_backup_invalid_name">復元先に使えるフォルダー名を入力してください。</string>
+    <string name="vault_backup_location_unsupported">共有ストレージ内で、暗号化フォルダーやバックアップの外にあるフォルダーを選んでください。</string>
+    <string name="vault_backup_verification_failed">暗号化フォルダーを検証できませんでした。内容が不完全か、コピー中に変更された可能性があります。</string>
+    <string name="vault_backup_name_exists">同じ名前のファイルまたはフォルダーがあります。別の名前を選んでください。</string>
+    <string name="vault_backup_lock_required">コピーする前に暗号化フォルダーをロックしてください。</string>
+    <string name="vault_backup_failed">操作を完了できませんでした。ストレージへのアクセス権と空き容量を確認してください。</string>
+</resources>

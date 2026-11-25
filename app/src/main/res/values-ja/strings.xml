@@ -754,8 +754,8 @@
     <string name="cryptomator_auto_lock_save_failed">自動ロック設定を保存できません。</string>
     <string name="cryptomator_lock">保管庫をロック</string>
     <string name="cryptomator_sessions_notification_channel">解除中の保管庫</string>
-    <string name="cryptomator_sessions_notification_channel_description">Cryptomator保管庫の解除中に通知し、ロック操作を表示します。</string>
-    <string name="cryptomator_sessions_notification_title">Cryptomator保管庫を解除中</string>
+    <string name="cryptomator_sessions_notification_channel_description">暗号化フォルダーの解除中に通知し、ロック操作を表示します。</string>
+    <string name="cryptomator_sessions_notification_title">暗号化フォルダーのロック解除中</string>
     <string name="cryptomator_sessions_notification_text">保管庫を閲覧できます。終了したら「保管庫をロック」を押してください。</string>
     <string name="cryptomator_sessions_notification_waiting">ファイル操作の完了後に保管庫をロックします。</string>
     <string name="cryptomator_operation_unsupported">保管庫内ではこの操作を利用できません。</string>

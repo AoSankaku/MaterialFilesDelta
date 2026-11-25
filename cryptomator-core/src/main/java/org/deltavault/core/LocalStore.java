@@ -565,7 +565,7 @@ public final class LocalStore implements RemoteStore {
         for (int i = 0; i < segments.length; i++) {
             ensureOpen();
             current = findByName(children(currentId), segments[i]);
-            if (current == null) throw new IOException("The requested local file was not found.");
+			if (current == null) throw new java.io.FileNotFoundException("The requested local file was not found.");
             if (i < segments.length - 1 && !current.directory) throw new IOException("A path component is not a folder.");
             currentId = current.id;
         }

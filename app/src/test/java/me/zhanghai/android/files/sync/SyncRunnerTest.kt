@@ -158,6 +158,56 @@ class SyncRunnerTest {
     }
 
     @Test
+    fun previewBuildsInitialAndOverwritePlanWithoutMutatingEitherFolderOrBaseline() {
+        val fixture = roots()
+        try {
+            fixture.left.resolve("new-folder").mkdir()
+            fixture.left.resolve("new-folder/new.txt").writeText("new content")
+            fixture.left.resolve("update.txt").writeText("updated content")
+            fixture.right.resolve("update.txt").writeText("old content")
+            fixture.right.resolve("destination-only.txt").writeText("keep this")
+            fixture.right.resolve("previously-synced.txt").writeText("would delete")
+            val baseline = mapOf(
+                "update.txt" to entry("old content"),
+                "previously-synced.txt" to entry("would delete")
+            )
+            val callbacks = Callbacks()
+
+            val preview = SyncRunner.run(
+                fixture.leftPath, fixture.rightPath, SyncMode.ONE_WAY, baseline, null, callbacks,
+                previewOnly = true
+            )
+
+            assertEquals(SyncStatus.COMPLETE, preview.status)
+            assertEquals("preview", preview.detail)
+            assertTrue(preview.plan.operations.any {
+                it.kind == SyncOperationKind.CREATE_DIRECTORY && it.relativePath == "new-folder"
+            })
+            assertTrue(preview.plan.operations.any {
+                it.kind == SyncOperationKind.COPY && it.relativePath == "new-folder/new.txt" &&
+                    it.expectedTarget == null
+            })
+            assertTrue(preview.plan.operations.any {
+                it.kind == SyncOperationKind.COPY && it.relativePath == "update.txt" &&
+                    it.expectedTarget != null
+            })
+            assertTrue(preview.plan.operations.any {
+                it.kind == SyncOperationKind.DELETE && it.relativePath == "previously-synced.txt"
+            })
+            assertEquals("old content", fixture.right.resolve("update.txt").readText())
+            assertEquals("keep this", fixture.right.resolve("destination-only.txt").readText())
+            assertEquals("would delete", fixture.right.resolve("previously-synced.txt").readText())
+            assertFalse(fixture.right.resolve("new-folder").exists())
+            assertTrue(callbacks.checkpoints.isEmpty())
+            assertTrue(fixture.requests.none { it.method in setOf("PUT", "MOVE", "DELETE", "MKCOL") })
+            assertEquals(entry("old content"), baseline["update.txt"])
+            assertEquals(entry("would delete"), baseline["previously-synced.txt"])
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun conflictComparisonCanBeResolvedWithFreshRunnerPlan() {
         val fixture = roots()
         try {

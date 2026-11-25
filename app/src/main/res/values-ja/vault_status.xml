@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_status_locked">暗号化フォルダー · ロック済み</string>
+    <string name="vault_status_writable">暗号化フォルダー · 書き込み可能</string>
+    <string name="vault_status_nested">暗号化フォルダー · 入れ子のため読み取り専用</string>
+    <string name="vault_status_provider">暗号化フォルダー · このストレージでは読み取り専用</string>
+    <string name="vault_status_legacy">暗号化フォルダー · 読み取り専用の形式</string>
+    <string name="vault_status_read_only">暗号化フォルダー · 読み取り専用</string>
+    <string name="vault_unlock_folder_missing">暗号化フォルダーまたは必要な設定ファイルが見つかりません。保存場所を確認するか、バックアップから復元してください。</string>
+    <string name="vault_unlock_format_unsupported">この暗号化形式には対応していません。暗号化したアプリで開いてください。</string>
+    <string name="vault_unlock_permission_required">暗号化フォルダーへのアクセスが拒否されました。ストレージの権限を確認するか、接続し直してください。</string>
+    <string name="vault_unlock_backup_running">バックアップ中です。完了してからロックを解除してください。</string>
+</resources>

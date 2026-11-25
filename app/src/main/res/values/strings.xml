@@ -919,8 +919,8 @@
     <string name="cryptomator_auto_lock_save_failed">Could not save the auto-lock setting.</string>
     <string name="cryptomator_lock">Lock vaults</string>
     <string name="cryptomator_sessions_notification_channel">Unlocked vaults</string>
-    <string name="cryptomator_sessions_notification_channel_description">Shows when a Cryptomator vault is unlocked and provides a lock action.</string>
-    <string name="cryptomator_sessions_notification_title">Cryptomator vault unlocked</string>
+    <string name="cryptomator_sessions_notification_channel_description">Shows when an encrypted folder is unlocked and provides a lock action.</string>
+    <string name="cryptomator_sessions_notification_title">Encrypted folder unlocked</string>
     <string name="cryptomator_sessions_notification_text">Vault contents are available. Tap Lock vaults when finished.</string>
     <string name="cryptomator_sessions_notification_waiting">Waiting for the current file operation to finish before locking.</string>
     <string name="cryptomator_operation_unsupported">This operation is unavailable inside a vault.</string>

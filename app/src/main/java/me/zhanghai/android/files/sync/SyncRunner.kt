@@ -190,7 +190,8 @@ object SyncRunner {
         approvedFingerprint: String?,
         callbacks: SyncCallbacks,
         digestCaches: Map<SyncSide, SyncDigestCacheState>? = null,
-        resolution: SyncResolution? = null
+        resolution: SyncResolution? = null,
+        previewOnly: Boolean = false
     ): SyncRunResult {
         var workingBaseline = baseline.toSortedMap()
         var plan = EMPTY_PLAN
@@ -347,6 +348,14 @@ object SyncRunner {
             plan = if (resolution == null) normalPlan else SyncPlanner.resolve(
                 mode, leftSnapshot, rightSnapshot, effectiveBaseline, resolution, identity
             )
+            if (previewOnly) {
+                val comparison = plan.conflicts.takeIf { it.isNotEmpty() }?.let {
+                    SyncComparison(leftSnapshot.toMap(), rightSnapshot.toMap(), effectiveBaseline.toMap(),
+                        plan.fingerprint, identity, it.toList())
+                }
+                return SyncRunResult(SyncStatus.COMPLETE, workingBaseline, plan, "preview",
+                    comparison = comparison)
+            }
             if (safeCallbacks.loggingEnabled) safeCallbacks.onLog("PLAN", details = SyncLogData.encode(
                 "copy" to plan.operations.count { it.kind == SyncOperationKind.COPY },
                 "directories" to plan.operations.count { it.kind == SyncOperationKind.CREATE_DIRECTORY },

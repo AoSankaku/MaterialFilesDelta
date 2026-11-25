@@ -6,6 +6,11 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import java8.nio.file.Path
 import java.io.IOException
+import java.util.Locale
+import me.zhanghai.android.files.provider.document.documentTreeUri
+import me.zhanghai.android.files.provider.document.documentUri
+import me.zhanghai.android.files.provider.document.isDocumentPath
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 
 /** Maps shared-storage paths and validates exact SAF grants when document access requires one. */
 object LocalVaultAccess {
@@ -17,6 +22,29 @@ object LocalVaultAccess {
     fun expectedTree(root: Path): Uri = DocumentsContract.buildTreeDocumentUri(
         AUTHORITY, documentIdForPath(root.toAbsolutePath().normalize().toString())
     )
+
+    /** The native path and Android's external-storage document can denote one vault. */
+    @JvmStatic
+    fun backupIdentity(root: Path): String? = try {
+        val documentId = when {
+            root.isLinuxPath -> documentIdForPath(root.toAbsolutePath().normalize().toString())
+            root.isDocumentPath && root.documentTreeUri.authority == AUTHORITY ->
+                DocumentsContract.getDocumentId(root.documentUri)
+            else -> null
+        }
+        documentId?.let {
+            val separator = it.indexOf(':')
+            if (separator < 1) null else {
+                val volume = it.substring(0, separator).lowercase(Locale.ROOT)
+                val path = it.substring(separator + 1).trimEnd('/')
+                // Removable shared storage can be backed by a case-insensitive filesystem.
+                val relativePath = if (volume == "primary") path else path.lowercase(Locale.ROOT)
+                "shared-storage:$volume:$relativePath"
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
 
     internal fun documentIdForPath(path: String, userId: Int = android.os.Process.myUid() / 100000): String {
         val primary = Regex("^/storage/emulated/([0-9]+)(?:/(.*))?$").matchEntire(path)

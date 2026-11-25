@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_migration_title">Cryptomator に移行</string>
+    <string name="vault_migration_description">Solid Explorer フォルダーを新しい Cryptomator 保管庫にコピーします。コピーしたファイルを読み戻して内容を照合します。元のフォルダーは保持されます。</string>
+    <string name="vault_migration_choose_destination">保存先フォルダーを選択</string>
+    <string name="vault_migration_destination_invalid">端末の共有ストレージにある通常のフォルダーを選択してください。</string>
+    <string name="vault_migration_name">新しい保管庫の名前</string>
+    <string name="vault_migration_name_invalid">拡張子 .sec を付けずに、有効なフォルダー名を入力してください。</string>
+    <string name="vault_migration_action">移行して照合</string>
+    <string name="vault_migration_locked">移行元のフォルダーのロックを解除し、もう一度移行を開始してください。</string>
+    <string name="vault_migration_scanning">移行元のフォルダーを読み取っています…</string>
+    <string name="vault_migration_writing">暗号化したファイルを書き込んでいます…</string>
+    <string name="vault_migration_verifying">新しい保管庫を読み戻し、内容を照合しています…</string>
+    <string name="vault_migration_complete">新しい Cryptomator 保管庫のファイル %1$d 件とフォルダー %2$d 件を照合しました。</string>
+    <string name="vault_migration_failed">移行できませんでした。保存先、空き容量、移行元のフォルダーを確認してください。入れ子の暗号化フォルダーは個別に移行してください。</string>
+    <string name="vault_migration_stage_retained">移行結果を確定できませんでした。移行元は保持されています。再試行する前に、保存先の暗号化フォルダー %1$s を確認してください。</string>
+</resources>

@@ -71,6 +71,7 @@ object SyncManager {
     }
     private val handler = Handler(Looper.getMainLooper())
     private val runs = mutableMapOf<String, Run>()
+    private val previews = mutableSetOf<String>()
     private val recoveryTasks = mutableSetOf<String>()
     private val recoveryTaskOwners = mutableMapOf<String, Any>()
     private val recoveryRequests = mutableMapOf<String, RecoveryRequest>()
@@ -273,7 +274,7 @@ object SyncManager {
 
     fun deleteTask(id: String) {
         synchronized(lock) {
-            check(id !in runs && id !in recoveryTasks) { "Sync task is busy" }
+            check(id !in runs && id !in recoveryTasks && id !in previews) { "Sync task is busy" }
             check(!repository.hasRecoveryJournals(id) &&
                 currentRecordLocked(id)?.detail != "recovery_required") {
                 "Resolve recovery before removing the task"
@@ -287,12 +288,15 @@ object SyncManager {
     }
 
     internal fun clearComparisonCache(id: String): Boolean = synchronized(lock) {
-        if (id in runs || id in recoveryTasks || currentRecordLocked(id) == null) return@synchronized false
+        if (id in runs || id in recoveryTasks || id in previews || currentRecordLocked(id) == null) {
+            return@synchronized false
+        }
         repository.clearDigestCache(id)
     }
 
     fun pause(id: String) {
         synchronized(lock) {
+            if (id in previews) return@synchronized
             runs[id]?.stopReason = "user_pause"
             cancelLocked(id, "user_pause")
             mutateLocked(id) { it.copy(status = SyncStatus.PAUSED, estimatedRemainingMillis = null) }
@@ -422,7 +426,7 @@ object SyncManager {
         synchronized(lock) {
             try {
                 check(initialized && !StartupRecovery.shouldRecover) { "Sync is unavailable" }
-                if (id in runs || id in recoveryTasks) throw SyncRecoveryBusyException(id)
+                if (id in runs || id in recoveryTasks || id in previews) throw SyncRecoveryBusyException(id)
                 val record = currentRecordLocked(id) ?: throw IOException("Sync task is unavailable")
                 val owner = Any()
                 recoveryTasks += id
@@ -650,7 +654,7 @@ object SyncManager {
     /** Atomically records a one-time resolution approval only while the reviewed conflict is current. */
     fun approveResolution(id: String, resolution: SyncResolution, planFingerprint: String): Boolean =
         synchronized(lock) {
-            if (id in runs || id in recoveryTasks) return@synchronized false
+            if (id in runs || id in recoveryTasks || id in previews) return@synchronized false
             val record = repository.get(id) ?: return@synchronized false
             if (record.status != SyncStatus.CONFLICT) return@synchronized false
             val comparison = repository.comparison(id) ?: return@synchronized false
@@ -745,6 +749,56 @@ object SyncManager {
         ContextCompat.startForegroundService(context, intent)
     }
 
+    /** Scans both roots and builds the current plan without changing files or sync history. */
+    internal fun preview(id: String, callbacks: SyncCallbacks): SyncRunResult {
+        val record = synchronized(lock) {
+            if (id in runs || id in recoveryTasks || id in previews) throw SyncRecoveryBusyException(id)
+            val current = repository.get(id) ?: throw IOException("Sync task no longer exists")
+            if (repository.hasRecoveryJournals(id) || current.detail == "recovery_required") {
+                throw IOException("Sync recovery is required before previewing this task")
+            }
+            if (SyncNetworkPolicy.blocked(application, current.task, repository.blockMobileTwoWay)) {
+                throw IOException("Sync preview is waiting for a non-mobile connection")
+            }
+            previews += id
+            publishBusyTaskIdsLocked()
+            current
+        }
+        try {
+            val networkCheck = SyncCancellationCheck(
+                isImmediatelyCancelled = { Thread.currentThread().isInterrupted },
+                checkPolicy = {
+                    if (SyncNetworkPolicy.blocked(application, record.task, settings.value.blockMobileTwoWay)) {
+                        throw InterruptedIOException("Sync preview is waiting for a non-mobile connection")
+                    }
+                }
+            )
+            val guardedCallbacks = object : SyncCallbacks by callbacks {
+                override fun checkCancelled() {
+                    callbacks.checkCancelled()
+                    networkCheck.check()
+                }
+            }
+            guardedCallbacks.checkCancelled()
+            val digestCaches = repository.loadDigestCaches(id) {
+                Thread.currentThread().isInterrupted
+            }
+            val control = SyncBandwidthLimiter({ bandwidthLimitMbps }, guardedCallbacks::checkCancelled)
+            return NetworkTransferContext.withControl(control) {
+                SyncRunner.run(
+                    Paths.get(URI(record.task.leftUri)), Paths.get(URI(record.task.rightUri)),
+                    record.task.mode, record.baseline, null, guardedCallbacks, digestCaches,
+                    previewOnly = true
+                )
+            }
+        } finally {
+            synchronized(lock) {
+                previews -= id
+                publishBusyTaskIdsLocked()
+            }
+        }
+    }
+
     internal fun runManual(id: String, approval: String?, onFinished: () -> Unit): Boolean =
         enqueue(id, true, approval, onFinished)
 
@@ -781,7 +835,7 @@ object SyncManager {
         synchronized(lock) {
             if (requireNotificationResume && (!initialized || StartupRecovery.shouldRecover ||
                     !notificationsAllowed(application))) return false
-            if (id in runs || id in recoveryTasks) return false
+            if (id in runs || id in recoveryTasks || id in previews) return false
             val record = repository.get(id) ?: return false
             if (repository.hasRecoveryJournals(id) || record.detail == "recovery_required") {
                 mutateLocked(id) { it.copy(status = SyncStatus.PAUSED, detail = "recovery_required",
@@ -1122,7 +1176,7 @@ object SyncManager {
         publishLocked()
     }
     private fun publishBusyTaskIdsLocked() {
-        mutableBusyTaskIds.value = (runs.keys + recoveryTasks).toSet()
+        mutableBusyTaskIds.value = (runs.keys + recoveryTasks + previews).toSet()
     }
     private fun publishLocked() { mutableRecords.value = repository.list() }
     private fun publishSettingsLocked() {

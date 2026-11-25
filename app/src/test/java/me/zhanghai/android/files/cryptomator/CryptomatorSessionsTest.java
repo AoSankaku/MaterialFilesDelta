@@ -27,6 +27,31 @@ import static org.mockito.Mockito.*;
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class CryptomatorSessionsTest {
+    @Test public void backupReservationPreventsUnlockUntilReleased() throws Exception {
+        CryptomatorSessions sessions = sessions(new FakeClock());
+        Path root = root("/backup-source");
+        VaultSession vault = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+
+        AutoCloseable reservation = sessions.reserveLockedRoot(root);
+        assertNotNull(reservation);
+        assertTrue(sessions.isRootReserved(root));
+        assertNull(sessions.reserveLockedRoot(root));
+        assertNull(sessions.create(root, vault, store, 60, null));
+        reservation.close();
+
+        try (AutoCloseable next = sessions.reserveLockedRoot(root)) {
+            assertNotNull(next);
+            reservation.close();
+            assertNull(sessions.create(root, vault, store, 60, null));
+        }
+        assertFalse(sessions.isRootReserved(root));
+        CryptomatorSessions.Entry opened = sessions.create(root, vault, store, 60, null);
+        assertNotNull(opened);
+        assertNull(sessions.reserveLockedRoot(root));
+        sessions.revoke(opened, false);
+    }
+
     @Test public void detachedSessionAndNavigationAreRestoredByVaultRoot() {
         FakeClock clock = new FakeClock();
         CryptomatorSessions sessions = sessions(clock);

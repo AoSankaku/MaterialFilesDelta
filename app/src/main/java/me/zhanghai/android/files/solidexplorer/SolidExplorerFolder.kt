@@ -342,7 +342,9 @@ internal class SolidExplorerFolder private constructor(
             var matchedModern = false
             var succeeded = false
             try {
-                for (entry in tree.children(tree.rootId())) {
+                val rootEntries = tree.children(tree.rootId())
+                if (rootEntries.isEmpty()) throw java.io.FileNotFoundException("Missing Solid Explorer metadata")
+                for (entry in rootEntries) {
                     checkInterrupted()
                     if (entry.directory) continue
                     val encoded = decodeBase64(entry.name) ?: continue

@@ -760,7 +760,8 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
         java8.nio.file.Path mountVideo() {
             java8.nio.file.Path vaultRoot = java8.nio.file.Paths.get(
                     "/storage/emulated/0/Documents/cryptomator-native-preview-vault-test");
-            mountedEntry = new CryptomatorSessions.Entry(vaultRoot.toAbsolutePath().normalize().toUri().toString(),
+            String rootKey = vaultRoot.toAbsolutePath().normalize().toUri().toString();
+            mountedEntry = new CryptomatorSessions.Entry(rootKey, rootKey,
                     session, null, null, null, 220, new Handler(Looper.getMainLooper()),
                     SystemClock::elapsedRealtime,
                     ignored -> { });

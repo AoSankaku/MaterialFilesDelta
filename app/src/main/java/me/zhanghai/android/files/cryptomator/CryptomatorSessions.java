@@ -63,6 +63,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     private final LongSupplier elapsedClock;
     private final Runnable stateChanged;
     private final Map<String, Entry> entries = new HashMap<>();
+    private final Map<String, Object> lockedRootReservations = new HashMap<>();
     private final Map<Entry, Boolean> pendingLocks = new IdentityHashMap<>();
     private final Set<Activity> startedActivities = Collections.newSetFromMap(new IdentityHashMap<>());
     private final Set<Runnable> lockListeners = new java.util.HashSet<>();
@@ -199,16 +200,42 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         Entry parent = CryptomatorFileSystemKt.mountedVaultEntry(root);
         if (CryptomatorFileSystemKt.isCryptomatorPath(root) && (parent == null || parent.revoked)) return null;
         String key = key(root);
+        String backupKey = backupKey(root);
         Entry entry;
         synchronized (entries) {
-            if (entries.containsKey(key)) return null;
-            entry = new Entry(key, session, store, folder, parent, timeoutSeconds, handler, elapsedClock,
+            if (entries.containsKey(key) || lockedRootReservations.containsKey(backupKey)) return null;
+            entry = new Entry(key, backupKey, session, store, folder, parent, timeoutSeconds, handler, elapsedClock,
                     revoked -> requestLock(revoked, true));
             entry.attach(listener);
             entries.put(key, entry);
         }
         stateChanged.run();
         return entry.revoked ? null : entry;
+    }
+
+    /** Prevents this process from unlocking the same root during a ciphertext backup. */
+    AutoCloseable reserveLockedRoot(Path root) {
+        String rootKey = backupKey(root);
+        Object reservation = new Object();
+        synchronized (entries) {
+            if (lockedRootReservations.containsKey(rootKey)) return null;
+            for (Entry entry : entries.values()) {
+                if (entry.backupKey.equals(rootKey)) return null;
+            }
+            lockedRootReservations.put(rootKey, reservation);
+        }
+        return () -> {
+            synchronized (entries) {
+                lockedRootReservations.remove(rootKey, reservation);
+            }
+        };
+    }
+
+    boolean isRootReserved(Path root) {
+        String rootKey = backupKey(root);
+        synchronized (entries) {
+            return lockedRootReservations.containsKey(rootKey);
+        }
     }
 
     @MainThread
@@ -364,8 +391,14 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         return uri.toString();
     }
 
+    private static String backupKey(Path root) {
+        String sharedStorage = LocalVaultAccess.backupIdentity(root);
+        return sharedStorage != null ? sharedStorage : key(root);
+    }
+
     public static final class Entry {
         final String key;
+        final String backupKey;
         final VaultSession session;
         final RemoteStore store;
         final SolidExplorerFolder solidFolder;
@@ -378,10 +411,11 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         volatile boolean revoked;
         private final Runnable onTimeout;
 
-        Entry(String key, VaultSession session, RemoteStore store, SolidExplorerFolder solidFolder, Entry parent,
+        Entry(String key, String backupKey, VaultSession session, RemoteStore store, SolidExplorerFolder solidFolder, Entry parent,
               int timeoutSeconds,
               Handler handler, LongSupplier elapsedClock, java.util.function.Consumer<Entry> timeout) {
             this.key = key;
+            this.backupKey = backupKey;
             this.session = session;
             this.store = store;
             this.solidFolder = solidFolder;

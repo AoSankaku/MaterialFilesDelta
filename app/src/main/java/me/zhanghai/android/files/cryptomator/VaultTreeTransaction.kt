@@ -7,6 +7,7 @@ import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultCreator
 import org.deltavault.core.VaultSession
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.text.Normalizer
@@ -22,6 +23,7 @@ internal object VaultTreeTransaction {
     private const val BUFFER_BYTES = 64 * 1024
 
     internal data class Result(val targetName: String, val plaintextBackupName: String?)
+    internal data class VerifiedCopy(val files: Int, val directories: Int)
     internal class StageFailure(val stageName: String, cause: Throwable) :
         IOException("An incomplete encrypted staging folder may remain.", cause)
     internal class RecoveryRequired(
@@ -54,6 +56,7 @@ internal object VaultTreeTransaction {
 
         fun checkpoint() {
             if (cancelled.get()) throw IOException("Operation cancelled")
+            if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Operation cancelled")
         }
 
         /** Protect only one rename or rollback; I/O and authentication remain cancellable. */
@@ -109,6 +112,57 @@ internal object VaultTreeTransaction {
         password: CharArray,
         control: Control,
         scopedTree: (String) -> LocalStore.DocumentTree,
+    ): Result = createStaged(parentTree, targetName, password, control, scopedTree) { session ->
+        if (session.list("").isNotEmpty()) throw IOException("New vault root was unexpectedly non-empty.")
+    }
+
+    @Throws(IOException::class)
+    fun copyVerified(
+        parentTree: LocalStore.DocumentTree,
+        sourceTree: LocalStore.DocumentTree,
+        targetName: String,
+        password: CharArray,
+        control: Control,
+        scopedTree: (String) -> LocalStore.DocumentTree,
+    ): VerifiedCopy {
+        var staged = false
+        try {
+            sourceTree.use {
+                validateName(targetName)
+                control.checkpoint()
+                ensureNameAbsent(parentTree, parentTree.rootId(), targetName)
+                val source = LocalStore.Document(sourceTree.rootId(), "source", true)
+                val manifest = scanSource(sourceTree, source, control)
+                staged = true
+                createStaged(parentTree, targetName, password, control, scopedTree) { session ->
+                    control.reportProgress(1)
+                    val directoryIds = hashMapOf("" to "")
+                    val nodes = HashMap<String, VaultSession.Node>()
+                    writeDirectory(
+                        sourceTree, manifest.groupBy { it.parentPath }, "", "", session, directoryIds,
+                        nodes, control
+                    )
+                    control.reportProgress(2)
+                    verifyEncryptedTree(session, manifest, directoryIds, nodes, control)
+                    if (!sameManifest(manifest, scanSource(sourceTree, source, control))) {
+                        throw IOException("The source folder changed during migration.")
+                    }
+                }
+                val directories = manifest.count { it.document.directory }
+                return VerifiedCopy(manifest.size - directories, directories)
+            }
+        } finally {
+            if (!staged) closeQuietly(parentTree)
+        }
+    }
+
+    private fun createStaged(
+        parentTree: LocalStore.DocumentTree,
+        targetName: String,
+        password: CharArray,
+        control: Control,
+        scopedTree: (String) -> LocalStore.DocumentTree,
+        populate: (VaultSession) -> Unit,
     ): Result {
         control.track(parentTree)
         var stage: LocalStore.Document? = null
@@ -131,7 +185,7 @@ internal object VaultTreeTransaction {
             session = VaultCreator.create(store, password)
             control.track(session, 1)
             control.checkpoint()
-            if (session.list("").isNotEmpty()) throw IOException("New vault root was unexpectedly non-empty.")
+            populate(session)
 
             closeCrypto(control, store, session)
             store = null
@@ -207,7 +261,7 @@ internal object VaultTreeTransaction {
             control.checkpoint()
             val parentId = parentTree.rootId()
             val sourceBefore = findExactChild(parentTree, parentId, source.name, source.id, true)
-            val manifest = scanSource(sourceTree, source)
+            val manifest = scanSource(sourceTree, source, control)
             control.reportProgress(1)
             val stageName = newStageName(parentTree, parentId)
             stage = createOwnedDirectory(parentTree, parentId, stageName)
@@ -227,7 +281,7 @@ internal object VaultTreeTransaction {
             control.reportProgress(2)
             verifyEncryptedTree(session, manifest, directoryIds, nodes, control)
             control.checkpoint()
-            if (!sameManifest(manifest, scanSource(sourceTree, source))) {
+            if (!sameManifest(manifest, scanSource(sourceTree, source, control))) {
                 throw IOException("The source folder changed while it was being encrypted.")
             }
 
@@ -277,7 +331,7 @@ internal object VaultTreeTransaction {
                 val retainedSource = backupSourceTree(retainedBackup.id, retainedBackup.name)
                 control.track(retainedSource)
                 try {
-                    if (!sameContentManifest(manifest, scanSource(retainedSource, retainedBackup))) {
+                    if (!sameContentManifest(manifest, scanSource(retainedSource, retainedBackup, control))) {
                         throw IOException("The source folder changed while it was being moved to its recovery copy.")
                     }
                 } finally {
@@ -361,16 +415,22 @@ internal object VaultTreeTransaction {
         }
     }
 
-    private fun scanSource(tree: LocalStore.DocumentTree, root: LocalStore.Document): List<Entry> {
+    private fun scanSource(
+        tree: LocalStore.DocumentTree,
+        root: LocalStore.Document,
+        control: Control,
+    ): List<Entry> {
         val entries = ArrayList<Entry>()
         val seenIds = HashSet<String>().apply { add(root.id) }
         var count = 0
         fun visit(parentId: String, parentPath: String, depth: Int) {
+            control.checkpoint()
             val children = tree.children(parentId)
             if (children.size > MAX_DIRECTORY_ENTRIES) throw IOException("A source folder contains too many entries.")
             val names = HashSet<String>()
             val normalizedNames = HashSet<String>()
             for (document in children) {
+                control.checkpoint()
                 if (++count > MAX_ENTRIES) throw IOException("The source folder contains too many entries.")
                 if (!seenIds.add(document.id)) throw IOException("The source provider returned a repeated document.")
                 if (depth + 1 > MAX_DEPTH) throw IOException("The source folder is nested too deeply.")
@@ -394,7 +454,7 @@ internal object VaultTreeTransaction {
                     try {
                         fileSize = reader.size()
                         if (fileSize < 0 || fileSize > MAX_FILE_BYTES) throw IOException("A source file exceeds the 1 TiB limit.")
-                        fileDigest = digest(reader, fileSize)
+                        fileDigest = digest(reader, fileSize, control)
                     } finally {
                         reader.close()
                     }
@@ -448,10 +508,13 @@ internal object VaultTreeTransaction {
             control.checkpoint()
             val expected = childrenByParent[path].orEmpty()
             val actual = session.list(directoryIds[path] ?: throw IOException("Missing encrypted directory."))
-            if (actual.size != expected.size) throw IOException("Encrypted folder contents failed verification.")
+            val actualByName = actual.associateBy { it.name }
+            if (actual.size != expected.size || actualByName.size != actual.size) {
+                throw IOException("Encrypted folder contents failed verification.")
+            }
             for (entry in expected) {
                 val normalizedName = Normalizer.normalize(entry.document.name, Normalizer.Form.NFC)
-                val node = actual.singleOrNull { it.name == normalizedName }
+                val node = actualByName[normalizedName]
                     ?: throw IOException("Encrypted folder contents failed verification.")
                 if (node.directory != entry.document.directory) throw IOException("Encrypted folder type failed verification.")
                 if (entry.document.directory) {
@@ -483,12 +546,13 @@ internal object VaultTreeTransaction {
         }
     }
 
-    private fun digest(reader: RemoteStore.Reader, size: Long): String {
+    private fun digest(reader: RemoteStore.Reader, size: Long, control: Control): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(BUFFER_BYTES)
         try {
             var position = 0L
             while (position < size) {
+                control.checkpoint()
                 val length = minOf(buffer.size.toLong(), size - position).toInt()
                 reader.readFully(position, buffer, 0, length)
                 digest.update(buffer, 0, length)

@@ -12,6 +12,11 @@
         android:title="@string/raw_vault_open_action" />
 
     <item
+        android:id="@id/action_backup_vault"
+        android:title="@string/vault_backup_create"
+        android:visible="false" />
+
+    <item
         android:id="@+id/action_open_with"
         android:title="@string/file_item_action_open_with" />
 

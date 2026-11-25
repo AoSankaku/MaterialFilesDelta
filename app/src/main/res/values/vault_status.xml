@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_status_locked">Locked encrypted folder</string>
+    <string name="vault_status_writable">Encrypted folder · Writable</string>
+    <string name="vault_status_nested">Encrypted folder · Read-only because it is nested</string>
+    <string name="vault_status_provider">Encrypted folder · Read-only on this storage provider</string>
+    <string name="vault_status_legacy">Encrypted folder · Read-only format</string>
+    <string name="vault_status_read_only">Encrypted folder · Read-only</string>
+    <string name="vault_unlock_folder_missing">The encrypted folder or its required metadata is missing. Check its location or restore a backup.</string>
+    <string name="vault_unlock_format_unsupported">This encryption format is unsupported by this app. Try opening it in the app that created it.</string>
+    <string name="vault_unlock_permission_required">Access to this encrypted folder was denied. Check the storage permission or reconnect the storage.</string>
+    <string name="vault_unlock_backup_running">A backup is in progress. Unlock the folder after it finishes.</string>
+</resources>

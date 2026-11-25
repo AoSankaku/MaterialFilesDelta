@@ -18,6 +18,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +31,8 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java8.nio.file.Paths
@@ -37,7 +40,10 @@ import java.net.URI
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.SyncIntervalInputBinding
@@ -59,6 +65,9 @@ class SyncTaskDetailFragment : Fragment() {
     private var pendingManualStart = false
     private var pendingApprovedFingerprint: String? = null
     private var awaitingNotificationSettings = false
+    private var isPreviewing = false
+    private var previewJob: Job? = null
+    private var previewDialog: AlertDialog? = null
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(), ::onNotificationPermissionResult
@@ -119,6 +128,7 @@ class SyncTaskDetailFragment : Fragment() {
         binding.backgroundOverrideButton.setOnClickListener { showBackgroundOverrideChoices() }
         binding.mobileOverrideButton.setOnClickListener { showMobileOverrideChoices() }
         binding.syncNowButton.setOnClickListener { onStartNow() }
+        binding.previewButton.setOnClickListener { previewChanges() }
         binding.pauseButton.setOnClickListener {
             val current = record ?: return@setOnClickListener
             if (current.status == SyncStatus.PAUSED) startManualSync()
@@ -166,6 +176,20 @@ class SyncTaskDetailFragment : Fragment() {
                 pendingApprovedFingerprint = null
             }
         }
+    }
+
+    override fun onDestroyView() {
+        previewJob?.cancel()
+        previewDialog?.dismiss()
+        previewDialog = null
+        previewJob = null
+        isPreviewing = false
+        super.onDestroyView()
+    }
+
+    override fun onStop() {
+        if (isPreviewing) previewJob?.cancel()
+        super.onStop()
     }
 
     private fun renderRecords(records: List<SyncRecord>) {
@@ -230,6 +254,7 @@ class SyncTaskDetailFragment : Fragment() {
         val isRunning = current.status == SyncStatus.SCANNING || current.status == SyncStatus.SYNCING
         binding.pauseButton.isVisible = isRunning
         binding.syncNowButton.isVisible = !isRunning
+        binding.previewButton.isVisible = !isRunning
         binding.syncNowButton.setText(when {
             current.status == SyncStatus.PAUSED && current.detail == "recovery_required" ->
                 R.string.sync_recovery_open
@@ -238,7 +263,8 @@ class SyncTaskDetailFragment : Fragment() {
             current.status == SyncStatus.CONFLICT -> R.string.sync_review_conflicts
             else -> R.string.sync_now
         })
-        binding.syncNowButton.isEnabled = !isRunning && !isClearingComparisonCache
+        binding.syncNowButton.isEnabled = !isRunning && !isClearingComparisonCache && !isPreviewing
+        binding.previewButton.isEnabled = !isRunning && !isClearingComparisonCache && !isPreviewing
         binding.pauseButton.isEnabled = !isClearingComparisonCache
         binding.clearComparisonCacheButton.isEnabled = !isRunning && !isClearingComparisonCache
         binding.clearComparisonCacheButton.setText(if (isClearingComparisonCache)
@@ -500,6 +526,150 @@ class SyncTaskDetailFragment : Fragment() {
             else -> startManualSync()
         }
     }
+
+    private fun previewChanges() {
+        if (isPreviewing) return
+        val current = record ?: return
+        if (current.status == SyncStatus.PAUSED && current.detail == "recovery_required") {
+            openRecovery()
+            return
+        }
+        isPreviewing = true
+        renderRecord(current)
+
+        val progress = ProgressBar(requireContext()).apply { isIndeterminate = true }
+        val content = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            addView(progress, LinearLayout.LayoutParams(dp(32), dp(32)))
+            addView(TextView(context).apply {
+                setText(R.string.sync_preview_loading)
+                setPadding(dp(16), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sync_preview_changes)
+            .setView(content)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> previewJob?.cancel() }
+            .create()
+        previewDialog = dialog
+        dialog.setOnCancelListener { previewJob?.cancel() }
+        dialog.showWithLifecycle(viewLifecycleOwner)
+
+        previewJob = viewLifecycleOwner.lifecycleScope.launch {
+            val job = currentCoroutineContext()[Job]!!
+            val callbacks = object : SyncCallbacks {
+                override val loggingEnabled: Boolean get() = false
+                override fun checkCancelled() {
+                    if (!job.isActive || Thread.currentThread().isInterrupted) {
+                        throw java.io.InterruptedIOException("Sync preview cancelled")
+                    }
+                }
+                override fun onProgress(
+                    status: SyncStatus, completed: Int, total: Int, bytes: Long, totalBytes: Long
+                ) = Unit
+                override fun onOperation(operation: SyncOperation) = Unit
+                override fun onCheckpoint(baseline: Map<String, SyncEntry>) = Unit
+            }
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runInterruptible { SyncManager.preview(taskId, callbacks) }
+                }
+                dialog.dismiss()
+                if (result.status == SyncStatus.ERROR || result.detail != "preview") {
+                    showToast(R.string.sync_preview_failed)
+                } else {
+                    showPlanPreview(result.plan)
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                if (view != null) showToast(R.string.sync_preview_failed)
+            } finally {
+                dialog.dismiss()
+                if (previewDialog === dialog) previewDialog = null
+                previewJob = null
+                isPreviewing = false
+                if (view != null) record?.let(::renderRecord)
+            }
+        }
+    }
+
+    private fun showPlanPreview(plan: SyncPlan) {
+        val newFiles = plan.operations.count {
+            it.kind == SyncOperationKind.COPY && it.expectedTarget == null
+        }
+        val updatedFiles = plan.operations.count {
+            it.kind == SyncOperationKind.COPY && it.expectedTarget != null
+        }
+        val createdDirectories = plan.operations.count { it.kind == SyncOperationKind.CREATE_DIRECTORY }
+        val deletedEntries = plan.operations.count { it.kind == SyncOperationKind.DELETE }
+        val totalChanges = plan.operations.size + plan.conflicts.size
+        val context = requireContext()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), 0)
+            addView(TextView(context).apply {
+                text = getString(R.string.sync_preview_counts, newFiles, updatedFiles,
+                    createdDirectories, deletedEntries, plan.conflicts.size)
+            })
+            addView(TextView(context).apply {
+                setText(R.string.sync_preview_help)
+                setPadding(0, dp(8), 0, dp(8))
+            })
+            if (totalChanges > 0) addView(RecyclerView(context).apply {
+                layoutManager = LinearLayoutManager(context)
+                adapter = SyncPlanPreviewAdapter(plan)
+                setHasFixedSize(true)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                minOf(dp(360), resources.displayMetrics.heightPixels / 2)))
+            else addView(TextView(context).apply {
+                setText(R.string.sync_preview_no_changes)
+                setPadding(0, dp(8), 0, dp(8))
+            })
+        }
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.sync_preview_title)
+            .setView(content)
+            .setPositiveButton(android.R.string.ok, null)
+            .showWithLifecycle(viewLifecycleOwner)
+    }
+
+    private inner class SyncPlanPreviewAdapter(private val plan: SyncPlan) :
+        RecyclerView.Adapter<SyncPlanPreviewAdapter.ViewHolder>() {
+        override fun getItemCount(): Int = plan.operations.size + plan.conflicts.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder =
+            ViewHolder(TextView(parent.context).apply {
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                setTextAppearance(android.R.style.TextAppearance_Material_Body1)
+            })
+
+        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            val text = holder.text
+            if (position >= plan.operations.size) {
+                text.text = getString(
+                    R.string.sync_preview_conflict, plan.conflicts[position - plan.operations.size]
+                )
+                return
+            }
+            val operation = plan.operations[position]
+            val side = getString(if (operation.side == SyncSide.LEFT) R.string.sync_side_left
+                else R.string.sync_side_right)
+            val change = when (operation.kind) {
+                SyncOperationKind.COPY ->
+                    if (operation.expectedTarget == null) R.string.sync_preview_new
+                    else R.string.sync_preview_update
+                SyncOperationKind.CREATE_DIRECTORY -> R.string.sync_preview_directory
+                SyncOperationKind.DELETE -> R.string.sync_preview_delete
+            }
+            text.text = getString(change, side, operation.relativePath)
+        }
+
+        private inner class ViewHolder(val text: TextView) : RecyclerView.ViewHolder(text)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun openRecovery() {
         startActivity(SyncRecoveryActivity.createIntent(requireContext(), taskId))

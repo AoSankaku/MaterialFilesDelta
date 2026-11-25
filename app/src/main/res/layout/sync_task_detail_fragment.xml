@@ -124,6 +124,15 @@
                             android:text="@string/sync_now" />
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/previewButton"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="56dp"
+                            android:singleLine="false"
+                            android:text="@string/sync_preview_changes" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/pauseButton"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"

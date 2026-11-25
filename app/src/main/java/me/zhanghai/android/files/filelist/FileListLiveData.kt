@@ -17,20 +17,25 @@ import java8.nio.file.DirectoryIteratorException
 import java8.nio.file.Path
 import java8.nio.file.NoSuchFileException
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
+import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 import me.zhanghai.android.files.cryptomator.RawVaultBrowseScope
 import me.zhanghai.android.files.cryptomator.isAllowedRawVaultPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
 import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isVaultStorageChange
 import me.zhanghai.android.files.cryptomator.physicalVaultLocation
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.FileItemMetadata
+import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.file.loadFileItem
 import me.zhanghai.android.files.file.loadFileItemMetadata
 import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.common.newDirectoryStream
+import me.zhanghai.android.files.provider.common.AndroidFileTypeDetector
 import me.zhanghai.android.files.provider.document.resolver.DocumentResolver
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
 import me.zhanghai.android.files.settings.PathSettings
@@ -42,6 +47,7 @@ import me.zhanghai.android.files.util.Stateful
 import me.zhanghai.android.files.util.Success
 import me.zhanghai.android.files.util.valueCompat
 import java.io.IOException
+import java.text.Collator
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
@@ -152,7 +158,8 @@ internal class FileListLiveData(
                     } else {
                         CryptomatorVault.findContainingVault(path) ?: path.takeIf {
                             (Build.VERSION.SDK_INT >= 26 && it.isSolidExplorerFolderLocation) ||
-                                (it.isSolidExplorerPath && CryptomatorVault.isVaultRoot(it))
+                                (it.isSolidExplorerPath &&
+                                    CryptomatorFileSystemProvider.hasNestedCryptomatorMarkers(it))
                         }
                     }
                     checkRequestActive(cancellation, cancellationSignal)
@@ -161,6 +168,19 @@ internal class FileListLiveData(
                         val launcher = vaultRoot.loadFileItem().copy(isVaultLauncher = true)
                         checkRequestActive(cancellation, cancellationSignal)
                         Success(listOf(launcher))
+                    } else if (path.isCryptomatorPath) {
+                        val collator = Collator.getInstance()
+                        CryptomatorFileSystemProvider.visitFileList(path) { child, attributes, nestedVault ->
+                            checkRequestActive(cancellation, cancellationSignal)
+                            fileList += FileItem(
+                                child, collator.getCollationKeyForFileName(child.name), attributes,
+                                null, null, child.name.startsWith("."),
+                                AndroidFileTypeDetector.getMimeType(child, attributes).asMimeType(),
+                                isCryptomatorVault = nestedVault
+                            )
+                        }
+                        checkRequestActive(cancellation, cancellationSignal)
+                        Success(fileList.toList())
                     } else if (path is DocumentResolver.Path) {
                         DocumentFileListLoader(sortOptions).load(
                             path, cancellationSignal, fileList,
@@ -254,7 +274,8 @@ internal class FileListLiveData(
                     }
                 }
             } catch (e: Exception) {
-                val failureFiles = retainedCompletedFiles
+                val failureFiles = if (path.isLockedCryptomatorPath || e.isVaultStorageChange()) emptyList()
+                else retainedCompletedFiles
                     ?: fileList.takeIf { it.isNotEmpty() }
                     ?: displayedFiles?.takeIf { it.isNotEmpty() }
                     ?: previousCompletedFiles.orEmpty()

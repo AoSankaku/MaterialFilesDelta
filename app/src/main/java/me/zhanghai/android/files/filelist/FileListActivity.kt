@@ -42,6 +42,7 @@ import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.lockedVaultLocation
+import me.zhanghai.android.files.cryptomator.vaultLockNotice
 import me.zhanghai.android.files.cryptomator.physicalVaultLocation
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.ui.FilePaneGestureLayout
@@ -213,9 +214,11 @@ class FileListActivity : AppActivity() {
         FileListViewModel.clearLockedVaultPasteState()
         fileListStates.entries.toList().forEach { (id, state) ->
             if (state.trailData.trail.none { it.isLockedCryptomatorPath }) return@forEach
-            val path = state.trailData.currentPath.lockedVaultLocation
+            val notice = state.trailData.currentPath.vaultLockNotice()
+            val path = notice?.first ?: state.trailData.currentPath.lockedVaultLocation
             fileListStates[id] = FileListSavedState(TrailData.of(path), false, "", false, "",
-                FileItemSet(), state.isStorageAccessRequested, state.isNotificationPermissionRequested)
+                FileItemSet(), state.isStorageAccessRequested, state.isNotificationPermissionRequested,
+                vaultLockReason = notice?.second ?: state.vaultLockReason)
             paneStates[id] = FilePaneDescriptor(id, createViewIntent(path), path.name, path.toUserFriendlyString())
             paneStatePersistence.deletePaneState(paneSessionId, id)
         }

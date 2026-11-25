@@ -764,7 +764,7 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
             mountedEntry = new CryptomatorSessions.Entry(rootKey, rootKey,
                     session, null, null, null, 220, new Handler(Looper.getMainLooper()),
                     SystemClock::elapsedRealtime,
-                    ignored -> { });
+                    ignored -> { }, ignored -> { });
             return CryptomatorFileSystemProvider.INSTANCE.mount(vaultRoot, mountedEntry)
                     .resolve("outside-preview.mp4");
         }

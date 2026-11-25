@@ -24,6 +24,8 @@ import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
 import me.zhanghai.android.files.cryptomator.lockedVaultLocation
 import me.zhanghai.android.files.cryptomator.physicalVaultLocation
+import me.zhanghai.android.files.cryptomator.vaultLockNotice
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.filelist.FileSortOptions.By
 import me.zhanghai.android.files.filelist.FileSortOptions.Order
@@ -66,6 +68,7 @@ class FileListViewModel internal constructor(
     private var cancelledEncodingRequest: Pair<Path, Long>? = null
     // Physical encrypted root only; retain pending navigation through rotation, not on disk.
     internal var pendingCreatedVault: Path? = null
+    internal var vaultLockNotice: Pair<Path, CryptomatorSessions.LockReason>? = null
     internal val archiveDownloadTrail: TrailData?
         get() = trailLiveData.value
 
@@ -115,7 +118,8 @@ class FileListViewModel internal constructor(
             isStorageAccessRequested = isStorageAccessRequested,
             isNotificationPermissionRequested = isNotificationPermissionRequested,
             isShowingRecentFiles = !isRawBrowsing && isShowingRecentFiles,
-            recentLayoutState = if (isShowingRecentFiles) layoutState ?: recentLayoutState else null
+            recentLayoutState = if (isShowingRecentFiles) layoutState ?: recentLayoutState else null,
+            vaultLockReason = vaultLockNotice?.takeIf { it.first == trailData.currentPath }?.second
         )
     }
 
@@ -129,12 +133,15 @@ class FileListViewModel internal constructor(
         clearRawVaultScopes()
         val lockedPath = state.trailData.trail.firstOrNull { it.isLockedCryptomatorPath }
         val restoredState = if (lockedPath != null) {
-            val path = restoredPath.lockedVaultLocation
+            val notice = restoredPath.vaultLockNotice()
+            val path = notice?.first ?: restoredPath.lockedVaultLocation
             FileListSavedState(
                 TrailData.of(path), false, "", false, "", fileItemSetOf(),
-                state.isStorageAccessRequested, state.isNotificationPermissionRequested
+                state.isStorageAccessRequested, state.isNotificationPermissionRequested,
+                vaultLockReason = notice?.second
             )
         } else state
+        vaultLockNotice = restoredState.vaultLockReason?.let { restoredState.trailData.currentPath to it }
         trailLiveData.restoreState(restoredState.trailData)
         _searchStateLiveData.value = SearchState(restoredState.isSearching, restoredState.searchQuery)
         recentLayoutState = restoredState.recentLayoutState

@@ -34,6 +34,12 @@ import me.zhanghai.android.files.provider.linux.syscall.SyscallException;
 
 /** A local, descriptor-anchored view of one directory subtree. */
 final class LocalDocumentTree implements LocalStore.DocumentTree {
+    /** Previously anchored filesystem identities no longer describe the observed tree. */
+    static final class IdentityChangedException extends IOException {
+        private IdentityChangedException(String message) { super(message); }
+        private IdentityChangedException(String message, IOException cause) { super(message, cause); }
+    }
+
     private static final long MAX_FILE_SIZE = 1L << 40;
     private static final int MAX_CHILDREN = 10_000;
     private static final int MAX_DIRECTORY_DEPTH = 256;
@@ -116,6 +122,28 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             List<LocalStore.Document> result = enumerate(parent, parentFd);
             ensureOpen();
             return result;
+        } finally { closeQuietly(parentFd); }
+    }
+
+    @Override public LocalStore.Document findChild(String parentId, String name) throws IOException {
+        validateName(name);
+        Node parent = node(parentId);
+        if (!parent.directory) throw new IOException("The requested parent is not a folder.");
+        FileDescriptor parentFd = openDirectory(parentId);
+        try {
+            me.zhanghai.android.files.provider.linux.syscall.StructStat stat;
+            try {
+                stat = statAt(parentFd, name);
+            } catch (IOException e) {
+                if (entryIsAbsent(e)) {
+                    checkIo();
+                    throwIfObservedRegularChildMissing(parentId, name, null, e);
+                    return null;
+                }
+                throw e;
+            }
+            Node child = register(parent, name, stat);
+            return new LocalStore.Document(child.id, name, child.directory, stat.getSt_size());
         } finally { closeQuietly(parentFd); }
     }
 
@@ -215,7 +243,7 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             // Record the new entry before observing cancellation so callers can roll it back.
             me.zhanghai.android.files.provider.linux.syscall.StructStat stat = inspectAt(parentFd, name);
             if (opened.st_dev != stat.getSt_dev() || opened.st_ino != stat.getSt_ino()) {
-                throw new IOException("The created local entry was replaced before it could be recorded.");
+                throw new IdentityChangedException("The created local entry was replaced before it could be recorded.");
             }
             Node child = register(parent, name, stat);
             if (child.directory != directory) throw new IOException("Created entry has an unexpected type.");
@@ -242,7 +270,7 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
                 String newKey = pathKey(source.parentId, newName);
                 String oldIdentity = identitiesByPath.get(oldKey);
                 if (oldIdentity != null && !oldIdentity.equals(source.id)) {
-                    throw new IOException("The local entry identity changed before its rename was recorded.");
+                    throw new IdentityChangedException("The local entry identity changed before its rename was recorded.");
                 }
                 if (identitiesByPath.containsKey(newKey)) {
                     throw new IOException("The destination name has a previously observed local identity.");
@@ -309,7 +337,9 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             try {
                 // Register identities while walking so bind-mounted/repeated directories fail
                 // conservatively instead of turning recursive cleanup into an alias traversal.
-                for (Node child : enumerateNodes(entry, directoryFd)) deleteEntry(child, directoryFd, depth + 1);
+                for (EnumeratedNode child : enumerateNodes(entry, directoryFd)) {
+                    deleteEntry(child.node, directoryFd, depth + 1);
+                }
                 verifyAt(parentFd, entry);
                 checkIo();
                 Syscall.INSTANCE.unlinkAt(parentFd, byteName(entry.name), AT_REMOVEDIR);
@@ -318,25 +348,27 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
                 throw io("Unable to delete the local folder", e);
             } finally { closeQuietly(directoryFd); }
         } else {
-            verifyAt(parentFd, entry);
-            checkIo();
-            try { Syscall.INSTANCE.unlinkAt(parentFd, byteName(entry.name), 0); }
-            catch (SyscallException e) { throw io("Unable to delete the local file", e); }
-            forget(entry);
+            synchronized (gate) {
+                verifyAt(parentFd, entry);
+                checkIo();
+                try { Syscall.INSTANCE.unlinkAt(parentFd, byteName(entry.name), 0); }
+                catch (SyscallException e) { throw io("Unable to delete the local file", e); }
+                forget(entry);
+            }
         }
     }
 
     private List<LocalStore.Document> enumerate(Node parent, FileDescriptor parentFd) throws IOException {
-        List<Node> nodes = enumerateNodes(parent, parentFd);
+        List<EnumeratedNode> nodes = enumerateNodes(parent, parentFd);
         List<LocalStore.Document> documents = new ArrayList<>(nodes.size());
-        for (Node node : nodes) documents.add(node.document());
+        for (EnumeratedNode node : nodes) documents.add(node.document);
         return documents;
     }
 
-    private List<Node> enumerateNodes(Node parent, FileDescriptor parentFd) throws IOException {
+    private List<EnumeratedNode> enumerateNodes(Node parent, FileDescriptor parentFd) throws IOException {
         checkIo();
         long directory = 0;
-        List<Node> result = new ArrayList<>();
+        List<EnumeratedNode> result = new ArrayList<>();
         Set<String> names = new HashSet<>();
         try {
             directory = Syscall.INSTANCE.opendirAt(parentFd);
@@ -351,7 +383,8 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
                 if (result.size() >= MAX_CHILDREN) throw new IOException("The local folder contains too many entries.");
                 me.zhanghai.android.files.provider.linux.syscall.StructStat stat = statAt(parentFd, name);
                 Node child = register(parent, name, stat);
-                result.add(child);
+                result.add(new EnumeratedNode(child,
+                        new LocalStore.Document(child.id, name, child.directory, stat.getSt_size())));
             }
             return result;
         } catch (SyscallException e) {
@@ -364,7 +397,6 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
     private Node register(Node parent, String name,
                           me.zhanghai.android.files.provider.linux.syscall.StructStat stat) throws IOException {
         boolean directory = OsConstants.S_ISDIR(stat.getSt_mode());
-        validateStat(stat, directory);
         String pathKey = pathKey(parent.id, name);
         synchronized (gate) {
             ensureOpen();
@@ -372,13 +404,14 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             Identity physicalIdentity = new Identity(stat.getSt_dev(), stat.getSt_ino());
             Node existing = nodesByIdentity.get(physicalIdentity);
             if (pathIdentity != null && (existing == null || !pathIdentity.equals(existing.id))) {
-                throw new IOException("A local entry was replaced after it was enumerated.");
+                throw new IdentityChangedException("A local entry was replaced after it was enumerated.");
             }
+            validateStat(stat, directory);
             if (existing != null) {
                 if (existing.directory != directory || existing.device != stat.getSt_dev() || existing.inode != stat.getSt_ino()
                         || existing.parentId == null || !existing.parentId.equals(parent.id)
                         || !existing.name.equals(name)) {
-                    throw new IOException("The same local identity appeared at inconsistent locations.");
+                    throw new IdentityChangedException("The same local identity appeared at inconsistent locations.");
                 }
                 return existing;
             }
@@ -481,10 +514,35 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
     }
 
     private void verifyAt(FileDescriptor parentFd, Node node) throws IOException {
-        me.zhanghai.android.files.provider.linux.syscall.StructStat stat = statAt(parentFd, node.name);
-        validateStat(stat, node.directory);
+        String name = node.name;
+        me.zhanghai.android.files.provider.linux.syscall.StructStat stat;
+        try {
+            stat = statAt(parentFd, name);
+        } catch (IOException e) {
+            if (entryIsAbsent(e) && !node.directory) {
+                throwIfObservedRegularChildMissing(node.parentId, name, node, e);
+            }
+            throw e;
+        }
         if (stat.getSt_dev() != node.device || stat.getSt_ino() != node.inode) {
-            throw new IOException("A local entry was replaced after it was enumerated.");
+            throw new IdentityChangedException("A local entry was replaced after it was enumerated.");
+        }
+        validateStat(stat, node.directory);
+    }
+
+    private static boolean entryIsAbsent(IOException error) {
+        return error.getCause() instanceof SyscallException &&
+                ((SyscallException) error.getCause()).getErrno() == OsConstants.ENOENT;
+    }
+
+    private void throwIfObservedRegularChildMissing(String parentId, String name, Node expected,
+                                                     IOException cause) throws IdentityChangedException {
+        synchronized (gate) {
+            String id = identitiesByPath.get(pathKey(parentId, name));
+            Node observed = nodes.get(id);
+            if (observed != null && !observed.directory && (expected == null || observed == expected)) {
+                throw new IdentityChangedException("A local entry disappeared after it was enumerated.", cause);
+            }
         }
     }
 
@@ -497,10 +555,8 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
     private me.zhanghai.android.files.provider.linux.syscall.StructStat inspectAt(FileDescriptor parentFd, String name)
             throws IOException {
         try {
-            me.zhanghai.android.files.provider.linux.syscall.StructStat stat =
-                    Syscall.INSTANCE.fstatat(parentFd, byteName(name), AT_SYMLINK_NOFOLLOW);
-            validateStat(stat, OsConstants.S_ISDIR(stat.getSt_mode()));
-            return stat;
+            // Compare the no-follow pathname identity before checking its type at the caller.
+            return Syscall.INSTANCE.fstatat(parentFd, byteName(name), AT_SYMLINK_NOFOLLOW);
         } catch (SyscallException e) { throw io("Unable to inspect a local entry", e); }
     }
 
@@ -509,7 +565,14 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             checkIo();
             android.system.StructStat stat = Os.fstat(fd);
             if (stat.st_dev != node.device || stat.st_ino != node.inode) {
-                throw new IOException("A local entry was replaced after it was opened.");
+                throw new IdentityChangedException("A local entry was replaced after it was opened.");
+            }
+            if (!directory && stat.st_nlink == 0) {
+                synchronized (gate) {
+                    if (nodes.get(node.id) == node) {
+                        throw new IdentityChangedException("An open local file was unlinked.");
+                    }
+                }
             }
             if (directory) requireDirectory(stat); else requireRegular(stat.st_mode, stat.st_nlink, stat.st_size);
             return new Stat(stat.st_dev, stat.st_ino, stat.st_size);
@@ -684,6 +747,15 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             ended = true;
             closeQuietly(fd);
             closeQuietly(parentFd);
+        }
+    }
+
+    private static final class EnumeratedNode {
+        final Node node;
+        final LocalStore.Document document;
+        EnumeratedNode(Node node, LocalStore.Document document) {
+            this.node = node;
+            this.document = document;
         }
     }
 

@@ -32,6 +32,8 @@ import java.util.function.LongSupplier;
 
 /** Process-memory owner for unlocked vaults that must survive in-app Activity transitions. */
 public final class CryptomatorSessions implements Application.ActivityLifecycleCallbacks {
+    public enum LockReason { MANUAL, BACKGROUND_TIMEOUT, STORAGE_CHANGED }
+
     interface Listener {
         void onSessionRevoked(Entry entry);
     }
@@ -132,7 +134,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
             // If that callback is stalled, only a bounded internal transition remains eligible.
             long pendingLimit = delay == 0 ? MAX_UNCONFIRMED_TRANSITION_MILLIS : delay;
             if (now >= pendingBackgroundAt && now - pendingBackgroundAt >= pendingLimit) {
-                requestLock(entry, true);
+                requestLock(entry, true, LockReason.BACKGROUND_TIMEOUT);
             }
         }
     }
@@ -198,14 +200,15 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
                          SolidExplorerFolder folder, int timeoutSeconds, Listener listener) {
         if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
         Entry parent = CryptomatorFileSystemKt.mountedVaultEntry(root);
-        if (CryptomatorFileSystemKt.isCryptomatorPath(root) && (parent == null || parent.revoked)) return null;
+        if (CryptomatorFileSystemKt.isCryptomatorPath(root) && (parent == null || !parent.isUsable())) return null;
         String key = key(root);
         String backupKey = backupKey(root);
         Entry entry;
         synchronized (entries) {
             if (entries.containsKey(key) || lockedRootReservations.containsKey(backupKey)) return null;
             entry = new Entry(key, backupKey, session, store, folder, parent, timeoutSeconds, handler, elapsedClock,
-                    revoked -> requestLock(revoked, true));
+                    timedOut -> requestLock(timedOut, true, LockReason.BACKGROUND_TIMEOUT),
+                    changed -> revoke(changed, true));
             entry.attach(listener);
             entries.put(key, entry);
         }
@@ -258,14 +261,20 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
             entry.markRevoked();
         }
         for (Entry child : snapshot()) {
-            if (child.parent == entry) revoke(child, notifyListener);
+            if (child.parent == entry) {
+                child.lockReason = entry.getLockReason();
+                revoke(child, notifyListener);
+            }
         }
         entry.closeResources();
         CryptomatorFileSystemProvider.INSTANCE.unmount(entry);
         VaultFileItemParceler.INSTANCE.clearLocked();
-        if (listener != null) listener.onSessionRevoked(entry);
-        for (Runnable callback : new ArrayList<>(lockListeners)) callback.run();
-        stateChanged.run();
+        try {
+            if (listener != null) listener.onSessionRevoked(entry);
+            for (Runnable callback : new ArrayList<>(lockListeners)) callback.run();
+        } finally {
+            stateChanged.run();
+        }
     }
 
     @MainThread
@@ -285,7 +294,13 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
     @MainThread
     private void requestLock(Entry entry, boolean notifyListener) {
+        requestLock(entry, notifyListener, LockReason.MANUAL);
+    }
+
+    @MainThread
+    private void requestLock(Entry entry, boolean notifyListener, LockReason reason) {
         if (entry.revoked) return;
+        if (entry.lockReason == LockReason.MANUAL) entry.lockReason = reason;
         if (fileOperationCount == 0) {
             revoke(entry, notifyListener);
             return;
@@ -373,7 +388,8 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     @MainThread
     Entry find(Path root) {
         synchronized (entries) {
-            return entries.get(key(root));
+            Entry entry = entries.get(key(root));
+            return entry != null && entry.isUsable() ? entry : null;
         }
     }
 
@@ -414,11 +430,16 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         private String currentDirectoryId = "";
         private List<String> parents = Collections.emptyList();
         volatile boolean revoked;
+        private final AtomicBoolean storageChanged = new AtomicBoolean();
+        private volatile LockReason lockReason = LockReason.MANUAL;
+        private final Handler handler;
+        private final java.util.function.Consumer<Entry> onStorageChanged;
         private final Runnable onTimeout;
 
         Entry(String key, String backupKey, VaultSession session, RemoteStore store, SolidExplorerFolder solidFolder, Entry parent,
               int timeoutSeconds,
-              Handler handler, LongSupplier elapsedClock, java.util.function.Consumer<Entry> timeout) {
+              Handler handler, LongSupplier elapsedClock, java.util.function.Consumer<Entry> timeout,
+              java.util.function.Consumer<Entry> onStorageChanged) {
             this.key = key;
             this.backupKey = backupKey;
             this.session = session;
@@ -426,8 +447,24 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
             this.solidFolder = solidFolder;
             this.parent = parent;
             this.timeoutSeconds = timeoutSeconds;
+            this.handler = handler;
+            this.onStorageChanged = onStorageChanged;
             onTimeout = () -> timeout.accept(this);
             autoLock = new BackgroundAutoLock(handler, elapsedClock, onTimeout);
+        }
+
+        boolean isUsable() {
+            return !revoked && !storageChanged.get();
+        }
+
+        LockReason getLockReason() {
+            return storageChanged.get() ? LockReason.STORAGE_CHANGED : lockReason;
+        }
+
+        public void notifyStorageChange() {
+            if (!revoked && storageChanged.compareAndSet(false, true)) {
+                handler.post(() -> onStorageChanged.accept(this));
+            }
         }
 
         synchronized boolean isAttachedToOther(Listener candidate) {

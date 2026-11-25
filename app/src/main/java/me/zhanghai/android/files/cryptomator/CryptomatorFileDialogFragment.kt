@@ -89,9 +89,8 @@ class CryptomatorFileDialogFragment : DialogFragment() {
                 }
                 withContext(Dispatchers.IO) {
                     opened = when {
-                        solid && (image || pdf) -> CryptomatorFileSystemProvider.openMountedReader(args.path)
+                        image || pdf -> CryptomatorFileSystemProvider.openMountedReader(args.path)
                         solid -> SolidText.read(args.path)
-                        pdf -> CryptomatorFileSystemProvider.openVaultStream(args.path)
                         else -> CryptomatorFileSystemProvider.readVaultFile(args.path)
                     }
                 }
@@ -100,12 +99,8 @@ class CryptomatorFileDialogFragment : DialogFragment() {
                 if (pdf || image) {
                     val views = SecureViews(requireActivity())
                     val failure = Runnable { dismissAllowingStateLoss() }
-                    preview = if (solid) DocumentPreview(requireActivity(), views,
+                    preview = DocumentPreview(requireActivity(), views,
                         opened as RemoteStore.Reader, args.path.name, failure)
-                    else if (pdf) DocumentPreview(requireActivity(), views,
-                        opened as org.deltavault.core.VaultStream, args.path.name, failure)
-                    else DocumentPreview(requireActivity(), views,
-                        opened as VaultSession.ReadFile, args.path.name, failure)
                     container.addView(preview!!.view)
                     dialog?.window?.setLayout(-1, -1)
                 } else if (solid) {

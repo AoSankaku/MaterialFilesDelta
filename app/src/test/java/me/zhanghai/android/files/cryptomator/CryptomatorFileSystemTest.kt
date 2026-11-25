@@ -70,6 +70,64 @@ private const val SAMPLE_SEC_FILE_BYTES =
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
     @Test
+    fun solidExplorerListUsesOneEnumerationAndDoesNotReadFilePayloads() {
+        val documents = MemoryDocuments().view()
+        val backing = object : LocalStore.DocumentTree by documents {
+            var enumerations = 0
+            var openedReaders = 0
+            var storageChanged = false
+
+            override fun children(id: String): List<LocalStore.Document> {
+                if (storageChanged) throw org.mockito.Mockito.mock(LocalDocumentTree.IdentityChangedException::class.java)
+                enumerations++
+                return documents.children(id)
+            }
+
+            override fun openReader(id: String): RemoteStore.Reader {
+                openedReaders++
+                return documents.openReader(id)
+            }
+
+            override fun write(id: String, ciphertext: ReadableByteChannel, size: Long) {
+                documents.write(id, ciphertext, size)
+            }
+        }
+        val password = "test solid directory performance".toCharArray()
+        val folder = SolidExplorerFolder.create(backing, password)
+        val physical = LinuxFileSystemProvider.getPath(URI.create("file:///fast-list.sec"))
+        val sessions = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
+        val entry = checkNotNull(sessions.createSolid(physical, folder, 60))
+        try {
+            val root = CryptomatorFileSystemProvider.mount(physical, entry)
+            for (size in 1..12) {
+                val bytes = ByteArray(size)
+                CryptomatorFileSystemProvider.copyFrom(
+                    root.resolve("item-$size.txt"), ByteArrayInputStream(bytes), size.toLong(), false, 0, null
+                )
+            }
+            backing.enumerations = 0
+            backing.openedReaders = 0
+            val sizes = mutableListOf<Long>()
+            CryptomatorFileSystemProvider.visitFileList(root) { _, attrs, isNestedVault ->
+                assertFalse(isNestedVault)
+                sizes += attrs.size()
+            }
+            assertEquals((1L..12L).toList(), sizes.sorted())
+            assertEquals(1, backing.enumerations)
+            assertEquals(0, backing.openedReaders)
+            backing.storageChanged = true
+            assertThrows(LocalDocumentTree.IdentityChangedException::class.java) {
+                CryptomatorFileSystemProvider.visitFileList(root) { _, _, _ -> }
+            }
+            assertTrue(root.isLockedCryptomatorPath)
+            assertEquals(physical to CryptomatorSessions.LockReason.STORAGE_CHANGED, root.vaultLockNotice())
+        } finally {
+            sessions.revoke(entry, true)
+            password.fill('\u0000')
+        }
+    }
+
+    @Test
     fun mountedSolidExplorerEncryptsCopiesAndRevokesTheSamePathOnLock() {
         val backing = MemoryDocuments().view()
         val password = "testing one solid container".toCharArray()
@@ -961,7 +1019,9 @@ class CryptomatorFileSystemTest {
                 ensureOpen()
                 val parent = item(id)
                 if (!parent.directory) throw IOException("Not a folder")
-                items.values.filter { it.parentId == id }.map { LocalStore.Document(it.id, it.name, it.directory) }
+                items.values.filter { it.parentId == id }.map {
+                    LocalStore.Document(it.id, it.name, it.directory, it.bytes.size.toLong())
+                }
             }
 
             override fun read(id: String): java.io.InputStream = synchronized(lock) {

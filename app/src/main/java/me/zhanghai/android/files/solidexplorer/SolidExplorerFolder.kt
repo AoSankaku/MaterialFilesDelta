@@ -39,6 +39,8 @@ internal class SolidExplorerFolder private constructor(
         private val owner: SolidExplorerFolder
     ) {
         val isDirectory: Boolean get() = document.directory
+        val listedPlaintextSize: Long?
+            get() = document.size.takeIf { !isDirectory && it >= HEADER_SIZE }?.minus(HEADER_SIZE)
 
         internal fun belongsTo(folder: SolidExplorerFolder): Boolean = owner === folder
     }
@@ -48,6 +50,38 @@ internal class SolidExplorerFolder private constructor(
     private var closed = false
 
     val isWritable: Boolean get() = synchronized(keyLock) { !closed && writable }
+
+    /** Routing hint only. Opening the nested vault still authenticates both metadata files. */
+    fun hasCryptomatorMarkers(directory: Entry?): Boolean {
+        if (directory != null) requireEntry(directory)
+        val markerNames = listOf("vault.cryptomator", "masterkey.cryptomator")
+        val listed = if (writable) null else list(directory).associateBy { it.name }
+        val id = directory?.document?.id ?: tree.rootId()
+        val documents = markerNames.map { name ->
+            checkInterrupted()
+            val document = if (listed != null) listed[name]?.document else {
+                val encoded = withKey { encodeName(it, name) }
+                val padded = encoded.padEnd((encoded.length + 3) / 4 * 4, '=')
+                tree.findChild(id, encoded) ?: padded.takeIf { it != encoded }?.let {
+                    tree.findChild(id, it)
+                }
+            } ?: return false
+            if (document.directory) return false
+            document
+        }
+        for (document in documents) {
+            tree.read(document.id).use { source ->
+                val header = readHeader(source)
+                try {
+                    checkHeader(header)
+                } finally {
+                    header.close()
+                }
+            }
+        }
+        withKey {}
+        return true
+    }
 
     fun list(directory: Entry? = null): List<Entry> {
         require(directory == null || directory.isDirectory)

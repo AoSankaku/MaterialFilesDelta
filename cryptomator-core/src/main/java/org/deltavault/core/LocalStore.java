@@ -38,11 +38,18 @@ public final class LocalStore implements RemoteStore {
         public final String id;
         public final String name;
         public final boolean directory;
+        /** File size observed during enumeration, or -1 if unavailable or a directory. */
+        public final long size;
 
         public Document(String id, String name, boolean directory) {
+            this(id, name, directory, -1);
+        }
+
+        public Document(String id, String name, boolean directory, long size) {
             this.id = id;
             this.name = name;
             this.directory = directory;
+            this.size = directory ? -1 : size;
         }
     }
 
@@ -50,6 +57,15 @@ public final class LocalStore implements RemoteStore {
     public interface DocumentTree extends AutoCloseable {
         String rootId();
         List<Document> children(String id) throws IOException;
+        /** Returns the immediate child with exactly this name, or null if it is absent. */
+        default Document findChild(String parentId, String name) throws IOException {
+            validateBasenameFromProvider(name);
+            List<Document> entries = children(parentId);
+            if (entries == null || entries.size() > MAX_LIST_ENTRIES) {
+                throw new IOException("The local folder contains too many entries or could not be listed.");
+            }
+            return findByName(entries, name);
+        }
         InputStream read(String id) throws IOException;
         /** Consumes exactly size bytes and EOF into the existing staged document. */
         default void write(String id, ReadableByteChannel ciphertext, long size) throws IOException {
@@ -703,9 +719,10 @@ public final class LocalStore implements RemoteStore {
         return null;
     }
 
-    private Document findByName(List<Document> documents, String name) throws IOException {
+    private static Document findByName(List<Document> documents, String name) throws IOException {
         Document found = null;
         for (Document document : documents) {
+            if (document == null) throw new IOException("The document provider returned an invalid child.");
             if (name.equals(document.name)) {
                 if (found != null) throw new IOException("The document provider returned a duplicate name.");
                 found = document;

@@ -27,6 +27,25 @@ import static org.mockito.Mockito.*;
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class CryptomatorSessionsTest {
+    @Test public void changedStorageInvalidatesOnlyItsOwnSessionEvenWhileFileWorkIsActive() {
+        CryptomatorSessions sessions = sessions(new FakeClock());
+        Path changedRoot = root("/changed");
+        Path otherRoot = root("/other");
+        CryptomatorSessions.Entry changed = sessions.create(changedRoot,
+                mock(VaultSession.class), mock(LocalStore.class), 60, null);
+        CryptomatorSessions.Entry other = sessions.create(otherRoot,
+                mock(VaultSession.class), mock(LocalStore.class), 60, null);
+        try (CryptomatorSessions.FileOperation operation = sessions.beginFileOperation()) {
+            changed.notifyStorageChange();
+            assertNull(sessions.find(changedRoot));
+            assertEquals(CryptomatorSessions.LockReason.STORAGE_CHANGED, changed.getLockReason());
+            idleCurrentTurn();
+            assertTrue(changed.revoked);
+            assertSame(other, sessions.find(otherRoot));
+        }
+        sessions.revoke(other, false);
+    }
+
     @Test public void backupReservationPreventsUnlockUntilReleased() throws Exception {
         CryptomatorSessions sessions = sessions(new FakeClock());
         Path root = root("/backup-source");

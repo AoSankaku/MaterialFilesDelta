@@ -114,6 +114,8 @@ class LocalDocumentTreeTest : InstrumentationTestCase() {
                 assertIOException { readOnly.delete(selectedFile.id) }
                 assertIOException { readOnly.write(selectedFile.id, byteArrayOf(1)) }
             }
+            tree.delete(selectedFile.id)
+            assertNull(tree.findChild(selected.id, selectedFile.name))
             assertIOException { tree.create(tree.rootId(), "selected", true) }
             tree.delete(selected.id)
             assertTrue(tree.children(tree.rootId()).none { it.id == selected.id })
@@ -148,6 +150,7 @@ class LocalDocumentTreeTest : InstrumentationTestCase() {
         try {
             LocalDocumentTree(fixture.absolutePath).useAuto { tree ->
                 assertIOException { tree.children(tree.rootId()) }
+                assertIOException { tree.findChild(tree.rootId(), childLink.name) }
             }
         } finally {
             childLink.delete()
@@ -180,6 +183,65 @@ class LocalDocumentTreeTest : InstrumentationTestCase() {
         }
     }
 
+    fun testEnumerationReportsCurrentSizeAndRejectsReplacedIdentityUntilReopen() {
+        val path = File(fixture, "versioned")
+        path.writeBytes(byteArrayOf(1))
+        val empty = File(fixture, "empty")
+        assertTrue(empty.mkdir())
+        LocalDocumentTree(fixture.absolutePath, false).useAuto { tree ->
+            val initial = tree.children(tree.rootId())
+            val observed = initial.single { it.name == path.name }
+            assertEquals(1L, observed.size)
+            assertEquals(-1L, initial.single { it.directory }.size)
+
+            path.writeBytes(byteArrayOf(1, 2, 3))
+            val updated = tree.children(tree.rootId()).single { it.name == path.name }
+            assertEquals(observed.id, updated.id)
+            assertEquals(3L, updated.size)
+            assertEquals(1L, observed.size)
+            assertEquals(updated.id, tree.findChild(tree.rootId(), path.name)?.id)
+            assertEquals(3L, tree.findChild(tree.rootId(), path.name)?.size)
+            assertNull(tree.findChild(tree.rootId(), "absent"))
+
+            val previous = File(empty, "previous")
+            assertTrue(path.renameTo(previous))
+            path.writeBytes(byteArrayOf(4, 5))
+            assertIdentityChanged { tree.children(tree.rootId()) }
+            assertIdentityChanged { tree.findChild(tree.rootId(), path.name) }
+            assertIdentityChanged { tree.read(observed.id).close() }
+            assertIdentityChanged { tree.children(tree.rootId()) }
+        }
+        LocalDocumentTree(fixture.absolutePath, false).useAuto { reopened ->
+            val replacement = reopened.children(reopened.rootId()).single { it.name == path.name }
+            assertEquals(2L, replacement.size)
+            assertTrue(reopened.read(replacement.id).use { it.readBytes() }.contentEquals(byteArrayOf(4, 5)))
+            assertTrue(path.delete())
+            assertIdentityChanged { reopened.findChild(reopened.rootId(), path.name) }
+            assertIdentityChanged { reopened.read(replacement.id).close() }
+        }
+    }
+
+    fun testOpenedReaderRejectsAtomicReplacementAndObservedSymlink() {
+        val path = File(fixture, "contents").apply { writeBytes(byteArrayOf(1)) }
+        val replacement = File(fixture, "replacement").apply { writeBytes(byteArrayOf(2)) }
+        LocalDocumentTree(fixture.absolutePath, false).useAuto { tree ->
+            val entry = checkNotNull(tree.findChild(tree.rootId(), path.name))
+            tree.openReader(entry.id).useAuto { reader ->
+                Os.rename(replacement.absolutePath, path.absolutePath)
+                val output = ByteArray(1)
+                assertIdentityChanged { reader.readFully(0, output, 0, output.size) }
+                assertEquals(0.toByte(), output.single())
+            }
+        }
+        LocalDocumentTree(fixture.absolutePath, false).useAuto { tree ->
+            val entry = checkNotNull(tree.findChild(tree.rootId(), path.name))
+            Os.symlink("/", replacement.absolutePath)
+            Os.rename(replacement.absolutePath, path.absolutePath)
+            assertIdentityChanged { tree.findChild(tree.rootId(), path.name) }
+            assertIdentityChanged { tree.read(entry.id).close() }
+        }
+    }
+
     fun testCancellationAndCloseInvalidateOpenStreams() {
         LocalDocumentTree(fixture.absolutePath).useAuto { tree ->
             val file = tree.create(tree.rootId(), "file", false)
@@ -204,6 +266,14 @@ class LocalDocumentTreeTest : InstrumentationTestCase() {
             fail(message)
         } catch (_: IOException) {
             // Expected.
+        }
+    }
+
+    private fun assertIdentityChanged(block: () -> Unit) {
+        try {
+            block()
+            fail("An anchored tree must reject a replaced entry instead of repinning it")
+        } catch (_: LocalDocumentTree.IdentityChangedException) {
         }
     }
 

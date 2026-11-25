@@ -6,7 +6,9 @@
 package me.zhanghai.android.files.filelist
 
 import kotlinx.parcelize.Parcelize
+import kotlinx.parcelize.IgnoredOnParcel
 import me.zhanghai.android.files.util.ParcelableState
+import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.file.FileItem
 
@@ -21,7 +23,8 @@ class FileListSavedState(
     val isStorageAccessRequested: Boolean,
     val isNotificationPermissionRequested: Boolean,
     val isShowingRecentFiles: Boolean = false,
-    val recentLayoutState: android.os.Parcelable? = null
+    val recentLayoutState: android.os.Parcelable? = null,
+    @IgnoredOnParcel val vaultLockReason: CryptomatorSessions.LockReason? = null
 ) : ParcelableState
 
 internal val FileListSavedState.containsCryptomatorState: Boolean

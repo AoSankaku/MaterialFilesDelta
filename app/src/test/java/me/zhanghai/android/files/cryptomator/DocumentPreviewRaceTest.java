@@ -3,13 +3,11 @@ package me.zhanghai.android.files.cryptomator;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.drawable.BitmapDrawable;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.widget.Button;
-import android.widget.ImageView;
 import android.widget.TextView;
 
 import org.junit.Before;
@@ -28,7 +26,9 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import me.zhanghai.android.files.app.AppProviderKt;
 
@@ -136,38 +136,35 @@ public class DocumentPreviewRaceTest {
         }
     }
 
-    @Test public void galleryReceivesOwnedPixelsAndDropsLateResultsAfterClose() throws Exception {
+    @Test public void galleryReceivesOwnedPixelsAfterReleasingOneShotRenderer() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             FakeRenderer renderer = new FakeRenderer();
             AtomicInteger failures = new AtomicInteger();
             byte[] callbackBuffer = new byte[16];
             Arrays.fill(callbackBuffer, (byte) 5);
             DocumentPreview preview = preview(controller.get(), "png", renderer, failures, callbackBuffer);
-            ImageView gallery = new ImageView(controller.get());
-            AtomicInteger loaded = new AtomicInteger();
-            put(preview, "galleryImage", gallery);
-            put(preview, "imageLoaded", (Runnable) loaded::incrementAndGet);
+            List<Bitmap> decoded = new ArrayList<>();
+            put(preview, "decodedImage", (Consumer<Bitmap>) bitmap -> {
+                assertArrayEquals(new byte[callbackBuffer.length], callbackBuffer);
+                assertEquals(List.of(0L), renderer.closedTokens);
+                decoded.add(bitmap);
+            });
 
             Bitmap transferred = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888);
             transferred.eraseColor(Color.BLUE);
             preview.receiveBitmap(0L, 1, 0, transferred);
-            mainLooper().idle();
-            Bitmap displayed = ((BitmapDrawable) gallery.getDrawable()).getBitmap();
-            assertTrue(transferred.isRecycled());
-            assertNotSame(transferred, displayed);
-            assertEquals(Color.BLUE, displayed.getPixel(0, 0));
-            assertEquals(1, loaded.get());
-            assertArrayEquals(new byte[callbackBuffer.length], callbackBuffer);
-
-            // Page changes and vault lock close the preview before a queued result can display.
             Bitmap queued = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888);
             preview.receiveBitmap(0L, 1, 0, queued);
-            preview.close();
             mainLooper().idle();
-            assertTrue(displayed.isRecycled());
+            assertEquals(1, decoded.size());
+            Bitmap displayed = decoded.get(0);
+            assertTrue(transferred.isRecycled());
             assertTrue(queued.isRecycled());
-            assertNull(gallery.getDrawable());
-            assertEquals(1, loaded.get());
+            assertNotSame(transferred, displayed);
+            assertEquals(Color.BLUE, displayed.getPixel(0, 0));
+            preview.close();
+            assertFalse(displayed.isRecycled()); // The cache owns the transferred frame.
+            SecureImagePreview.wipe(displayed);
             assertEquals(0, failures.get());
             assertEquals(List.of(0L), renderer.closedTokens);
         }
@@ -235,6 +232,7 @@ public class DocumentPreviewRaceTest {
         put(value, "main", new Handler(Looper.getMainLooper()));
         put(value, "kind", kind);
         put(value, "failure", (Runnable) failures::incrementAndGet);
+        put(value, "acceptedGalleryFrame", new AtomicBoolean());
         put(value, "image", new ZoomImageView(activity));
         put(value, "previous", new Button(activity));
         put(value, "next", new Button(activity));

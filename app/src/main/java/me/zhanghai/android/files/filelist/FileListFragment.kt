@@ -96,6 +96,7 @@ import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
 import me.zhanghai.android.files.cryptomator.isSolidExplorerExportable
 import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
 import me.zhanghai.android.files.cryptomator.lockedVaultLocation
+import me.zhanghai.android.files.cryptomator.vaultLockNotice
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
@@ -996,6 +997,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        if (viewModel.vaultLockNotice?.first != path) viewModel.vaultLockNotice = null
         viewModel.rememberArchiveNameEncoding(path)
         binding.archiveEncodingRecovery.clear()
         binding.swipeRefreshLayout.isVisible = true
@@ -1037,6 +1039,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>, allowDownloadRetry: Boolean = true) {
+        if (currentPath.vaultLockNotice() != null) {
+            resetLockedVault()
+            return
+        }
         binding.archiveEncodingRecovery.clear()
         binding.swipeRefreshLayout.isVisible = true
         updateArchiveStatus()
@@ -1168,7 +1174,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }?.path
             updateVaultStatus(currentPath)
             requireActivity().invalidateOptionsMenu()
-            if (!requestedInitialVaultUnlock && currentVaultRoot != null && argsPath == currentPath &&
+            if (!requestedInitialVaultUnlock && viewModel.vaultLockNotice == null &&
+                currentVaultRoot != null && argsPath == currentPath &&
                 viewModel.pickOptions == null) {
                 requestedInitialVaultUnlock = true
                 val root = currentVaultRoot!!
@@ -1619,12 +1626,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     internal fun resetLockedVault() {
         if (!viewModel.hasTrail) return
+        val notice = currentPath.vaultLockNotice()
         val snapshot = viewModel.saveState(null)
-        if (snapshot.trailData.trail.none { it.isLockedCryptomatorPath }) return
+        if (notice == null && snapshot.trailData.trail.none { it.isLockedCryptomatorPath }) return
+        if (notice != null) {
+            viewModel.vaultLockNotice = notice
+            if (this::adapter.isInitialized) adapter.clear()
+        }
         viewModel.selectFiles(viewModel.selectedFiles, false)
         viewModel.clearPasteState()
         collapseSearchView()
-        viewModel.resetTo(currentPath.lockedVaultLocation)
+        viewModel.resetTo(notice?.first ?: currentPath.lockedVaultLocation)
     }
 
     override fun copyPath(path: Path) {
@@ -2714,8 +2726,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }.isSuccess
 
     private fun updateVaultStatus(path: Path) {
+        val reason = viewModel.vaultLockNotice?.takeIf { it.first == path }?.second
         val message = when {
-            isShowingRecentFiles || viewModel.pickOptions != null -> null
+            isShowingRecentFiles || viewModel.pickOptions != null || viewModel.rawVaultScope != null -> null
+            reason == CryptomatorSessions.LockReason.BACKGROUND_TIMEOUT ->
+                R.string.vault_status_auto_locked
+            reason == CryptomatorSessions.LockReason.STORAGE_CHANGED ->
+                R.string.vault_status_storage_changed
+            reason == CryptomatorSessions.LockReason.MANUAL -> R.string.vault_status_reopen_locked
             currentVaultRoot != null || path.isLockedCryptomatorPath -> R.string.vault_status_locked
             !path.isCryptomatorPath -> null
             !path.fileSystem.isReadOnly -> R.string.vault_status_writable

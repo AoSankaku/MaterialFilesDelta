@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.IBinder
 import androidx.core.content.ContextCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.app.NotificationManagerCompat
 import me.zhanghai.android.files.app.NotificationIds
 
 /** Keeps an unlocked vault visible in system notifications and locks it when its task is removed. */
@@ -67,9 +68,10 @@ class CryptomatorSessionService : Service() {
 
     private fun refresh(startId: Int? = null) {
         val sessions = CryptomatorSessions.forApplication(application)
-        val active = sessions.getUnlockedSessionCount() > 0
+        val count = sessions.getUnlockedSessionCount()
+        val active = count > 0
         try {
-            val notification = CryptomatorSessionNotification.create(this, sessions.isLockPending())
+            val notification = CryptomatorSessionNotification.create(this, sessions.isLockPending(), count)
             // A service launched with startForegroundService must enter foreground promptly, even
             // if the last session was locked while Android was delivering its start request.
             if (!foreground) {
@@ -131,6 +133,7 @@ class CryptomatorSessionService : Service() {
             if (sessions.getUnlockedSessionCount() == 0) {
                 if (service != null) service.refresh() else
                     application.stopService(Intent(application, CryptomatorSessionService::class.java))
+                NotificationManagerCompat.from(application).cancel(NotificationIds.CRYPTOMATOR_SESSIONS)
                 return
             }
             if (service != null && !service.stopping) {

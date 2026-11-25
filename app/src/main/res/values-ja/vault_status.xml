@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="vault_status_locked">暗号化フォルダー · ロック済み</string>
+    <string name="vault_status_reopen_locked">フォルダーをロックしました。フォルダーをタップすると再び解除できます。</string>
+    <string name="vault_status_auto_locked">アプリがバックグラウンドにある間に自動でロックしました。フォルダーをタップして解除してください。</string>
+    <string name="vault_status_storage_changed">開いている間に保存先の内容が変わったため、フォルダーをロックしました。フォルダーをタップして開き直してください。</string>
+    <string name="cryptomator_sessions_notification_locked">暗号化フォルダーをロック済み</string>
+    <plurals name="cryptomator_sessions_notification_count">
+        <item quantity="other">%1$d 個の暗号化フォルダーをロック解除中</item>
+    </plurals>
     <string name="vault_status_writable">暗号化フォルダー · 書き込み可能</string>
     <string name="vault_status_nested">暗号化フォルダー · 入れ子のため読み取り専用</string>
     <string name="vault_status_provider">暗号化フォルダー · このストレージでは読み取り専用</string>

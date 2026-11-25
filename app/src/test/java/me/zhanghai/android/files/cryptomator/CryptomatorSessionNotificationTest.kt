@@ -24,7 +24,7 @@ class CryptomatorSessionNotificationTest {
 
     @Test fun unlockedNotificationOffersALockActionWithoutVaultPathsInItsContent() {
         checkNotification(
-            expectedTitle = "Cryptomator vault unlocked",
+            expectedTitle = "Encrypted folder unlocked",
             expectedText = "Vault contents are available. Tap Lock vaults when finished.",
             lockPending = false
         )
@@ -33,10 +33,19 @@ class CryptomatorSessionNotificationTest {
     @Test @Config(qualifiers = "ja")
     fun japaneseNotificationOffersALockActionAndShowsWhenLockWaitsForAnOperation() {
         checkNotification(
-            expectedTitle = "Cryptomator保管庫を解除中",
+            expectedTitle = "暗号化フォルダーのロック解除中",
             expectedText = "ファイル操作の完了後に保管庫をロックします。",
             lockPending = true
         )
+    }
+
+    @Test fun lockedPlaceholderHasNoLockActionAndRemainingSessionsAreCounted() {
+        val locked = CryptomatorSessionNotification.create(context, lockPending = false, unlockedCount = 0)
+        val active = CryptomatorSessionNotification.create(context, lockPending = false, unlockedCount = 2)
+        assertEquals("Encrypted folders locked", locked.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(locked.actions.isNullOrEmpty())
+        assertEquals("2 encrypted folders unlocked", active.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(1, active.actions.size)
     }
 
     private fun checkNotification(expectedTitle: String, expectedText: String, lockPending: Boolean) {

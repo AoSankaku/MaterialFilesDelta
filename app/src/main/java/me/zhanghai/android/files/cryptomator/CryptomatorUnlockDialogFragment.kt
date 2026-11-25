@@ -352,9 +352,17 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             val owner = CryptomatorSessions.get(fragment.requireActivity().application)
             owner.hasUnlockedSessions()
             val entry = owner.find(root)
-            if (entry != null) {
+            val mounted = entry?.let {
+                try {
+                    CryptomatorFileSystemProvider.mount(root, it)
+                } catch (error: IllegalStateException) {
+                    if (it.isUsable) throw error
+                    null
+                }
+            }
+            if (mounted != null) {
                 manager.setFragmentResult(RESULT_KEY, Bundle().apply {
-                    putParcelable(RESULT_PATH, CryptomatorFileSystemProvider.mount(root, entry) as Parcelable)
+                    putParcelable(RESULT_PATH, mounted as Parcelable)
                 })
                 return
             }

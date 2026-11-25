@@ -31,7 +31,7 @@ internal class SolidExplorerFolder private constructor(
     private val key: ByteArray,
     private val metadata: Header,
     private val sivNames: Boolean,
-    private val writable: Boolean
+    private val writeSettings: SolidExplorerWriteSettings?
 ) : AutoCloseable {
     class Entry internal constructor(
         val name: String,
@@ -49,13 +49,14 @@ internal class SolidExplorerFolder private constructor(
     private val writeLock = Any()
     private var closed = false
 
-    val isWritable: Boolean get() = synchronized(keyLock) { !closed && writable }
+    val supportsWrite: Boolean get() = writeSettings != null
+    val isWritable: Boolean get() = synchronized(keyLock) { !closed && writeSettings?.isAllowed == true }
 
     /** Routing hint only. Opening the nested vault still authenticates both metadata files. */
     fun hasCryptomatorMarkers(directory: Entry?): Boolean {
         if (directory != null) requireEntry(directory)
         val markerNames = listOf("vault.cryptomator", "masterkey.cryptomator")
-        val listed = if (writable) null else list(directory).associateBy { it.name }
+        val listed = if (supportsWrite) null else list(directory).associateBy { it.name }
         val id = directory?.document?.id ?: tree.rootId()
         val documents = markerNames.map { name ->
             checkInterrupted()
@@ -153,7 +154,7 @@ internal class SolidExplorerFolder private constructor(
 
     /** Creates a directory entry with a deterministic authenticated encrypted name. */
     fun createDirectory(parent: Entry?, name: String): Entry = synchronized(writeLock) {
-        ensureWritable()
+        val permission = requireWriteAccess()
         require(parent == null || parent.isDirectory) { "The parent must be a folder" }
         if (parent != null) requireEntry(parent)
         validatePlaintextName(name)
@@ -164,7 +165,7 @@ internal class SolidExplorerFolder private constructor(
         var created: LocalStore.Document? = null
         try {
             checkInterrupted()
-            val document = tree.create(parentId, encryptedName, true)
+            val document = permission.withWriteAccess { tree.create(parentId, encryptedName, true) }
             created = document
             verifyExactDocument(parentId, document, encryptedName, directory = true)
             checkInterrupted()
@@ -177,7 +178,7 @@ internal class SolidExplorerFolder private constructor(
 
     /** Writes one new file using a hidden stage, then publishes it with an exact rename. */
     fun writeNew(parent: Entry?, name: String, source: RemoteStore.Reader): Entry = synchronized(writeLock) {
-        ensureWritable()
+        val permission = requireWriteAccess()
         require(parent == null || parent.isDirectory) { "The parent must be a folder" }
         if (parent != null) requireEntry(parent)
         validatePlaintextName(name)
@@ -209,11 +210,12 @@ internal class SolidExplorerFolder private constructor(
             val channel = EncryptingChannel(source, plaintextSize, header, encryptor) {
                 checkInterrupted()
                 withKey {}
+                permission.checkAllowed()
             }
             output = channel
             checkInterrupted()
             val temporaryName = "${UUID.randomUUID()}$UPLOAD_SUFFIX"
-            val stage = tree.create(parentId, temporaryName, false)
+            val stage = permission.withWriteAccess { tree.create(parentId, temporaryName, false) }
             temporary = stage
             verifyExactDocument(parentId, stage, temporaryName, directory = false)
             channel.use { tree.write(stage.id, it, expectedSize) }
@@ -221,7 +223,7 @@ internal class SolidExplorerFolder private constructor(
             verifyExactDocument(parentId, stage, temporaryName, directory = false)
             ensureNameAbsent(parent, name, encryptedName)
             checkInterrupted()
-            val renamed = tree.rename(stage.id, encryptedName)
+            val renamed = permission.withWriteAccess { tree.rename(stage.id, encryptedName) }
             temporary = renamed
             verifyExactDocument(parentId, renamed, encryptedName, directory = false)
             checkInterrupted()
@@ -238,11 +240,11 @@ internal class SolidExplorerFolder private constructor(
         }
     }
 
-    private fun ensureWritable() {
-        synchronized(keyLock) {
-            if (closed) throw IOException("Solid Explorer folder is locked")
-            if (!writable) throw IOException("This Solid Explorer folder uses a read-only format")
-        }
+    private fun requireWriteAccess(): SolidExplorerWriteSettings {
+        withKey {}
+        val permission = writeSettings ?: throw IOException("This Solid Explorer folder is read-only")
+        permission.checkAllowed()
+        return permission
     }
 
     private fun requireEntry(entry: Entry) {
@@ -367,7 +369,7 @@ internal class SolidExplorerFolder private constructor(
         fun unlock(
             tree: LocalStore.DocumentTree,
             password: CharArray,
-            allowWrite: Boolean = false
+            writeSettings: SolidExplorerWriteSettings? = null
         ): SolidExplorerFolder {
             val keys = mutableMapOf<List<Byte>, MutableList<ByteArray>>()
             var matchedKey: ByteArray? = null
@@ -411,12 +413,14 @@ internal class SolidExplorerFolder private constructor(
                         matchedKey = key
                         matchedHeader = header
                         matchedSivNames = siv
-                        matchedModern = allowWrite && siv && index == 0 && header.hasModernVerifier(key)
+                        matchedModern = siv && index == 0 && header.hasModernVerifier(key)
                     }
                 }
                 val key = matchedKey ?: throw IOException("Incorrect password or unsupported Solid Explorer folder")
                 val header = matchedHeader ?: throw IOException("Missing Solid Explorer key metadata")
-                val folder = SolidExplorerFolder(tree, key, header, matchedSivNames, matchedModern)
+                val folder = SolidExplorerFolder(
+                    tree, key, header, matchedSivNames, writeSettings.takeIf { matchedModern }
+                )
                 succeeded = true
                 return folder
             } finally {
@@ -426,7 +430,11 @@ internal class SolidExplorerFolder private constructor(
         }
 
         /** Creates a modern, writable .sec marker in an empty scoped folder. */
-        fun create(tree: LocalStore.DocumentTree, password: CharArray): SolidExplorerFolder {
+        fun create(
+            tree: LocalStore.DocumentTree,
+            password: CharArray,
+            writeSettings: SolidExplorerWriteSettings
+        ): SolidExplorerFolder {
             var key: ByteArray? = null
             var marker: LocalStore.Document? = null
             var createdMetadata: Header? = null
@@ -435,6 +443,7 @@ internal class SolidExplorerFolder private constructor(
             val iv = ByteArray(AES_BLOCK_SIZE)
             var headerBytes: ByteArray? = null
             try {
+                writeSettings.checkAllowed()
                 val rootId = tree.rootId()
                 if (tree.children(rootId).isNotEmpty()) throw IOException("A new Solid Explorer folder must be empty")
                 SECURE_RANDOM.nextBytes(salt)
@@ -444,10 +453,10 @@ internal class SolidExplorerFolder private constructor(
                 val markerBytes = createHeader(salt, iv, derivedKey)
                 headerBytes = markerBytes
                 val encryptedKeyName = encodeSivName(derivedKey, KEY_NAME)
-                val created = tree.create(rootId, encryptedKeyName, false)
+                val created = writeSettings.withWriteAccess { tree.create(rootId, encryptedKeyName, false) }
                 marker = created
                 verifyExactDocument(tree, rootId, created, encryptedKeyName, directory = false)
-                tree.write(created.id, markerBytes)
+                writeSettings.withWriteAccess { tree.write(created.id, markerBytes) }
                 verifyExactDocument(tree, rootId, created, encryptedKeyName, directory = false)
                 val observedHeader = ByteArray(HEADER_SIZE)
                 try {
@@ -472,7 +481,7 @@ internal class SolidExplorerFolder private constructor(
                     throw IOException("A new Solid Explorer folder changed while it was being created")
                 }
                 succeeded = true
-                return SolidExplorerFolder(tree, derivedKey, metadata, sivNames = true, writable = true)
+                return SolidExplorerFolder(tree, derivedKey, metadata, sivNames = true, writeSettings)
             } finally {
                 salt.fill(0)
                 iv.fill(0)

@@ -8,6 +8,8 @@ import java.io.RandomAccessFile
 import java.util.UUID
 import java8.nio.file.Paths
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWritesDisabledException
 import org.deltavault.core.LocalStore
 import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultSession
@@ -40,8 +42,9 @@ class VaultBackupFlowTest : InstrumentationTestCase() {
         val original = childDirectory("sample.sec")
         val password = "backup-test-user-password".toCharArray()
         val plaintext = ByteArray(40_000) { (it % 223).toByte() }
+        val permission = SolidExplorerWriteSettings(File(fixture, "write-permission")).apply { setAllowed(true) }
         try {
-            SolidExplorerFolder.create(LocalDocumentTree(original.path), password).use { folder ->
+            SolidExplorerFolder.create(LocalDocumentTree(original.path), password, permission).use { folder ->
                 folder.createDirectory(null, "empty-directory")
                 folder.writeNew(null, "private.txt", object : RemoteStore.Reader {
                     override fun size() = plaintext.size.toLong()
@@ -66,7 +69,15 @@ class VaultBackupFlowTest : InstrumentationTestCase() {
             assertTrue(original.renameTo(File(fixture, "original-unavailable")))
 
             val restoredFolder = Paths.get(restored.path)
-            val destination = VaultBackupOperations.restore(generation, restoredFolder, "recovered", sessions)
+            permission.setAllowed(false)
+            try {
+                VaultBackupOperations.restore(generation, restoredFolder, "blocked", sessions, permission)
+                fail("A Solid Explorer restore must require write permission")
+            } catch (_: SolidExplorerWritesDisabledException) {
+                assertTrue(restored.list().orEmpty().isEmpty())
+            }
+            permission.setAllowed(true)
+            val destination = VaultBackupOperations.restore(generation, restoredFolder, "recovered", sessions, permission)
             assertEquals("recovered.sec", destination.fileName.toString())
             SolidExplorerFolder.unlock(LocalDocumentTree(destination.toString(), false), password).use { opened ->
                 val files = opened.list(null)
@@ -74,7 +85,7 @@ class VaultBackupFlowTest : InstrumentationTestCase() {
                 assertTrue(plaintext.contentEquals(opened.readFile(files.single { it.name == "private.txt" }, plaintext.size)))
             }
             try {
-                VaultBackupOperations.restore(generation, restoredFolder, "recovered", sessions)
+                VaultBackupOperations.restore(generation, restoredFolder, "recovered", sessions, permission)
                 fail("Restore must never replace an existing folder")
             } catch (_: VaultBackupOperations.TargetExists) {
                 assertTrue(File(destination.toString()).isDirectory)
@@ -89,7 +100,7 @@ class VaultBackupFlowTest : InstrumentationTestCase() {
                 file.write(byte xor 1)
             }
             try {
-                VaultBackupOperations.restore(generation, restoredFolder, "corrupt", sessions)
+                VaultBackupOperations.restore(generation, restoredFolder, "corrupt", sessions, permission)
                 fail("A modified generation must fail its saved digest check")
             } catch (_: VaultBackupOperations.ChangedBackup) {
                 assertEquals(listOf("recovered.sec"), restored.list()?.toList())

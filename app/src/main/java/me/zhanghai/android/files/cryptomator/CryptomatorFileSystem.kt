@@ -1276,6 +1276,9 @@ internal fun mountedVaultEntry(path: Path): CryptomatorSessions.Entry? =
 
 val Path.isSolidExplorerPath: Boolean get() = mountedVaultEntry(this)?.solidFolder != null
 
+internal val Path.supportsSolidExplorerWrites: Boolean
+    get() = mountedVaultEntry(this)?.solidFolder?.supportsWrite == true
+
 internal val Path.isSolidExplorerFolderLocation: Boolean
     get() = fileName?.toString()?.endsWith(".sec", ignoreCase = true) == true &&
         (isLinuxPath || isDocumentPath || (isCryptomatorPath && !isSolidExplorerPath))

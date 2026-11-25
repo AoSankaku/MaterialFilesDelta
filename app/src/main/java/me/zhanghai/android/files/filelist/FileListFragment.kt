@@ -93,6 +93,7 @@ import me.zhanghai.android.files.cryptomator.VaultExitPrompt
 import me.zhanghai.android.files.cryptomator.LocalVaultAccess
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
+import me.zhanghai.android.files.cryptomator.supportsSolidExplorerWrites
 import me.zhanghai.android.files.cryptomator.isSolidExplorerExportable
 import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
 import me.zhanghai.android.files.cryptomator.lockedVaultLocation
@@ -132,6 +133,7 @@ import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
 import me.zhanghai.android.files.terminal.Terminal
 import me.zhanghai.android.files.terminal.TerminalSettings
@@ -308,6 +310,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return false
         }
         return true
+    }
+
+    private fun requireWritableSolidExplorerTarget(path: Path): Boolean {
+        if (!path.isSolidExplorerPath || !path.fileSystem.isReadOnly) return true
+        showToast(if (path.supportsSolidExplorerWrites && !path.isLockedCryptomatorPath) {
+            R.string.solid_explorer_write_required
+        } else R.string.cryptomator_operation_unsupported)
+        return false
     }
 
     private val debouncedSearchRunnable = DebouncedRunnable(Handler(Looper.getMainLooper()), 1000) {
@@ -719,6 +729,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             val state = viewModel.fileListStateful
             if (state is Failure && isMissingPanePathFailure(state.throwable) &&
                 currentPath.downloadedZipSourceOrNull() != null) onFileListChanged(state)
+            if (currentPath.isSolidExplorerPath) {
+                updateVaultStatus(currentPath)
+                updateOverlayToolbar()
+                updateBottomToolbar()
+            }
         }
         requireActivity().invalidateOptionsMenu()
 
@@ -2223,6 +2238,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun pasteFiles(targetDirectory: Path) {
         if (!requireOrdinaryDirectory()) return
+        if (!requireWritableSolidExplorerTarget(targetDirectory)) return
         val pasteState = viewModel.pasteState
         if (pasteState.copy && pasteState.files.isNotEmpty() &&
             pasteState.files.all { it.path.isSolidExplorerExportable }
@@ -2634,11 +2650,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun showCreateFileDialog() {
         if (!requireOrdinaryDirectory()) return
+        if (!requireWritableSolidExplorerTarget(currentPath)) return
         CreateFileDialogFragment.show(this)
     }
 
     override fun createFile(name: String) {
         if (!requireOrdinaryDirectory()) return
+        if (!requireWritableSolidExplorerTarget(currentPath)) return
         val path = currentPath.resolve(name)
         FileJobService.create(path, false, requireContext())
     }
@@ -2656,6 +2674,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!requireOrdinaryDirectory()) return
         if (Build.VERSION.SDK_INT < 26 || !currentPath.isLinuxPath) {
             showToast(R.string.cryptomator_create_unsupported)
+            return
+        }
+        if (!SolidExplorerWriteSettings.get(requireContext()).isAllowed) {
+            showToast(R.string.solid_explorer_write_required)
             return
         }
         SolidExplorerCreateDialogFragment.show(this, currentPath)
@@ -2686,11 +2708,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun showCreateDirectoryDialog() {
         if (!requireOrdinaryDirectory()) return
+        if (!requireWritableSolidExplorerTarget(currentPath)) return
         CreateDirectoryDialogFragment.show(this)
     }
 
     override fun createDirectory(name: String) {
         if (!requireOrdinaryDirectory()) return
+        if (!requireWritableSolidExplorerTarget(currentPath)) return
         val path = currentPath.resolve(name)
         FileJobService.create(path, true, requireContext())
     }
@@ -2740,6 +2764,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             path.cryptomatorVaultRoot.isCryptomatorPath -> R.string.vault_status_nested
             path.isSolidExplorerPath && !path.cryptomatorVaultRoot.isLinuxPath ->
                 R.string.vault_status_provider
+            path.supportsSolidExplorerWrites -> R.string.solid_explorer_write_status
             path.isSolidExplorerPath -> R.string.vault_status_legacy
             else -> R.string.vault_status_read_only
         }

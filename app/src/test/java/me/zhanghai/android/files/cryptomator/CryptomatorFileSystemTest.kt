@@ -20,6 +20,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
+import java8.nio.file.AccessDeniedException
 import java8.nio.file.LinkOption
 import java8.nio.file.FileSystem
 import java8.nio.file.FileAlreadyExistsException
@@ -39,6 +40,8 @@ import me.zhanghai.android.files.provider.common.moveTo
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.provider.linux.LinuxFileSystemProvider
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWritesDisabledException
 import org.deltavault.core.LocalStore
 import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultCreator
@@ -48,7 +51,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
@@ -69,6 +74,81 @@ private const val SAMPLE_SEC_FILE_BYTES =
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun solidExplorerWritesRequirePersistedOptInAndStopWhenDisabled() {
+        val settingFile = temporaryFolder.root.resolve("solid-explorer-write")
+        val permission = SolidExplorerWriteSettings(settingFile)
+        val backing = MemoryDocuments()
+        val setupTree = object : LocalStore.DocumentTree by backing.view() {
+            override fun close() = Unit
+        }
+        val password = "write permission fixture".toCharArray()
+        assertFalse(permission.isAllowed)
+        assertThrows(SolidExplorerWritesDisabledException::class.java) {
+            SolidExplorerFolder.create(setupTree, password, permission)
+        }
+        assertTrue(setupTree.children(setupTree.rootId()).isEmpty())
+        permission.setAllowed(true)
+        SolidExplorerFolder.create(setupTree, password, permission).close()
+        assertTrue(SolidExplorerWriteSettings(settingFile).isAllowed)
+        permission.setAllowed(false)
+        assertFalse(SolidExplorerWriteSettings(settingFile).isAllowed)
+
+        val folder = SolidExplorerFolder.unlock(backing.view(), password, permission)
+        val physical = LinuxFileSystemProvider.getPath(URI.create("file:///write-permission.sec"))
+        val sessions = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
+        val entry = checkNotNull(sessions.createSolid(physical, folder, 60))
+        try {
+            val root = CryptomatorFileSystemProvider.mount(physical, entry)
+            val target = root.resolve("file.txt")
+            val directory = root.resolve("directory")
+            assertTrue(root.supportsSolidExplorerWrites)
+            assertTrue(root.fileSystem.isReadOnly)
+            assertThrows(AccessDeniedException::class.java) {
+                CryptomatorFileSystemProvider.createDirectory(directory)
+            }
+            assertThrows(AccessDeniedException::class.java) {
+                CryptomatorFileSystemProvider.copyFrom(target, ByteArrayInputStream(byteArrayOf(1)), 1, false, 0, null)
+            }
+            assertTrue(folder.list().isEmpty())
+
+            permission.setAllowed(true)
+            assertFalse(root.fileSystem.isReadOnly)
+            CryptomatorFileSystemProvider.createDirectory(directory)
+            write(target, byteArrayOf(2))
+
+            val pending = CryptomatorFileSystemProvider.newOutputStream(root.resolve("pending.txt"))
+            pending.write(3)
+            permission.setAllowed(false)
+            assertThrows(SolidExplorerWritesDisabledException::class.java) { pending.close() }
+            assertTrue(root.fileSystem.isReadOnly)
+
+            permission.setAllowed(true)
+            val stream = object : ByteArrayInputStream(ByteArray(16_384)) {
+                override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                    permission.setAllowed(false)
+                    return super.read(bytes, offset, length)
+                }
+            }
+            assertThrows(SolidExplorerWritesDisabledException::class.java) {
+                CryptomatorFileSystemProvider.copyFrom(root.resolve("stream.txt"), stream, 16_384, false, 0, null)
+            }
+            assertArrayEquals(byteArrayOf(2), read(target))
+            assertEquals(setOf("directory", "file.txt"), folder.list().map { it.name }.toSet())
+            val raw = backing.view()
+            assertEquals(3, raw.children(raw.rootId()).size)
+        } finally {
+            sessions.revoke(entry, true)
+            password.fill('\u0000')
+        }
+    }
+
+    private fun enabledSolidExplorerWrites() =
+        SolidExplorerWriteSettings(temporaryFolder.newFile()).apply { setAllowed(true) }
+
     @Test
     fun solidExplorerListUsesOneEnumerationAndDoesNotReadFilePayloads() {
         val documents = MemoryDocuments().view()
@@ -93,7 +173,7 @@ class CryptomatorFileSystemTest {
             }
         }
         val password = "test solid directory performance".toCharArray()
-        val folder = SolidExplorerFolder.create(backing, password)
+        val folder = SolidExplorerFolder.create(backing, password, enabledSolidExplorerWrites())
         val physical = LinuxFileSystemProvider.getPath(URI.create("file:///fast-list.sec"))
         val sessions = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
         val entry = checkNotNull(sessions.createSolid(physical, folder, 60))
@@ -131,7 +211,7 @@ class CryptomatorFileSystemTest {
     fun mountedSolidExplorerEncryptsCopiesAndRevokesTheSamePathOnLock() {
         val backing = MemoryDocuments().view()
         val password = "testing one solid container".toCharArray()
-        val folder = SolidExplorerFolder.create(backing, password)
+        val folder = SolidExplorerFolder.create(backing, password, enabledSolidExplorerWrites())
         val physical = LinuxFileSystemProvider.getPath(URI.create("file:///solid-folder.sec"))
         val sessions = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
         val entry = checkNotNull(sessions.createSolid(physical, folder, 60))

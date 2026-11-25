@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="solid_explorer_write_title">Allow Solid Explorer folder writes</string>
+    <string name="solid_explorer_write_summary_off">Read-only. You can still view and export decrypted files.</string>
+    <string name="solid_explorer_write_summary_on">Writing is enabled for supported local Solid Explorer folders.</string>
+    <string name="solid_explorer_write_warning">The Solid Explorer format does not detect tampering with encrypted file contents. Writing with this app may also cause compatibility problems with Solid Explorer. Back up your encrypted folder before making changes. Allow writes for supported Solid Explorer folders on this device?</string>
+    <string name="solid_explorer_write_allow">Allow writes</string>
+    <string name="solid_explorer_write_required">Enable “Allow Solid Explorer folder writes” in Settings to make changes.</string>
+    <string name="solid_explorer_write_status">Solid Explorer folder · Writing is off in Settings</string>
+    <string name="solid_explorer_write_save_failed">Could not save the Solid Explorer write setting.</string>
+</resources>

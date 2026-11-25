@@ -31,6 +31,8 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filelist.FileListActivity
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWritesDisabledException
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
@@ -161,6 +163,11 @@ class VaultBackupDialogFragment : DialogFragment() {
             return
         }
         val version = generation ?: return
+        val writeSettings = if (version.solid) SolidExplorerWriteSettings.get(requireContext()) else null
+        if (writeSettings?.isAllowed == false) {
+            status.setText(R.string.solid_explorer_write_required)
+            return
+        }
         val name = nameInput.text?.toString().orEmpty()
         try {
             VaultBackupOperations.restoreName(name, version.solid)
@@ -170,7 +177,7 @@ class VaultBackupDialogFragment : DialogFragment() {
         }
         nameLayout.error = null
         perform(R.string.vault_backup_restoring, {
-            VaultBackupOperations.restore(version, args.path, name, sessions)
+            VaultBackupOperations.restore(version, args.path, name, sessions, writeSettings)
         }) { restored ->
             parentFragmentManager.setFragmentResult(RESULT_KEY, Bundle().apply {
                 putParcelable(RESULT_PATH, restored as Parcelable)
@@ -191,6 +198,7 @@ class VaultBackupDialogFragment : DialogFragment() {
             } catch (error: Exception) {
                 if (isAdded && dialog?.isShowing == true) {
                     status.setText(when (error) {
+                        is SolidExplorerWritesDisabledException -> R.string.solid_explorer_write_required
                         is VaultBackupOperations.UnsupportedLocation -> R.string.vault_backup_location_unsupported
                         is VaultBackupOperations.ChangedBackup -> R.string.vault_backup_verification_failed
                         is VaultBackupOperations.TargetExists -> R.string.vault_backup_name_exists

@@ -34,6 +34,7 @@ import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.provider.linux.syscall.SyscallException
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
@@ -222,8 +223,9 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                     candidateStore = store
                 }
                 session = if (solid) {
+                    val writeSettings = selectedLocalRoot?.let { SolidExplorerWriteSettings.get(context) }
                     SolidExplorerFolder.unlock(
-                        storage as LocalStore.DocumentTree, chars, allowWrite = selectedLocalRoot != null
+                        storage as LocalStore.DocumentTree, chars, writeSettings
                     )
                 } else {
                     val cryptoStore = (storage as? RemoteStore) ?: LocalStore(storage as LocalStore.DocumentTree)

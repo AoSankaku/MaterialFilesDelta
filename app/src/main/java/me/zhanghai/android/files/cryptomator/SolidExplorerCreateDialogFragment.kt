@@ -37,6 +37,8 @@ import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.provider.linux.LinuxPath
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWritesDisabledException
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
@@ -140,6 +142,12 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
 
     private fun submit() {
         if (isWorking || !isResumed) return
+        val writeSettings = SolidExplorerWriteSettings.get(requireContext())
+        if (!writeSettings.isAllowed) {
+            clearPasswordInputs()
+            status.setText(R.string.solid_explorer_write_required)
+            return
+        }
         val enteredName = nameInput.text?.toString().orEmpty()
         if (enteredName.trim().isEmpty()) {
             nameLayout.error = getString(R.string.solid_explorer_create_name_required)
@@ -181,7 +189,7 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
         operation = lifecycleScope.launch {
             try {
                 val created = runInterruptible(Dispatchers.IO) {
-                    createEmptyFolder(parent, finalName, password)
+                    createEmptyFolder(parent, finalName, password, writeSettings)
                 }
                 if (!isAdded) return@launch
                 FileChangeNotifications.changed(created.parent ?: parent)
@@ -194,6 +202,7 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
             } catch (error: Exception) {
                 if (isAdded && dialog?.isShowing == true) {
                     status.setText(when (error) {
+                        is SolidExplorerWritesDisabledException -> R.string.solid_explorer_write_required
                         is UnsupportedParentException -> R.string.solid_explorer_create_unsupported
                         is TargetExistsException -> R.string.solid_explorer_create_exists
                         else -> R.string.solid_explorer_create_failed
@@ -258,7 +267,10 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
             SolidExplorerCreateDialogFragment().putArgs(Args(parent)).show(manager, RESULT_KEY)
         }
 
-        private fun createEmptyFolder(parent: Path, targetName: String, password: CharArray): Path {
+        private fun createEmptyFolder(
+            parent: Path, targetName: String, password: CharArray, writeSettings: SolidExplorerWriteSettings
+        ): Path {
+            writeSettings.checkAllowed()
             val absoluteParent = requireSupportedParent(parent)
 
             val parentTree = LocalDocumentTree(absoluteParent.toString(), true)
@@ -274,7 +286,7 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
 
                 stageName = newStageName(parentTree, parentId)
                 val previousIds = parentTree.children(parentId).mapTo(HashSet()) { it.id }
-                val created = parentTree.create(parentId, stageName, true)
+                val created = writeSettings.withWriteAccess { parentTree.create(parentId, stageName, true) }
                 val observed = parentTree.children(parentId).singleOrNull { it.id == created.id }
                 if (observed != null && observed.id !in previousIds &&
                     observed.name == stageName && observed.directory) {
@@ -288,7 +300,7 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
                 checkNotInterrupted()
                 val stageTree = parentTree.scope(checkNotNull(stage).id, true)
                 try {
-                    SolidExplorerFolder.create(stageTree, password).close()
+                    SolidExplorerFolder.create(stageTree, password, writeSettings).close()
                 } finally {
                     stageTree.close()
                 }
@@ -300,7 +312,7 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
                 val currentStage = parentTree.children(parentId).singleOrNull {
                     it.id == stage?.id && it.name == stageName && it.directory
                 } ?: throw IOException("The staging folder changed during creation.")
-                val renamed = parentTree.rename(currentStage.id, targetName)
+                val renamed = writeSettings.withWriteAccess { parentTree.rename(currentStage.id, targetName) }
                 if (renamed.id.isBlank() || renamed.id != currentStage.id ||
                     renamed.name != targetName || !renamed.directory) {
                     throw IOException("The encrypted folder could not be published exactly.")

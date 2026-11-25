@@ -17,6 +17,8 @@ import java.util.UUID
 import java8.nio.file.Path
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.linux.LinuxPath
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWritesDisabledException
 import org.deltavault.core.LocalStore
 
 internal data class VaultBackupGeneration(
@@ -98,8 +100,12 @@ internal object VaultBackupOperations {
         generation: VaultBackupGeneration,
         destination: Path,
         inputName: String,
-        sessions: CryptomatorSessions
+        sessions: CryptomatorSessions,
+        writeSettings: SolidExplorerWriteSettings? = null
     ): Path {
+        val permission = if (generation.solid) {
+            (writeSettings ?: throw SolidExplorerWritesDisabledException()).also { it.checkAllowed() }
+        } else null
         val parent = requireOrdinary(destination)
         val backupPath = requireLocal(generation.directory)
         if (parent.startsWith(backupPath)) throw UnsupportedLocation()
@@ -112,7 +118,7 @@ internal object VaultBackupOperations {
             val lock = sessions.reserveLockedRoot(vaultPath) ?: throw VaultUnlocked()
             lock.use {
                 backupTree.scope(vault.id, false).use { sourceTree ->
-                    return publish(parent, targetName) { targetTree, stage, owned ->
+                    return publish(parent, targetName, permission) { targetTree, stage, owned ->
                         val digest = copyAndVerify(vaultPath, sourceTree, CopyTarget(targetTree, stage.id, owned))
                         if (digest != generation.digest || loadGeneration(backupPath, backupTree) != generation) {
                             throw ChangedBackup()
@@ -175,11 +181,15 @@ internal object VaultBackupOperations {
     private fun publish(
         parent: LinuxPath,
         name: String,
+        writeSettings: SolidExplorerWriteSettings? = null,
         copy: (LocalDocumentTree, LocalStore.Document, MutableList<LocalStore.Document>) -> Unit
     ): Path {
         LocalDocumentTree(parent.toString(), true).use { tree ->
             if (tree.children(tree.rootId()).any { it.name == name }) throw TargetExists()
-            val stage = tree.create(tree.rootId(), ".vault-backup-stage-${UUID.randomUUID()}", true)
+            val stageName = ".vault-backup-stage-${UUID.randomUUID()}"
+            val stage = if (writeSettings != null) {
+                writeSettings.withWriteAccess { tree.create(tree.rootId(), stageName, true) }
+            } else tree.create(tree.rootId(), stageName, true)
             val owned = mutableListOf(stage)
             var published = false
             try {
@@ -187,7 +197,9 @@ internal object VaultBackupOperations {
                 checkCurrentRoot(parent, tree)
                 checkInterrupted()
                 // rename uses the kernel's no-replace operation. Never remove an existing target.
-                val renamed = tree.rename(stage.id, name)
+                val renamed = if (writeSettings != null) {
+                    writeSettings.withWriteAccess { tree.rename(stage.id, name) }
+                } else tree.rename(stage.id, name)
                 published = true
                 val output = parent.resolve(name)
                 tree.scope(renamed.id, false).use { checkCurrentRoot(output, it) }

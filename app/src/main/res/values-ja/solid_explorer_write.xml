@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="solid_explorer_write_title">Solid Explorer フォルダーへの書き込みを許可</string>
+    <string name="solid_explorer_write_summary_off">読み取り専用です。閲覧と復号しての書き出しは利用できます。</string>
+    <string name="solid_explorer_write_summary_on">端末内の対応する Solid Explorer フォルダーに書き込めます。</string>
+    <string name="solid_explorer_write_warning">この形式は、暗号化されたファイル内容の改ざんを検出できません。このアプリで書き込むと、Solid Explorer で正常に開けなくなる可能性もあります。変更前に暗号化フォルダーをバックアップしてください。この端末の対応する Solid Explorer フォルダーへの書き込みを許可しますか？</string>
+    <string name="solid_explorer_write_allow">書き込みを許可</string>
+    <string name="solid_explorer_write_required">変更するには、設定の「Solid Explorer フォルダーへの書き込みを許可」をオンにしてください。</string>
+    <string name="solid_explorer_write_status">Solid Explorer フォルダー · 設定で書き込みがオフ</string>
+    <string name="solid_explorer_write_save_failed">Solid Explorer の書き込み設定を保存できませんでした。</string>
+</resources>

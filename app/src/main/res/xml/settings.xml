@@ -135,6 +135,12 @@
         <me.zhanghai.android.files.settings.VaultExitResetPreference
             android:title="@string/vault_exit_reset_title" />
 
+        <me.zhanghai.android.files.settings.SolidExplorerWritePreference
+            android:key="solid_explorer_write"
+            android:title="@string/solid_explorer_write_title"
+            android:summaryOff="@string/solid_explorer_write_summary_off"
+            android:summaryOn="@string/solid_explorer_write_summary_on" />
+
         <me.zhanghai.android.files.settings.DefaultDirectoryPreference
             android:key="@string/pref_key_file_list_default_directory"
             android:title="@string/settings_default_directory_title"

@@ -43,7 +43,7 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
     private static final long MAX_FILE_SIZE = 1L << 40;
     private static final int MAX_CHILDREN = 10_000;
     private static final int MAX_DIRECTORY_DEPTH = 256;
-    private static final int BUFFER_SIZE = 8192;
+    private static final int STREAM_BUFFER_BYTES = 64 * 1024;
     private static final int MODE_FILE = 0600;
     private static final int MODE_DIRECTORY = 0700;
     // Android's OsConstants omits Linux O_DIRECTORY, whose value varies by ABI.
@@ -142,9 +142,36 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
                 }
                 throw e;
             }
+            // A stat on case-folded storage can succeed for a differently spelled entry.
+            // Check the directory name bytes without statting its unrelated siblings.
+            if (!hasExactName(parentFd, name)) {
+                throwIfObservedRegularChildMissing(parentId, name, null,
+                        new IOException("The exact local entry name was not found."));
+                return null;
+            }
             Node child = register(parent, name, stat);
             return new LocalStore.Document(child.id, name, child.directory, stat.getSt_size());
         } finally { closeQuietly(parentFd); }
+    }
+
+    private boolean hasExactName(FileDescriptor parentFd, String name) throws IOException {
+        ByteString expected = byteName(name);
+        long directory = 0;
+        try {
+            directory = Syscall.INSTANCE.opendirAt(parentFd);
+            int count = 0;
+            while (true) {
+                checkIo();
+                StructDirent dirent = Syscall.INSTANCE.readdir(directory);
+                if (dirent == null) return false;
+                if (++count > MAX_CHILDREN + 2) throw new IOException("The local folder contains too many entries.");
+                if (expected.equals(dirent.getD_name())) return true;
+            }
+        } catch (SyscallException e) {
+            throw io("Unable to find the exact local entry name", e);
+        } finally {
+            if (directory != 0) try { Syscall.INSTANCE.closedir(directory); } catch (SyscallException ignored) { }
+        }
     }
 
     @Override public InputStream read(String id) throws IOException {
@@ -176,7 +203,7 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
         OpenFile file = openFile(id, true);
         Writer writer = new Writer(file);
         track(writer);
-        byte[] bytes = new byte[BUFFER_SIZE];
+        byte[] bytes = new byte[(int) Math.min(Math.max(1, expectedSize), STREAM_BUFFER_BYTES)];
         try {
             ensureNameStillMatches(file);
             Os.ftruncate(file.fd, 0);
@@ -195,7 +222,6 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
                 }
                 zeroReads = 0;
                 if (count > expectedSize - written) throw new IOException("Ciphertext exceeds its declared size.");
-                ensureFileIdentity(file, false);
                 int offset = 0;
                 while (offset < count) {
                     checkIo();
@@ -205,7 +231,7 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
                     offset += amount;
                 }
                 written += count;
-                Arrays.fill(bytes, (byte) 0);
+                Arrays.fill(bytes, 0, count, (byte) 0);
             }
             if (written != expectedSize) throw new IOException("Ciphertext stream is truncated.");
             ensureFileIdentity(file, false);
@@ -700,7 +726,10 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
         @Override public void readFully(long position, byte[] destination, int offset, int length) throws IOException {
             RemoteStore.checkRange(file.size, position, destination, offset, length);
             checkReader();
-            ensureFileIdentity(file, true);
+            if (length == 0) {
+                ensureFileIdentity(file, true);
+                return;
+            }
             int used = 0;
             try {
                 while (used < length) {

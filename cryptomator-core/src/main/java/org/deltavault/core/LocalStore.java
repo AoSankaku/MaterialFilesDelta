@@ -60,11 +60,7 @@ public final class LocalStore implements RemoteStore {
         /** Returns the immediate child with exactly this name, or null if it is absent. */
         default Document findChild(String parentId, String name) throws IOException {
             validateBasenameFromProvider(name);
-            List<Document> entries = children(parentId);
-            if (entries == null || entries.size() > MAX_LIST_ENTRIES) {
-                throw new IOException("The local folder contains too many entries or could not be listed.");
-            }
-            return findByName(entries, name);
+            return findByName(validatedChildren(children(parentId)), name);
         }
         InputStream read(String id) throws IOException;
         /** Consumes exactly size bytes and EOF into the existing staged document. */
@@ -188,8 +184,7 @@ public final class LocalStore implements RemoteStore {
             String basename = basename(path);
             Document parent = parentPath.isEmpty() ? new Document(rootId, "", true) : resolve(parentPath, true);
             if (!parent.directory) throw new IOException("The requested parent is not a folder.");
-            List<Document> before = children(parent.id);
-            if (findByName(before, basename) != null) throw new IOException("An entry with this name already exists.");
+            if (findExactChild(parent.id, basename) != null) throw new IOException("An entry with this name already exists.");
 
             String stageName = UUID.randomUUID().toString() + ".upload";
             Document stage = createOwned(parent.id, stageName, false, children(parent.id));
@@ -199,7 +194,7 @@ public final class LocalStore implements RemoteStore {
                 sourceDigest = writeStreamAndVerify(stage.id, ciphertext, ciphertextSize);
                 ensureOpen();
                 ensureNotInterrupted();
-                if (findByName(children(parent.id), basename) != null) {
+                if (findExactChild(parent.id, basename) != null) {
                     throw new IOException("The destination already exists.");
                 }
                 String expectedEtag = etagForDigest(sourceDigest);
@@ -489,7 +484,7 @@ public final class LocalStore implements RemoteStore {
 
     private Document renameExact(String parentId, Document source, String destinationName) throws IOException {
         ensureOpen();
-        if (findByName(children(parentId), destinationName) != null) throw new IOException("The destination already exists.");
+        if (findExactChild(parentId, destinationName) != null) throw new IOException("The destination already exists.");
         Document renamed = null;
         try {
             renamed = tree.rename(source.id, destinationName);
@@ -566,7 +561,7 @@ public final class LocalStore implements RemoteStore {
     }
 
     private Document verifyChild(String parentId, String name, String expectedId, boolean directory) throws IOException {
-        Document actual = findByName(children(parentId), name);
+        Document actual = findExactChild(parentId, name);
         if (actual == null || !expectedId.equals(actual.id) || actual.directory != directory) {
             throw new IOException("The document provider returned an unexpected destination.");
         }
@@ -579,9 +574,8 @@ public final class LocalStore implements RemoteStore {
         String[] segments = path.split("/", -1);
         Document current = null;
         for (int i = 0; i < segments.length; i++) {
-            ensureOpen();
-            current = findByName(children(currentId), segments[i]);
-			if (current == null) throw new java.io.FileNotFoundException("The requested local file was not found.");
+            current = findExactChild(currentId, segments[i]);
+            if (current == null) throw new java.io.FileNotFoundException("The requested local file was not found.");
             if (i < segments.length - 1 && !current.directory) throw new IOException("A path component is not a folder.");
             currentId = current.id;
         }
@@ -590,10 +584,25 @@ public final class LocalStore implements RemoteStore {
         return current;
     }
 
+    private Document findExactChild(String parentId, String name) throws IOException {
+        ensureOpen();
+        Document child = tree.findChild(parentId, name);
+        ensureOpen();
+        if (child != null) {
+            if (!name.equals(child.name)) throw new IOException("The document provider returned a different name.");
+            validId(child.id);
+        }
+        return child;
+    }
+
     private List<Document> children(String parentId) throws IOException {
         ensureOpen();
-        List<Document> listed = tree.children(parentId);
+        List<Document> listed = validatedChildren(tree.children(parentId));
         ensureOpen();
+        return listed;
+    }
+
+    private static List<Document> validatedChildren(List<Document> listed) throws IOException {
         if (listed == null || listed.size() > MAX_LIST_ENTRIES) throw new IOException("The local folder contains too many entries or could not be listed.");
         List<Document> copy = new ArrayList<>(listed.size());
         Set<String> names = new HashSet<>();
@@ -607,7 +616,6 @@ public final class LocalStore implements RemoteStore {
             if (!names.add(child.name) || !ids.add(child.id)) throw new IOException("The document provider returned duplicate names or document IDs.");
             copy.add(child);
         }
-        ensureOpen();
         return copy;
     }
 

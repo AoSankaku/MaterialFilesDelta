@@ -21,7 +21,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.ByteArrayOutputStream
 
-private const val MAX_ENCODED_IMAGE_SIZE = 8 * 1024 * 1024
+internal const val MAX_CRYPTOMATOR_THUMBNAIL_BYTES = 8 * 1024 * 1024
 private const val MAX_IMAGE_SIDE = 16_384
 private const val MAX_IMAGE_PIXELS = 40_000_000L
 
@@ -58,7 +58,7 @@ private fun decodeCryptomatorThumbnailOnIo(
     if (targetWidth !in 1..512 || targetHeight !in 1..384) return null
 
     val encodedImage = try {
-        path.newInputStream().use { it.readBounded(MAX_ENCODED_IMAGE_SIZE) }
+        path.newInputStream().use { it.readBounded(MAX_CRYPTOMATOR_THUMBNAIL_BYTES) }
     } catch (_: IOException) {
         return null
     } catch (_: OutOfMemoryError) {
@@ -80,7 +80,7 @@ internal fun decodeEncodedCryptomatorThumbnail(
     targetHeight: Int,
     expectedMimeType: String? = null
 ): Bitmap? {
-    if (encodedImage.size > MAX_ENCODED_IMAGE_SIZE || targetWidth !in 1..512 ||
+    if (encodedImage.size > MAX_CRYPTOMATOR_THUMBNAIL_BYTES || targetWidth !in 1..512 ||
         targetHeight !in 1..384) return null
     try {
         val isAvif = AvifBitmapDecoder.hasAvifBrand(encodedImage)
@@ -133,11 +133,12 @@ internal fun decodeEncodedCryptomatorThumbnail(
 }
 
 private fun InputStream.readBounded(maxBytes: Int): ByteArray? {
-    val buffer = ByteArray(8192)
+    val buffer = ByteArray(64 * 1024)
     val output = WipingByteArrayOutputStream()
     try {
         while (true) {
-            val read = read(buffer)
+            // Read at most one byte past the limit when the listed size is stale or unknown.
+            val read = read(buffer, 0, minOf(buffer.size, maxBytes - output.size() + 1))
             if (read < 0) break
             if (read == 0) {
                 val nextByte = read()

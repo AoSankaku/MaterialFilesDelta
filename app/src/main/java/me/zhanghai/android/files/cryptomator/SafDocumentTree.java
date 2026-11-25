@@ -34,6 +34,7 @@ import java.util.Set;
 
 /** Accesses only ciphertext and format metadata through the selected SAF tree grant. */
 final class SafDocumentTree implements LocalStore.DocumentTree {
+    private static final int STREAM_BUFFER_BYTES = 64 * 1024;
     private static final String[] COLUMNS = {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
             DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_FLAGS
@@ -209,8 +210,9 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
             try (OutputStream output = descriptor.createOutputStream()) {
                 track(output);
                 try {
-                    for (int offset = 0; offset < ciphertext.length; offset += 8192) {
-                        ensureOpen(); output.write(ciphertext, offset, Math.min(8192, ciphertext.length - offset));
+                    for (int offset = 0; offset < ciphertext.length; offset += STREAM_BUFFER_BYTES) {
+                        ensureOpen();
+                        output.write(ciphertext, offset, Math.min(STREAM_BUFFER_BYTES, ciphertext.length - offset));
                     }
                     ensureOpen(); output.flush();
                 } finally { untrack(output); }
@@ -228,7 +230,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
             throw new IOException("ファイルの保存先が不正です。");
         }
         requireFlag(record, DocumentsContract.Document.FLAG_SUPPORTS_WRITE);
-        byte[] bytes = new byte[8192];
+        byte[] bytes = new byte[(int) Math.min(Math.max(1, expectedSize), STREAM_BUFFER_BYTES)];
         try (AssetFileDescriptor descriptor = resolver.openAssetFileDescriptor(documentUri(id), "wt", cancellation)) {
             if (descriptor == null) throw new IOException("ファイルを書き込めません。");
             try (OutputStream output = descriptor.createOutputStream()) {
@@ -251,7 +253,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
                         if (count > expectedSize - written) throw new IOException("Ciphertext exceeds its declared size.");
                         output.write(bytes, 0, count);
                         written += count;
-                        Arrays.fill(bytes, (byte) 0);
+                        Arrays.fill(bytes, 0, count, (byte) 0);
                     }
                     if (written != expectedSize) throw new IOException("Ciphertext stream is truncated.");
                     ensureOpen();

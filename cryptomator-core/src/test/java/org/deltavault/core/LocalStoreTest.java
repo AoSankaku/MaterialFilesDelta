@@ -57,9 +57,11 @@ public class LocalStoreTest {
 
         tree.duplicateChildren = true;
         assertThrows(IOException.class, () -> store.list(""));
+        assertThrows(IOException.class, () -> store.get("large.c9r", 5));
         tree.duplicateChildren = false;
         tree.duplicateIdDifferentName = true;
         assertThrows(IOException.class, () -> store.list(""));
+        assertThrows(IOException.class, () -> store.get("large.c9r", 5));
         store.close();
     }
 

@@ -27,6 +27,22 @@ class LocalDocumentTreeTest : InstrumentationTestCase() {
         super.tearDown()
     }
 
+    fun testExactChildLookupPreservesFilenameCase() {
+        val external = checkNotNull(instrumentation.targetContext.getExternalFilesDir(null))
+        val root = File(external, "local-case-test-${UUID.randomUUID()}").canonicalFile
+        assertTrue(root.mkdir())
+        try {
+            File(root, "Encrypted.C9R").writeBytes(byteArrayOf(7))
+            LocalDocumentTree(root.path, false).useAuto { tree ->
+                assertNull(tree.findChild(tree.rootId(), "encrypted.c9r"))
+                val exact = checkNotNull(tree.findChild(tree.rootId(), "Encrypted.C9R"))
+                assertEquals(7, tree.read(exact.id).use { it.read() })
+            }
+        } finally {
+            deleteFixture(root)
+        }
+    }
+
     fun testVaultCreateWriteSeekReopenAndFolderConversion() {
         val password = "local-tree-test-password-123".toCharArray()
         val expected = "ordinary local files work without a document picker".toByteArray(StandardCharsets.UTF_8)

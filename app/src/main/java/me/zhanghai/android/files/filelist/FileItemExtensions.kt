@@ -14,6 +14,7 @@ import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
+import me.zhanghai.android.files.coil.MAX_CRYPTOMATOR_THUMBNAIL_BYTES
 import me.zhanghai.android.files.coil.cryptomatorThumbnailMimeTypes
 import me.zhanghai.android.files.file.getBrokenSymbolicLinkName
 import me.zhanghai.android.files.file.getName
@@ -64,6 +65,7 @@ val FileItem.supportsThumbnail: Boolean
         if (isCryptomatorVault) return false
         if (path.isCryptomatorContentPath) {
             return path.isCryptomatorPath && Settings.SHOW_CRYPTOMATOR_THUMBNAIL.valueCompat &&
+                attributes.size() <= MAX_CRYPTOMATOR_THUMBNAIL_BYTES &&
                 mimeType.value.substringBefore(';') in cryptomatorThumbnailMimeTypes
         }
         if (path.isDocumentPath && attributes.documentSupportsThumbnail) {

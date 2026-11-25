@@ -80,7 +80,7 @@ class PathAttributesFetcher(
             && height is Dimension.Pixels && height.px <= 384
         if (path.isCryptomatorContentPath) {
             if (!path.isCryptomatorPath || !Settings.SHOW_CRYPTOMATOR_THUMBNAIL.valueCompat ||
-                !isThumbnail) return null
+                !isThumbnail || attributes.size() > MAX_CRYPTOMATOR_THUMBNAIL_BYTES) return null
             val mimeType = AndroidFileTypeDetector.getMimeType(path, attributes).asMimeType()
             if (mimeType.value.substringBefore(';') !in cryptomatorThumbnailMimeTypes) return null
             width as Dimension.Pixels

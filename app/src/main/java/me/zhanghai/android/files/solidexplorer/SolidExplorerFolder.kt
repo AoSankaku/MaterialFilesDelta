@@ -545,8 +545,9 @@ private fun verifyExactDocument(
     if (document.name != expectedName || document.directory != directory) {
         throw IOException("Storage provider did not preserve the exact Solid Explorer entry name")
     }
-    val matches = tree.children(parentId).filter { it.name == expectedName }
-    if (matches.size != 1 || matches.single().id != document.id || matches.single().directory != directory) {
+    val observed = tree.findChild(parentId, expectedName)
+    if (observed == null || observed.name != expectedName || observed.id != document.id ||
+        observed.directory != directory) {
         throw IOException("Storage provider returned an ambiguous Solid Explorer entry")
     }
 }

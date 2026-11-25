@@ -6,24 +6,35 @@ import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.mountedVaultEntry
-import me.zhanghai.android.files.provider.archive.archiveFile
-import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.cryptomator.VaultPaneResume
+import me.zhanghai.android.files.cryptomator.vaultResumeDirectory
 
-/** A pane's directory names are kept in memory and resolved only after each vault is reopened. */
-internal class VaultReopenLocation(val root: Path, private val directories: List<String>) {
+/** Holds already-known directories and, after a restart, an encrypted continuation. */
+internal class VaultReopenLocation(
+    val root: Path,
+    private val directories: List<String>,
+    private val encryptedChild: ByteArray? = null
+) {
+    fun decrypted(mountedRoot: Path, codec: VaultPaneResume): VaultReopenLocation? =
+        if (directories.isNotEmpty()) this
+        else encryptedChild?.let { codec.open(mountedRoot, it) }?.let { fromLayer(root, it) }
+
     fun directoryIn(mountedRoot: Path): Path = mountedRoot.resolve(directories.first())
 
     fun afterOpening(directory: Path): VaultReopenLocation? =
-        if (directories.size > 1) VaultReopenLocation(directory, directories.drop(1)) else null
+        if (directories.size > 1 || encryptedChild != null) {
+            VaultReopenLocation(directory, directories.drop(1), encryptedChild)
+        } else null
 
     companion object {
+        fun fromLayer(root: Path, layer: VaultPaneResume.Layer): VaultReopenLocation =
+            VaultReopenLocation(root, listOf(layer.directory), layer.encryptedChild)
+
         fun capture(
             path: Path, previous: VaultReopenLocation?, locking: CryptomatorSessions.Entry? = null
         ): VaultReopenLocation? {
-            var directory = path
-            while (directory.isArchivePath) directory = directory.archiveFile
-            if (directory != path) directory = directory.parent ?: return null
-            val remaining = previous?.takeIf { it.root == directory }?.directories.orEmpty()
+            var directory = path.vaultResumeDirectory() ?: return previous
+            val remaining = previous?.takeIf { it.root == directory }
             val closed = mutableListOf<String>()
             while (directory.isLockedCryptomatorPath || locking != null &&
                 generateSequence(directory) { if (it.isCryptomatorPath) it.cryptomatorVaultRoot else null }
@@ -32,7 +43,9 @@ internal class VaultReopenLocation(val root: Path, private val directories: List
                 closed += absolute.root.relativize(absolute).toString()
                 directory = directory.cryptomatorVaultRoot
             }
-            return if (closed.isEmpty()) previous else VaultReopenLocation(directory, closed.asReversed() + remaining)
+            return if (closed.isEmpty()) previous else VaultReopenLocation(
+                directory, closed.asReversed() + remaining?.directories.orEmpty(), remaining?.encryptedChild
+            )
         }
     }
 }

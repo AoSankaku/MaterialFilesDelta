@@ -35,6 +35,7 @@ import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.filelist.FileItemSet
 import me.zhanghai.android.files.filelist.FileListSavedState
+import me.zhanghai.android.files.filelist.FilePaneStateStore
 import me.zhanghai.android.files.filelist.TrailData
 import me.zhanghai.android.files.filelist.VaultReopenLocation
 import me.zhanghai.android.files.filelist.afterVaultLock
@@ -54,6 +55,7 @@ import org.deltavault.core.VaultSession
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -79,6 +81,102 @@ private const val SAMPLE_SEC_FILE_BYTES =
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
+    @Test
+    fun persistedVaultTrailsRequireEachVaultKeyAndStayBoundToTheirPane() {
+        TestFileSystemProvider.install()
+        val disk = temporaryFolder.newFolder()
+        val sessionId = FilePaneStateStore.newSessionId()
+        val password = "vault resume fixture password".toCharArray()
+        val wrongPassword = "wrong password".toCharArray()
+
+        fun persistentTree(): LocalStore.DocumentTree = object : LocalStore.DocumentTree by MemoryDocuments().view() {
+            override fun close() = Unit
+        }
+
+        fun owner() = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)
+        try {
+            for ((index, solidOutside) in listOf(false, true).withIndex()) {
+                val physical = LinuxFileSystemProvider.getPath(
+                    URI.create(if (solidOutside) "file:///outer.sec" else "file:///outer-vault")
+                )
+                val nestedName = if (solidOutside) "private-cryptomator-vault" else "private-solid-folder.sec"
+                val cryptomator = persistentTree()
+                val solid = persistentTree()
+                VaultCreator.create(LocalStore(cryptomator), password).close()
+                SolidExplorerFolder.create(solid, password, enabledSolidExplorerWrites()).close()
+
+                fun open(owner: CryptomatorSessions, path: Path, isSolid: Boolean): Path {
+                    val entry = if (isSolid) {
+                        owner.createSolid(path, SolidExplorerFolder.unlock(solid, password), 60)
+                    } else {
+                        val storage = LocalStore(cryptomator)
+                        owner.create(path, VaultSession.unlock(storage, password), storage, 60, null)
+                    }
+                    return CryptomatorFileSystemProvider.mount(path, checkNotNull(entry))
+                }
+
+                val firstProcess = owner()
+                val secondProcess = owner()
+                val pane = index.toLong() * 2
+                val expected = listOf("private-directory/作業中", "private-directory/別ペイン")
+                try {
+                    val outer = open(firstProcess, physical, solidOutside)
+                    val inner = open(firstProcess, outer.resolve(nestedName), !solidOutside)
+                    val store = FilePaneStateStore(disk)
+                    for ((offset, relative) in expected.withIndex()) {
+                        val directory = inner.resolve(relative)
+                        val sealed = checkNotNull(VaultPaneResume(sessionId, pane + offset).seal(directory))
+                        store.writeVaultResume(sessionId, pane + offset, sealed)
+                        store.writePaneState(sessionId, pane + offset, FileListSavedState(
+                            TrailData.of(directory), true, "private-search", true, "private-search",
+                            FileItemSet(), true, true
+                        ))
+                    }
+                    firstProcess.onScreenOff()
+                    val freshStore = FilePaneStateStore(disk)
+                    val saved = checkNotNull(freshStore.readVaultResume(sessionId, pane))
+                    assertNull(VaultPaneResume(sessionId, pane).open(outer, saved))
+                    assertThrows(IOException::class.java) { SolidExplorerFolder.unlock(solid, wrongPassword) }
+                    assertThrows(IOException::class.java) { VaultSession.unlock(LocalStore(cryptomator), wrongPassword) }
+
+                    val reopenedOuter = open(secondProcess, physical, solidOutside)
+                    val reopenedInner = open(secondProcess, reopenedOuter.resolve(nestedName), !solidOutside)
+                    for ((offset, relative) in expected.withIndex()) {
+                        val paneId = pane + offset
+                        val sealed = checkNotNull(freshStore.readVaultResume(sessionId, paneId))
+                        val codec = VaultPaneResume(sessionId, paneId)
+                        assertEquals(physical, freshStore.readPaneState(sessionId, paneId)?.trailData?.currentPath)
+                        assertNull(codec.open(reopenedInner, sealed))
+                        assertNull(VaultPaneResume(sessionId, paneId + 4).open(reopenedOuter, sealed))
+                        val damaged = sealed.clone()
+                        damaged[damaged.lastIndex] = (damaged.last().toInt() xor 1).toByte()
+                        assertNull(codec.open(reopenedOuter, damaged))
+
+                        val outerLayer = checkNotNull(codec.open(reopenedOuter, sealed))
+                        assertEquals(nestedName, outerLayer.directory)
+                        val child = checkNotNull(outerLayer.encryptedChild)
+                        assertFalse(contains(child, relative.toByteArray(Charsets.UTF_8)))
+                        assertNull(codec.open(reopenedOuter, child))
+                        assertEquals(relative, codec.open(reopenedInner, child)?.directory)
+                    }
+                } finally {
+                    firstProcess.revokeAll(false)
+                    secondProcess.revokeAll(false)
+                }
+            }
+            for (file in disk.walkTopDown().filter { it.isFile }) {
+                val bytes = file.readBytes()
+                for (value in listOf("private-directory", "private-search", "private-solid-folder", "private-cryptomator")) {
+                    assertFalse(contains(bytes, value.toByteArray(Charsets.UTF_8)))
+                    assertFalse(contains(bytes, value.toByteArray(Charsets.UTF_16LE)))
+                }
+            }
+        } finally {
+            password.fill('\u0000')
+            wrongPassword.fill('\u0000')
+        }
+    }
+
     @Test
     fun lockedPaneKeepsItsOwnNestedDirectoryInMemoryAcrossMounts() {
         val owner = CryptomatorSessions(Handler(Looper.getMainLooper()), android.os.SystemClock::elapsedRealtime)

@@ -25,9 +25,18 @@ internal class FilePaneStatePersistence(
         withContext(dispatcher) { store.readPaneState(sessionId, paneId) }
 
     fun writePaneState(sessionId: String, paneId: Long, state: FileListSavedState) =
-        state.snapshotForPersistence().let { snapshot ->
+        state.withoutVaultDetails().snapshotForPersistence().let { snapshot ->
             scope.launch { store.writePaneState(sessionId, paneId, snapshot) }
         }
+
+    suspend fun readVaultResume(sessionId: String, paneId: Long): ByteArray? =
+        withContext(dispatcher) { store.readVaultResume(sessionId, paneId) }
+
+    fun writeVaultResume(sessionId: String, paneId: Long, encrypted: ByteArray) =
+        scope.launch { store.writeVaultResume(sessionId, paneId, encrypted) }
+
+    fun deleteVaultResume(sessionId: String, paneId: Long) =
+        scope.launch { store.deleteVaultResume(sessionId, paneId) }
 
     fun deletePaneState(sessionId: String, paneId: Long) =
         scope.launch { store.deletePaneState(sessionId, paneId) }

@@ -40,8 +40,10 @@ import me.zhanghai.android.files.util.createIntent
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
-import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.VaultPaneResume
+import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.cryptomator.physicalVaultLocation
+import me.zhanghai.android.files.cryptomator.vaultResumeDirectory
 import me.zhanghai.android.files.ui.FilePaneGestureLayout
 import me.zhanghai.android.files.ui.paneSwipePreviewTranslation
 
@@ -58,6 +60,7 @@ class FileListActivity : AppActivity() {
     private lateinit var paneStatePersistence: FilePaneStatePersistence
     private lateinit var paneSessionId: String
     private var usesPersistentLauncherSession = false
+    private var persistedPaneLayout: FilePaneNavigation? = null
     private var isCheckingRecoveryNotice = false
     private var hasShownRecoveryNotice = false
     private val lockListener = Runnable { purgeLockedVaults() }
@@ -93,6 +96,7 @@ class FileListActivity : AppActivity() {
         savedSession?.let {
             it.panes.forEach { pane -> paneStates.putIfAbsent(pane.id, pane) }
             panes = FilePaneNavigation(it.panes.map { pane -> pane.id }, it.selectedId, it.nextId)
+            persistedPaneLayout = panes
         }
         fragment = (supportFragmentManager.findFragmentByTag(paneTag(panes.selectedId))
             ?: supportFragmentManager.findFragmentById(android.R.id.content)) as? FileListFragment
@@ -214,7 +218,7 @@ class FileListActivity : AppActivity() {
             val path = lockedState.trailData.currentPath
             fileListStates[id] = lockedState
             paneStates[id] = FilePaneDescriptor(id, createViewIntent(path), path.name, path.toUserFriendlyString())
-            paneStatePersistence.deletePaneState(paneSessionId, id)
+            paneStatePersistence.writePaneState(paneSessionId, id, lockedState)
         }
         fragment?.resetLockedVault()
     }
@@ -244,6 +248,32 @@ class FileListActivity : AppActivity() {
         if (paneId !in panes.ids) return
         fileListStates[paneId] = state
         paneStatePersistence.writePaneState(paneSessionId, paneId, state)
+    }
+
+    internal fun checkpointVaultDirectory(source: FileListFragment, directory: Path, state: FileListSavedState) {
+        val paneId = paneIdFor(source) ?: return
+        if (paneId !in panes.ids) return
+        val encrypted = VaultPaneResume(paneSessionId, paneId).seal(directory) ?: return
+        // Encrypt while the mount is still open; the background queue receives ciphertext only.
+        paneStatePersistence.writeVaultResume(paneSessionId, paneId, encrypted)
+        paneStatePersistence.writePaneState(paneSessionId, paneId, state)
+        if (usesPersistentLauncherSession && persistedPaneLayout != panes) {
+            fileListStates[paneId] = state
+            persistPaneSession()
+        }
+    }
+
+    internal suspend fun readVaultReopen(
+        source: FileListFragment, mountedRoot: Path, pending: VaultReopenLocation?
+    ): VaultReopenLocation? {
+        val paneId = paneIdFor(source) ?: return null
+        val codec = VaultPaneResume(paneSessionId, paneId)
+        val encrypted = if (pending == null) paneStatePersistence.readVaultResume(paneSessionId, paneId) else null
+        return withContext(Dispatchers.IO) {
+            if (pending != null) pending.decrypted(mountedRoot, codec)
+            else encrypted?.let { codec.open(mountedRoot, it) }
+                ?.let { VaultReopenLocation.fromLayer(mountedRoot.cryptomatorVaultRoot, it) }
+        }
     }
 
     internal fun discardFileListState(source: FileListFragment) {
@@ -427,6 +457,7 @@ class FileListActivity : AppActivity() {
         paneStates.remove(id)
         fileListStates.remove(id)
         paneStatePersistence.deletePaneState(paneSessionId, id)
+        paneStatePersistence.deleteVaultResume(paneSessionId, id)
         panes = remaining
         if (wasSelected) {
             displayPane(fragment, 0)
@@ -493,10 +524,9 @@ class FileListActivity : AppActivity() {
             // Only live snapshots can contain decrypted trails. Disk snapshots are already
             // sanitized, and reading them here could race a queued pane write.
             val state = fileListStates[id]
-            val sensitivePath = state?.trailData?.trail?.firstOrNull { it.isCryptomatorPath }
-            if (sensitivePath != null) {
+            if (state?.containsCryptomatorState == true) {
                 val current = state.trailData.currentPath
-                val root = current.physicalVaultLocation
+                val root = current.vaultResumeDirectory()?.physicalVaultLocation ?: current
                 FilePaneDescriptor(
                     id, intent = createViewIntent(root), title = root.name,
                     path = root.toUserFriendlyString(), state = null
@@ -507,6 +537,7 @@ class FileListActivity : AppActivity() {
             paneSessionId, FilePaneSession(descriptors, panes.selectedId, panes.nextId)
         )
         if (usesPersistentLauncherSession) paneStateStore.writeLatestSessionId(paneSessionId)
+        persistedPaneLayout = panes
     }
 
     private inner class PaneAdapter(

@@ -9,10 +9,12 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.IgnoredOnParcel
 import me.zhanghai.android.files.util.ParcelableState
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
-import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.lockedVaultLocation
 import me.zhanghai.android.files.cryptomator.vaultLockNotice
+import me.zhanghai.android.files.cryptomator.physicalVaultLocation
+import me.zhanghai.android.files.cryptomator.vaultResumeDirectory
 import me.zhanghai.android.files.file.FileItem
 
 @Parcelize
@@ -34,7 +36,18 @@ class FileListSavedState(
 }
 
 internal val FileListSavedState.containsCryptomatorState: Boolean
-    get() = trailData.trail.any { it.isCryptomatorPath } || selectedFiles.any { it.path.isCryptomatorPath }
+    get() = trailData.trail.any { it.isCryptomatorContentPath } ||
+        selectedFiles.any { it.path.isCryptomatorContentPath }
+
+internal fun FileListSavedState.withoutVaultDetails(): FileListSavedState {
+    if (!containsCryptomatorState) return this
+    val current = trailData.currentPath
+    val safePath = current.vaultResumeDirectory()?.physicalVaultLocation ?: current
+    return FileListSavedState(
+        TrailData.of(safePath), false, "", false, "", FileItemSet(),
+        isStorageAccessRequested, isNotificationPermissionRequested, isShowingRecentFiles
+    )
+}
 
 internal fun FileListSavedState.isValid(): Boolean =
     trailData.isValid() && (selectedFiles as Set<*>).all { it is FileItem }

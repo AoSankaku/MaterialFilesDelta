@@ -13,6 +13,7 @@ import android.widget.EditText;
 import androidx.fragment.app.Fragment;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -23,9 +24,153 @@ import java8.nio.file.Paths;
 import me.zhanghai.android.files.R;
 import me.zhanghai.android.files.filelist.FileListActivity;
 import me.zhanghai.android.files.filelist.FileListFragment;
+import me.zhanghai.android.files.filelist.FilePaneDescriptor;
+import me.zhanghai.android.files.filelist.FilePaneSession;
+import me.zhanghai.android.files.filelist.FilePaneStateStore;
+import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder;
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings;
+import org.deltavault.core.LocalStore;
+import org.deltavault.core.VaultCreator;
+import org.deltavault.core.VaultSession;
 
 /** Exercises the actual local-vault wizard without a document-tree permission. */
 public final class LocalVaultFlowTest extends InstrumentationTestCase {
+    public void testLauncherRestartRestoresEachVaultPaneAndCancelLeavesTheVault() throws Exception {
+        Context context = getInstrumentation().getTargetContext();
+        File fixture = new File("/storage/emulated/0/Documents", "vault-pane-restart-" + UUID.randomUUID());
+        assertTrue(fixture.mkdirs());
+        File firstVault = new File(fixture, "cryptomator");
+        File secondVault = new File(fixture, "solid.sec");
+        assertTrue(firstVault.mkdir());
+        assertTrue(secondVault.mkdir());
+        Path firstRoot = Paths.get(firstVault.getAbsolutePath());
+        Path secondRoot = Paths.get(secondVault.getAbsolutePath());
+        char[] password = "vault-pane-restart-password".toCharArray();
+        FilePaneStateStore store = new FilePaneStateStore(context, true);
+        String priorSession = store.readLatestSessionId();
+        String session = FilePaneStateStore.Companion.newSessionId();
+        FileListActivity firstActivity = null;
+        FileListActivity restarted = null;
+        try {
+            try (VaultSession vault = VaultCreator.create(new LocalStore(
+                    new LocalDocumentTree(firstVault.getAbsolutePath())), password)) {
+                vault.createDirectory("", "private-first");
+            }
+            SolidExplorerWriteSettings writeSettings = new SolidExplorerWriteSettings(
+                    new File(fixture, "write-access"));
+            writeSettings.setAllowed(true);
+            try (SolidExplorerFolder vault = SolidExplorerFolder.Companion.create(
+                    new LocalDocumentTree(secondVault.getAbsolutePath()), password, writeSettings)) {
+                vault.createDirectory(null, "private-second");
+            }
+
+            store.writeSession(session, new FilePaneSession(List.of(
+                    new FilePaneDescriptor(0, FileListActivity.Companion.createViewIntent(firstRoot), "", "", null),
+                    new FilePaneDescriptor(1, FileListActivity.Companion.createViewIntent(secondRoot), "", "", null)
+            ), 0, 2, FilePaneSession.VERSION));
+            store.writeLatestSessionId(session);
+            firstActivity = launchStoredPanes(context);
+            enterPassword(firstActivity, password);
+            Path firstDirectory = enterPrivateDirectory(firstActivity, firstRoot, "private-first");
+
+            FileListActivity beforeRestart = firstActivity;
+            getInstrumentation().runOnMainSync(() -> beforeRestart.movePane(1));
+            enterPassword(firstActivity, password);
+            Path secondDirectory = enterPrivateDirectory(firstActivity, secondRoot, "private-second");
+
+            CryptomatorSessions owner = CryptomatorSessions.get(firstActivity.getApplication());
+            getInstrumentation().runOnMainSync(() -> {
+                owner.onScreenOff();
+                beforeRestart.finish();
+            });
+            getInstrumentation().waitForIdleSync();
+            assertNull(owner.find(firstRoot));
+            assertNull(owner.find(secondRoot));
+
+            restarted = launchStoredPanes(context);
+            FileListActivity afterRestart = restarted;
+            View panel = awaitUnlockPanel(afterRestart);
+            getInstrumentation().runOnMainSync(() -> {
+                Button cancel = findButton(panel, context.getString(android.R.string.cancel));
+                assertNotNull(cancel);
+                cancel.performClick();
+            });
+            awaitPaneDirectory(afterRestart, secondRoot.getParent(), false);
+            getInstrumentation().runOnMainSync(() -> currentPane(afterRestart).navigateTo(secondRoot));
+            enterPassword(afterRestart, password);
+            awaitPaneDirectory(afterRestart, secondDirectory, true);
+
+            getInstrumentation().runOnMainSync(() -> afterRestart.movePane(-1));
+            enterPassword(afterRestart, password);
+            awaitPaneDirectory(afterRestart, firstDirectory, true);
+        } finally {
+            if (restarted != null) {
+                FileListActivity closing = restarted;
+                getInstrumentation().runOnMainSync(() -> {
+                    CryptomatorSessions.get(closing.getApplication()).onScreenOff();
+                    closing.finish();
+                });
+            } else if (firstActivity != null) {
+                FileListActivity closing = firstActivity;
+                getInstrumentation().runOnMainSync(() -> {
+                    CryptomatorSessions.get(closing.getApplication()).onScreenOff();
+                    closing.finish();
+                });
+            }
+            getInstrumentation().waitForIdleSync();
+            store.deleteSession(session);
+            if (priorSession != null) store.writeLatestSessionId(priorSession);
+            Arrays.fill(password, '\u0000');
+            removeFixture(fixture);
+        }
+    }
+
+    private FileListActivity launchStoredPanes(Context context) {
+        Instrumentation.ActivityMonitor monitor = getInstrumentation().addMonitor(
+                FileListActivity.class.getName(), null, false);
+        try {
+            context.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setClass(context, FileListActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Activity activity = getInstrumentation().waitForMonitorWithTimeout(monitor, 15_000);
+            assertTrue("The launcher should create a fresh file-pane activity", activity instanceof FileListActivity);
+            return (FileListActivity) activity;
+        } finally {
+            getInstrumentation().removeMonitor(monitor);
+        }
+    }
+
+    private void enterPassword(FileListActivity activity, char[] password) {
+        View panel = awaitUnlockPanel(activity);
+        getInstrumentation().runOnMainSync(() -> {
+            List<EditText> fields = new ArrayList<>();
+            collectEdits(panel, fields);
+            fields.get(0).setText(new String(password));
+            Button unlock = findButton(panel, activity.getString(R.string.cryptomator_unlock_action));
+            assertNotNull(unlock);
+            assertTrue(unlock.isEnabled());
+            unlock.performClick();
+        });
+    }
+
+    private Path enterPrivateDirectory(FileListActivity activity, Path vaultRoot, String name) {
+        CryptomatorSessions owner = CryptomatorSessions.get(activity.getApplication());
+        AtomicReference<Path> mounted = new AtomicReference<>();
+        long deadline = SystemClock.elapsedRealtime() + 15_000;
+        while (mounted.get() == null && SystemClock.elapsedRealtime() < deadline) {
+            getInstrumentation().runOnMainSync(() -> {
+                CryptomatorSessions.Entry entry = owner.find(vaultRoot);
+                if (entry != null) mounted.set(CryptomatorFileSystemProvider.INSTANCE.mount(vaultRoot, entry));
+            });
+            if (mounted.get() == null) SystemClock.sleep(100);
+        }
+        assertNotNull("The vault should have unlocked", mounted.get());
+        awaitPaneDirectory(activity, mounted.get(), false);
+        Path directory = mounted.get().resolve(name);
+        getInstrumentation().runOnMainSync(() -> currentPane(activity).navigateTo(directory));
+        awaitPaneDirectory(activity, directory, false);
+        return directory;
+    }
+
     public void testCreateAndOpenWithoutSafGrant() throws Exception {
         Context context = getInstrumentation().getTargetContext();
         File fixture = new File("/storage/emulated/0/Documents", "local-vault-flow-" + UUID.randomUUID());

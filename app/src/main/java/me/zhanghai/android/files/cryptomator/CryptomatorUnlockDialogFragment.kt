@@ -4,6 +4,7 @@
 package me.zhanghai.android.files.cryptomator
 
 import android.app.Dialog
+import android.content.DialogInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -98,7 +99,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         val builder = MaterialAlertDialogBuilder(requireContext())
             .setTitle(if (args.solid) R.string.solid_explorer_unlock_title else R.string.cryptomator_unlock)
             .setView(input)
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> reportCancelled() }
             .setPositiveButton(R.string.cryptomator_unlock_action, null)
         if (args.solid) builder.setNeutralButton(R.string.solid_explorer_open_raw) { _, _ -> openRaw() }
         return builder.create().apply {
@@ -130,7 +131,11 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                     setText(android.R.string.cancel)
-                    setOnClickListener { closeInline() }
+                    setOnClickListener {
+                        clearCredentials()
+                        reportCancelled()
+                        closeInline()
+                    }
                 })
                 addView(MaterialButton(context).apply {
                     setText(R.string.cryptomator_unlock_action)
@@ -217,6 +222,17 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         if (showsDialog) return
         clearCredentials()
         dismissAllowingStateLoss()
+    }
+
+    private fun reportCancelled() {
+        parentFragmentManager.setFragmentResult(RESULT_CANCELLED, Bundle().apply {
+            putParcelable(RESULT_PATH, args.root as Parcelable)
+        })
+    }
+
+    override fun onCancel(dialog: DialogInterface) {
+        reportCancelled()
+        super.onCancel(dialog)
     }
 
     private fun initializeAccess() {
@@ -432,6 +448,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     companion object {
         const val RESULT_KEY = "cryptomator.unlock"
         const val RESULT_RAW = "cryptomator.openRaw"
+        const val RESULT_CANCELLED = "cryptomator.unlock.cancelled"
         const val RESULT_PATH = "path"
         private const val FOCUS_PASSWORD = "focusPassword"
 

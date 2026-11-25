@@ -23,8 +23,9 @@ import me.zhanghai.android.files.util.ParcelableListParceler
 import me.zhanghai.android.files.util.ParcelableState
 import me.zhanghai.android.files.util.use
 import me.zhanghai.android.files.util.extraPath
-import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.VaultPaneResume
 import me.zhanghai.android.files.cryptomator.physicalVaultLocation
+import me.zhanghai.android.files.cryptomator.vaultResumeDirectory
 
 /** A compact activity reference points to the pane descriptors kept in the cache. */
 @Parcelize
@@ -123,8 +124,9 @@ internal class FilePaneStateStore internal constructor(
                     pane.id, Intent(pane.intent).apply { extraPath = Paths.get("/") }, path = "/"
                 )
             }
-            if (path?.isCryptomatorPath == true) {
-                val root = path.physicalVaultLocation
+            val vaultDirectory = path?.vaultResumeDirectory()
+            if (vaultDirectory != null) {
+                val root = vaultDirectory.physicalVaultLocation
                 FilePaneDescriptor(pane.id, intent = FileListActivity.createViewIntent(root), title = root.name,
                     path = root.toUserFriendlyString(), state = null)
             } else FilePaneDescriptor(
@@ -203,17 +205,40 @@ internal class FilePaneStateStore internal constructor(
     }
 
     fun writePaneState(sessionId: String, paneId: Long, state: FileListSavedState) {
-        if (state.containsCryptomatorState) {
-            deletePaneState(sessionId, paneId)
-            return
-        }
         val file = paneStateFile(sessionId, paneId) ?: return
-        write(file, state)
+        write(file, state.withoutVaultDetails())
         touchSessionDirectory(sessionId)
     }
 
     fun deletePaneState(sessionId: String, paneId: Long) {
         paneStateFile(sessionId, paneId)?.let { AtomicFile(it).delete() }
+    }
+
+    fun readVaultResume(sessionId: String, paneId: Long): ByteArray? {
+        val file = vaultResumeFile(sessionId, paneId) ?: return null
+        return try {
+            AtomicFile(file).openRead().use { input ->
+                val size = input.channel.size()
+                if (size !in VaultPaneResume.MIN_BYTES.toLong()..VaultPaneResume.MAX_BYTES.toLong()) return null
+                ByteArray(size.toInt()).also { bytes ->
+                    java.io.DataInputStream(input).readFully(bytes)
+                    if (input.read() != -1) return null
+                }
+            }
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    fun writeVaultResume(sessionId: String, paneId: Long, encrypted: ByteArray) {
+        if (encrypted.size !in VaultPaneResume.MIN_BYTES..VaultPaneResume.MAX_BYTES) return
+        val file = vaultResumeFile(sessionId, paneId) ?: return
+        writeBytes(file) { encrypted }
+        touchSessionDirectory(sessionId)
+    }
+
+    fun deleteVaultResume(sessionId: String, paneId: Long) {
+        vaultResumeFile(sessionId, paneId)?.let { AtomicFile(it).delete() }
     }
 
     fun deleteSession(sessionId: String) {
@@ -270,6 +295,9 @@ internal class FilePaneStateStore internal constructor(
         return legacySessionDirectory(sessionId)?.let { File(it, "pane-$paneId") }
     }
 
+    private fun vaultResumeFile(sessionId: String, paneId: Long): File? =
+        sessionDirectory(sessionId)?.takeIf { paneId >= 0 }?.let { File(it, "vault-resume-$paneId") }
+
     private fun sessionDirectory(sessionId: String): File? =
         if (isValidSessionId(sessionId)) File(root, sessionId) else null
 
@@ -324,7 +352,14 @@ internal class FilePaneStateStore internal constructor(
         }
     }
 
-    private fun write(file: File, value: Parcelable) {
+    private fun write(file: File, value: Parcelable) = writeBytes(file) {
+        Parcel.obtain().use { parcel ->
+            parcel.writeParcelable(value, 0)
+            parcel.marshall()
+        }
+    }
+
+    private fun writeBytes(file: File, bytes: () -> ByteArray) {
         val atomicFile = AtomicFile(file)
         val output = try {
             file.parentFile?.mkdirs()
@@ -334,11 +369,7 @@ internal class FilePaneStateStore internal constructor(
             return
         }
         try {
-            val bytes = Parcel.obtain().use { parcel ->
-                parcel.writeParcelable(value, 0)
-                parcel.marshall()
-            }
-            output.write(bytes)
+            output.write(bytes())
             atomicFile.finishWrite(output)
         } catch (exception: IOException) {
             atomicFile.failWrite(output)

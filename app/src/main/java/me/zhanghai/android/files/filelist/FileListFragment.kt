@@ -88,6 +88,7 @@ import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
+import me.zhanghai.android.files.cryptomator.vaultResumeDirectory
 import me.zhanghai.android.files.cryptomator.SolidExplorerCreateDialogFragment
 import me.zhanghai.android.files.cryptomator.VaultBackupDialogFragment
 import me.zhanghai.android.files.cryptomator.VaultMigrationDialogFragment
@@ -294,8 +295,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private var currentVaultRootIsSolid = false
     private var lastVaultPanePath: Path? = null
     private val vaultExitPrompt = VaultExitPrompt(this)
-    private var requestedInitialVaultUnlock = false
+    private var requestedInitialVaultUnlock: Path? = null
     private var requestedVaultReopen: VaultReopenLocation? = null
+    private var cancellingVaultUnlock = false
 
     private fun requireOrdinaryDirectory(): Boolean {
         if (!isFileListInitialized) {
@@ -352,6 +354,24 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         ) { _, result ->
             val path = result.getParcelable<android.os.Parcelable>(CryptomatorUnlockDialogFragment.RESULT_PATH) as? Path
             if (path != null && this::layoutManager.isInitialized) onVaultUnlocked(path)
+        }
+        childFragmentManager.setFragmentResultListener(
+            CryptomatorUnlockDialogFragment.RESULT_CANCELLED, this
+        ) { _, result ->
+            val root = result.getParcelableSafe<android.os.Parcelable>(
+                CryptomatorUnlockDialogFragment.RESULT_PATH
+            ) as? Path ?: return@setFragmentResultListener
+            if (isFileListInitialized && !isShowingRecentFiles &&
+                (currentPath == root || currentVaultRoot == root && currentPath.startsWith(root))) {
+                val parent = root.parent ?: return@setFragmentResultListener
+                cancellingVaultUnlock = true
+                try {
+                    viewModel.resetTo(parent)
+                } finally {
+                    cancellingVaultUnlock = false
+                }
+                (activity as? FileListActivity)?.saveFileListState(this, viewModel.saveState(null))
+            }
         }
         childFragmentManager.setFragmentResultListener(
             CryptomatorUnlockDialogFragment.RESULT_RAW, this
@@ -1019,9 +1039,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        val pathChanged = lastVaultPanePath != path
         if (viewModel.vaultLockNotice?.first != path) viewModel.vaultLockNotice = null
+        if (requestedInitialVaultUnlock != path) requestedInitialVaultUnlock = null
         if (requestedVaultReopen?.root != path) requestedVaultReopen = null
-        if (lastVaultPanePath != null && lastVaultPanePath != path) {
+        if (lastVaultPanePath != null && pathChanged) {
             (childFragmentManager.findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY)
                 as? CryptomatorUnlockDialogFragment)?.closeInline()
         }
@@ -1046,7 +1068,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (path.isCryptomatorPath) {
             requireActivity().window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         }
-        (requireActivity() as FileListActivity).onPanePathChanged(this, path)
+        val host = requireActivity() as FileListActivity
+        host.onPanePathChanged(this, path)
+        if (pathChanged && !cancellingVaultUnlock && !isShowingRecentFiles && viewModel.rawVaultScope == null &&
+            viewModel.pickOptions == null && viewModel.vaultReopenLocation?.root != path) {
+            path.vaultResumeDirectory()?.let { host.checkpointVaultDirectory(this, it, viewModel.saveState(null)) }
+        }
         updateOverlayToolbar()
         updateBottomToolbar()
     }
@@ -1204,16 +1231,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             currentVaultRootIsSolid = launcher?.isSolidExplorerFolder == true && !launcher.isCryptomatorVault
             updateVaultStatus(currentPath)
             requireActivity().invalidateOptionsMenu()
-            if (!requestedInitialVaultUnlock && viewModel.vaultLockNotice == null &&
-                viewModel.vaultReopenLocation == null && currentVaultRoot != null && argsPath == currentPath &&
-                viewModel.pickOptions == null) {
-                requestedInitialVaultUnlock = true
-                val root = currentVaultRoot!!
-                val solid = currentVaultRootIsSolid
-                binding.root.post {
-                    if (isResumed && currentVaultRoot == root) showVaultUnlock(root, solid)
-                }
-            }
             showPendingVaultReopen()
             updateBottomToolbar()
         }
@@ -1671,14 +1688,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun showPendingVaultReopen() {
-        val pending = viewModel.vaultReopenLocation ?: return
-        if (!isResumed || requestedVaultReopen === pending || currentVaultRoot != pending.root ||
-            viewModel.pickOptions != null) return
+        val root = currentVaultRoot ?: return
+        if (!isResumed || viewModel.pickOptions != null || root != currentPath && argsPath != currentPath) return
+        val pending = viewModel.vaultReopenLocation?.takeIf { it.root == root }
+        fun alreadyRequested(): Boolean =
+            if (pending == null) requestedInitialVaultUnlock == root else requestedVaultReopen === pending
+        if (alreadyRequested()) return
         binding.root.post {
-            if (!isResumed || childFragmentManager.isStateSaved || requestedVaultReopen === pending ||
-                viewModel.vaultReopenLocation !== pending || currentVaultRoot != pending.root) return@post
-            if (showVaultUnlock(pending.root, solid = currentVaultRootIsSolid, focusPassword = false)) {
-                requestedVaultReopen = pending
+            if (!isResumed || childFragmentManager.isStateSaved || alreadyRequested() ||
+                currentVaultRoot != root || viewModel.vaultReopenLocation?.takeIf { it.root == root } !== pending) {
+                return@post
+            }
+            val focusPassword = pending == null && viewModel.vaultLockNotice == null
+            if (showVaultUnlock(root, solid = currentVaultRootIsSolid, focusPassword = focusPassword)) {
+                if (pending == null) requestedInitialVaultUnlock = root else requestedVaultReopen = pending
             }
         }
     }
@@ -1691,22 +1714,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onVaultUnlocked(root: Path) {
         if (root.isLockedCryptomatorPath) return
-        val pending = viewModel.vaultReopenLocation?.takeIf { it.root == root.cryptomatorVaultRoot }
-        if (pending == null) {
-            viewModel.vaultReopenLocation = null
-            navigateTo(root)
-            return
-        }
-        val destination = pending.directoryIn(root)
+        val host = requireActivity() as FileListActivity
+        val previous = viewModel.vaultReopenLocation
+        val pending = previous?.takeIf { it.root == root.cryptomatorVaultRoot }
         val from = currentPath
         val fromRecentFiles = isShowingRecentFiles
         viewLifecycleOwner.lifecycleScope.launch {
+            val reopen = host.readVaultReopen(this@FileListFragment, root, pending)
+            val destination = reopen?.directoryIn(root) ?: root
             val available = runInterruptible(Dispatchers.IO) {
                 generateSequence(destination) { it.parent }.first { it == root || Files.isDirectory(it) }
             }
-            if (root.isLockedCryptomatorPath || viewModel.vaultReopenLocation !== pending ||
+            if (root.isLockedCryptomatorPath || viewModel.vaultReopenLocation !== previous ||
                 currentPath != from || isShowingRecentFiles != fromRecentFiles) return@launch
-            viewModel.vaultReopenLocation = pending.afterOpening(available).takeIf { available == destination }
+            viewModel.vaultReopenLocation = reopen?.afterOpening(available)?.takeIf { available == destination }
             navigateTo(available)
             if (available != destination) showToast(R.string.vault_reopen_directory_missing)
         }

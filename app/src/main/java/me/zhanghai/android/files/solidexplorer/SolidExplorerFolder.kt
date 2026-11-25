@@ -24,6 +24,7 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import org.deltavault.core.LocalStore
 import org.deltavault.core.RemoteStore
+import org.deltavault.core.VaultResumeCipher
 
 /** Access to an intact Solid Explorer .sec directory. Legacy layouts remain read-only. */
 internal class SolidExplorerFolder private constructor(
@@ -51,6 +52,12 @@ internal class SolidExplorerFolder private constructor(
 
     val supportsWrite: Boolean get() = writeSettings != null
     val isWritable: Boolean get() = synchronized(keyLock) { !closed && writeSettings?.isAllowed == true }
+
+    fun sealPaneState(binding: ByteArray, clear: ByteArray): ByteArray =
+        withKey { VaultResumeCipher.seal(it, "solid-explorer", binding, clear) }
+
+    fun openPaneState(binding: ByteArray, sealed: ByteArray): ByteArray =
+        withKey { VaultResumeCipher.open(it, "solid-explorer", binding, sealed) }
 
     /** Routing hint only. Opening the nested vault still authenticates both metadata files. */
     fun hasCryptomatorMarkers(directory: Entry?): Boolean {

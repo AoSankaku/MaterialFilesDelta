@@ -533,6 +533,20 @@ public final class VaultSession implements AutoCloseable {
 		return !closed;
 	}
 
+	public byte[] sealPaneState(byte[] binding, byte[] clear) throws IOException {
+		synchronized (closeGate) {
+			ensureOpen();
+			return VaultResumeCipher.seal(masterkey.getEncoded(), "cryptomator", binding, clear);
+		}
+	}
+
+	public byte[] openPaneState(byte[] binding, byte[] sealed) throws IOException {
+		synchronized (closeGate) {
+			ensureOpen();
+			return VaultResumeCipher.open(masterkey.getEncoded(), "cryptomator", binding, sealed);
+		}
+	}
+
 	private void registerWriter(RemoteStore.Reader reader) throws IOException {
 		synchronized (streamsGate) {
 			ensureOpen();

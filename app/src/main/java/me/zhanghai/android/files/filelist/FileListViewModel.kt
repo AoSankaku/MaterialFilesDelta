@@ -84,7 +84,9 @@ class FileListViewModel internal constructor(
         completedArchiveStatusRoot = null
         trailLiveData.saveScrollState(layoutState)
         clearRawVaultBrowseScope()
-        if (currentPath.isCryptomatorPath) trailLiveData.resetTo(currentPath.physicalVaultLocation)
+        var source = currentPath
+        while (source.isArchivePath) source = source.archiveFile
+        if (source.isCryptomatorPath) trailLiveData.resetTo(source.physicalVaultLocation)
         stopSearching()
         selectFiles(selectedFiles, false)
         _recentFilesLiveData.value = true
@@ -176,6 +178,9 @@ class FileListViewModel internal constructor(
         trailLiveData.resetTo(path)
         updateRawVaultScope(path)
     }
+
+    internal val parentBreadcrumbPath: Path?
+        get() = trailLiveData.value?.navigateUp()?.currentPath
 
     fun navigateUp(): Boolean {
         if (isShowingRecentFiles) {

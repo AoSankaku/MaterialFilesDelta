@@ -89,6 +89,7 @@ import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
 import me.zhanghai.android.files.cryptomator.SolidExplorerCreateDialogFragment
 import me.zhanghai.android.files.cryptomator.VaultBackupDialogFragment
 import me.zhanghai.android.files.cryptomator.VaultMigrationDialogFragment
+import me.zhanghai.android.files.cryptomator.VaultExitPrompt
 import me.zhanghai.android.files.cryptomator.LocalVaultAccess
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
@@ -242,7 +243,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private val exitOnBackPressedCallback = DoubleBackToExitOnBackPressedCallback(
         showWarning = { showToast(R.string.file_list_press_back_again_to_exit) },
-        onConfirmedBack = { requireActivity().onBackPressedDispatcher.onBackPressed() }
+        onConfirmedBack = ::confirmRootBack
     )
 
     private lateinit var binding: Binding
@@ -285,6 +286,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private var currentVaultRoot: Path? = null
+    private val vaultExitPrompt = VaultExitPrompt(this)
     private var requestedInitialVaultUnlock = false
 
     private fun requireOrdinaryDirectory(): Boolean {
@@ -392,6 +394,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onDestroyView() {
+        vaultExitPrompt.dismiss()
         archiveEncodingSnackbar?.dismiss()
         archiveEncodingSnackbar = null
         binding.archiveEncodingRecovery.clear()
@@ -603,7 +606,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         addOnBackPressedCallback(
             object : OnBackPressedCallback(false) {
                 override fun handleOnBackPressed() {
-                    viewModel.navigateUp()
+                    navigateUp()
                 }
             }
                 .also { callback ->
@@ -728,6 +731,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onStop() {
+        vaultExitPrompt.dismiss()
         archiveDownloadFailureJob?.cancel()
         archiveDownloadFailureJob = null
         dismissViewSortMenu()
@@ -1452,8 +1456,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             showToast(R.string.loading)
             return
         }
-        collapseSearchView()
-        viewModel.navigateUp()
+        val destination = if (isShowingRecentFiles) currentPath
+        else viewModel.parentBreadcrumbPath ?: return
+        navigateAfterVaultExit(destination) {
+            collapseSearchView()
+            viewModel.navigateUp()
+        }
     }
 
     private fun showNavigateToPathDialog() {
@@ -1574,9 +1582,39 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             resetLockedVault()
             return
         }
-        collapseSearchView()
-        val state = layoutManager.onSaveInstanceState()
-        viewModel.navigateTo(state!!, path)
+        navigateAfterVaultExit(path) {
+            collapseSearchView()
+            val state = layoutManager.onSaveInstanceState()
+            viewModel.navigateTo(state!!, path)
+        }
+    }
+
+    private fun navigateAfterVaultExit(destination: Path?, navigate: () -> Unit) {
+        val source = currentPath
+        vaultExitPrompt.proceed(source, destination, {
+            isFileListInitialized && isAdded && currentPath == source
+        }, navigate)
+    }
+
+    internal fun confirmCloseVaultPane(path: Path, destination: Path?, valid: () -> Boolean, close: () -> Unit) {
+        vaultExitPrompt.proceed(path, destination, valid, close)
+    }
+
+    private fun confirmRootBack() {
+        val goBack: () -> Unit = {
+            val wasEnabled = exitOnBackPressedCallback.isEnabled
+            exitOnBackPressedCallback.isEnabled = false
+            try {
+                requireActivity().onBackPressedDispatcher.onBackPressed()
+            } finally {
+                exitOnBackPressedCallback.isEnabled = wasEnabled
+            }
+        }
+        if (isFileListInitialized && !isShowingRecentFiles && currentPath.isCryptomatorContentPath) {
+            navigateAfterVaultExit(null, goBack)
+        } else {
+            goBack()
+        }
     }
 
     internal fun resetLockedVault() {
@@ -2260,8 +2298,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             return
         }
-        if (Build.VERSION.SDK_INT >= 26 && file.attributesNoFollowLinks.isDirectory &&
-            file.path.isSolidExplorerFolderLocation) {
+        if (file.isSolidExplorerFolder) {
             CryptomatorUnlockDialogFragment.show(this, file.path, solid = true)
             return
         }
@@ -2351,10 +2388,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             startActivitySafe(VideoPreviewActivity.createIntent(requireContext(), path, mimeType))
             return
         }
-        if (path.isSolidExplorerPath && mimeType.isImage) {
-            me.zhanghai.android.files.cryptomator.CryptomatorFileDialogFragment.show(this, path)
-            return
-        }
         if ((mimeType.isImage || mimeType.isVideo) && (!withChooser || path.isCryptomatorPath)) {
             val intent = Intent(requireContext(), ImageViewerActivity::class.java)
                 .setAction(Intent.ACTION_VIEW)
@@ -2417,6 +2450,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         for (index in 0..<adapter.itemCount) {
             val file = adapter.getItem(index)
             val filePath = file.path
+            if (path.isSolidExplorerPath && filePath.parent != path.parent) continue
             if (filePath == path || MediaViewerPolicy.includes(
                     file.mimeType, mimeType, combineImagesAndVideos
                 )) {
@@ -2775,8 +2809,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             showToast(R.string.loading)
             return
         }
-        collapseSearchView()
-        viewModel.showRecentFiles(layoutManager.onSaveInstanceState())
+        navigateAfterVaultExit(null) {
+            collapseSearchView()
+            viewModel.showRecentFiles(layoutManager.onSaveInstanceState())
+        }
     }
 
     override fun navigateToRoot(path: Path) {
@@ -2784,8 +2820,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             showToast(R.string.loading)
             return
         }
-        collapseSearchView()
-        viewModel.resetTo(path)
+        navigateAfterVaultExit(path) {
+            collapseSearchView()
+            viewModel.resetTo(path.lockedVaultLocation)
+        }
     }
 
     override fun navigateToDefaultRoot() {

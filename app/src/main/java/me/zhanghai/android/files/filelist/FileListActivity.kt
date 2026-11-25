@@ -402,9 +402,26 @@ class FileListActivity : AppActivity() {
     }
 
     fun closePane(id: Long) {
-        if (supportFragmentManager.isStateSaved) {
-            return
+        if (supportFragmentManager.isStateSaved) return
+        val remaining = panes.close(id)
+        if (remaining == panes) return
+        val current = fragment
+        fun pathForPane(paneId: Long): Path? {
+            if (panes.selectedId == paneId && current?.isPaneInitialized == true) return current.currentPath
+            return fileListStates[paneId]?.trailData?.currentPath ?: paneStates[paneId]?.intent?.extraPath
         }
+        val path = pathForPane(id)
+        val destination = pathForPane(remaining.selectedId)
+        if (current != null && path != null) {
+            current.confirmCloseVaultPane(path, destination, {
+                fragment === current && id in panes.ids && !supportFragmentManager.isStateSaved
+            }) { closePaneImmediately(id) }
+        } else {
+            closePaneImmediately(id)
+        }
+    }
+
+    private fun closePaneImmediately(id: Long) {
         val remaining = panes.close(id)
         if (remaining == panes) {
             return

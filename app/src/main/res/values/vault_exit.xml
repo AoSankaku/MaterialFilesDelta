@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_exit_title">Leave encrypted folder</string>
+    <string name="vault_exit_message">Lock this encrypted folder when you leave?</string>
+    <string name="vault_exit_named">Lock “%1$s” when you leave?</string>
+    <string name="vault_exit_lock">Lock and leave</string>
+    <string name="vault_exit_keep">Leave unlocked</string>
+    <string name="vault_exit_remember">Remember my choice</string>
+    <string name="vault_exit_this_folder">This folder only</string>
+    <string name="vault_exit_all_folders">All encrypted folders</string>
+    <string name="vault_exit_save_failed">Could not save the choice for next time.</string>
+    <string name="vault_exit_reset_title">Reset remembered lock choices</string>
+    <string name="vault_exit_reset_message">Ask again when leaving any encrypted folder.</string>
+    <string name="vault_exit_reset_done">Remembered choices cleared.</string>
+    <string name="vault_exit_reset_action">Reset</string>
+</resources>

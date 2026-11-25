@@ -20,7 +20,7 @@
 
     <item
         android:id="@+id/action_create_solid_explorer"
-        android:icon="@drawable/cryptomator_vault_icon_24dp"
+        android:icon="@drawable/solid_explorer_folder_icon_24dp"
         android:title="@string/solid_explorer_create_title" />
 
     <item

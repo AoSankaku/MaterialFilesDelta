@@ -16,6 +16,8 @@ import android.system.OsConstants
 import android.text.InputType
 import android.view.WindowManager
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.DialogFragment
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
@@ -116,12 +118,24 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         return builder.create().apply {
                 window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 if (Build.VERSION.SDK_INT >= 31) window?.setHideOverlayWindows(true)
+                if (hasStorageAccess) {
+                    window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+                }
                 setOnShowListener {
                     getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                         if (hasStorageAccess) unlock()
                     }
                     updateButtons()
-                    if (hasStorageAccess) password.requestFocus()
+                    if (hasStorageAccess && password.requestFocus()) {
+                        password.post {
+                            if (isShowing && password.hasFocus()) {
+                                window?.let {
+                                    WindowCompat.getInsetsController(it, password)
+                                        .show(WindowInsetsCompat.Type.ime())
+                                }
+                            }
+                        }
+                    }
                 }
             }
     }

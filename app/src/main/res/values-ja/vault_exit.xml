@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_exit_title">暗号化フォルダーから出る</string>
+    <string name="vault_exit_message">このフォルダーを出るときにロックしますか？</string>
+    <string name="vault_exit_named">「%1$s」を出るときにロックしますか？</string>
+    <string name="vault_exit_lock">ロックして出る</string>
+    <string name="vault_exit_keep">解除したまま出る</string>
+    <string name="vault_exit_remember">次回からこの選択を使う</string>
+    <string name="vault_exit_this_folder">このフォルダーのみ</string>
+    <string name="vault_exit_all_folders">すべての暗号化フォルダー</string>
+    <string name="vault_exit_save_failed">次回のために選択を保存できませんでした。</string>
+    <string name="vault_exit_reset_title">保存したロックの選択をリセット</string>
+    <string name="vault_exit_reset_message">暗号化フォルダーを出るときに、再び確認するようにします。</string>
+    <string name="vault_exit_reset_done">保存した選択を解除しました。</string>
+    <string name="vault_exit_reset_action">リセット</string>
+</resources>

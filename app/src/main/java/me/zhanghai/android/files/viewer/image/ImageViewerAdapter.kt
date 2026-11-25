@@ -17,6 +17,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.dispose
 import coil.load
 import coil.size.Size
+import com.github.chrisbanes.photoview.PhotoView
 import com.davemorrissey.labs.subscaleview.ImageSource
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView
 import com.davemorrissey.labs.subscaleview.SubsamplingScaleImageView.DefaultOnImageEventListener
@@ -35,6 +36,7 @@ import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 import me.zhanghai.android.files.cryptomator.SecureImagePreview
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.coil.fadeIn
 import me.zhanghai.android.files.databinding.ImageViewerItemBinding
 import me.zhanghai.android.files.file.MimeType
@@ -59,6 +61,7 @@ import me.zhanghai.android.files.viewer.video.VideoPlaybackView
 import me.zhanghai.android.files.viewer.video.VideoPlaybackInfo
 import me.zhanghai.android.files.viewer.video.VideoPlaybackSnapshot
 import me.zhanghai.android.files.viewer.video.VideoBrightnessSession
+import org.deltavault.core.RemoteStore
 import kotlin.math.max
 import kotlin.math.min
 
@@ -265,50 +268,52 @@ internal class ImageViewerAdapter(
 
     private fun loadVaultImage(holder: ViewHolder, path: Path, generation: Int) {
         if (!holder.isBoundTo(generation) || holder.securePreview != null || !foreground
-            || holder.bindingAdapterPosition != currentPosition) return
-        holder.imageLoadJob?.cancel()
+            || holder.bindingAdapterPosition != currentPosition || holder.imageLoadJob?.isActive == true
+            || path.isLockedCryptomatorPath) return
+        val binding = holder.binding
+        binding.progress.animate().cancel()
+        binding.progress.isVisible = true
+        binding.progress.alpha = 1f
         holder.imageLoadJob = lifecycleOwner.lifecycleScope.launch {
-            val pendingRead = AtomicReference<org.deltavault.core.VaultSession.ReadFile?>()
-            val image = try {
+            // Dispatch to IO to open the reader, without reading it into a cache file or handing
+            // the path to an image library. Cancellation may arrive before dispatching back.
+            val pendingReader = AtomicReference<RemoteStore.Reader?>()
+            try {
                 runInterruptible(Dispatchers.IO) {
-                    CryptomatorFileSystemProvider.readVaultFile(path).also(pendingRead::set)
+                    CryptomatorFileSystemProvider.openMountedReader(path).also(pendingReader::set)
                 }
+                if (!holder.isBoundTo(generation) || !foreground || path.isLockedCryptomatorPath ||
+                    holder.bindingAdapterPosition != currentPosition) return@launch
+                val activity = binding.root.context as Activity
+                binding.image.configureZoom()
+                binding.image.isSaveFromParentEnabled = false
+                holder.securePreview = SecureImagePreview(
+                    activity, checkNotNull(pendingReader.get()), path.fileName.toString(), binding.image,
+                    {
+                        if (path.isLockedCryptomatorPath) {
+                            closeSecurePreview(holder)
+                        } else {
+                            binding.image.isVisible = true
+                            binding.progress.fadeOutUnsafe()
+                            holder.hasMediaError = false
+                            binding.errorText.clear()
+                        }
+                    },
+                    {
+                        if (holder.isBoundTo(generation)) {
+                            closeSecurePreview(holder)
+                            showError(holder, null, ErrorContext.IMAGE)
+                        }
+                    }
+                )
+                pendingReader.set(null) // The renderer now owns the reader.
             } catch (e: CancellationException) {
-                pendingRead.getAndSet(null)?.close()
                 throw e
             } catch (e: Exception) {
-                pendingRead.getAndSet(null)?.close()
                 currentCoroutineContext().ensureActive()
-                e.printStackTrace()
                 if (holder.isBoundTo(generation)) showError(holder, e)
-                return@launch
-            }
-            if (!holder.isBoundTo(generation) || !foreground || holder.bindingAdapterPosition != currentPosition) {
-                pendingRead.getAndSet(null)?.close() ?: image.close()
-                return@launch
-            }
-            try {
-                val activity = holder.binding.root.context as Activity
-                val preview = SecureImagePreview(activity, image, path.fileName.toString()) {
-                    if (holder.isBoundTo(generation)) {
-                        showError(holder, null, ErrorContext.IMAGE)
-                    }
-                }
-                pendingRead.set(null)
-                holder.securePreview = preview
-                holder.binding.secureImageContainer.removeAllViews()
-                holder.binding.secureImageContainer.addView(
-                    preview.view,
-                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                )
-                holder.binding.secureImageContainer.isVisible = true
-                holder.binding.progress.isVisible = false
-                holder.hasMediaError = false
-                holder.binding.errorText.clear()
-            } catch (e: Exception) {
-                e.printStackTrace()
-                pendingRead.getAndSet(null)?.close() ?: image.close()
-                if (holder.isBoundTo(generation)) showError(holder, e)
+            } finally {
+                pendingReader.getAndSet(null)?.close()
             }
         }
     }
@@ -316,9 +321,7 @@ internal class ImageViewerAdapter(
     private fun closeSecurePreview(holder: ViewHolder) {
         val preview = holder.securePreview ?: return
         holder.securePreview = null
-        holder.binding.secureImageContainer.removeAllViews()
-        holder.binding.secureImageContainer.isVisible = false
-        preview.setForeground(false)
+        holder.binding.image.isVisible = false
         preview.close()
     }
 
@@ -341,6 +344,7 @@ internal class ImageViewerAdapter(
     private fun resetImageViews(binding: ImageViewerItemBinding, isLoading: Boolean) {
         binding.image.dispose()
         binding.image.setImageDrawable(null)
+        binding.image.isSaveFromParentEnabled = true
         binding.largeImage.recycle()
         binding.largeImage.setOnImageEventListener(null)
         binding.progress.animate().cancel()
@@ -353,8 +357,6 @@ internal class ImageViewerAdapter(
         binding.largeImage.isVisible = false
         binding.videoContainer.isVisible = false
         binding.videoContainer.removeAllViews()
-        binding.secureImageContainer.isVisible = false
-        binding.secureImageContainer.removeAllViews()
         binding.image.alpha = 1f
         binding.largeImage.alpha = 1f
     }
@@ -429,8 +431,7 @@ internal class ImageViewerAdapter(
         if (!imageInfo.shouldUseLargeImageView) {
             binding.image.apply {
                 isVisible = true
-                val maximumScale = ImageZoomSettings.maximumScale()
-                setScaleLevels(1f, min(1.75f, maximumScale), maximumScale)
+                configureZoom()
                 load(path to imageInfo.attributes) {
                     size(Size.ORIGINAL)
                     fadeIn(context.shortAnimTime)
@@ -482,6 +483,11 @@ internal class ImageViewerAdapter(
         }
     }
 
+    private fun PhotoView.configureZoom() {
+        val maximumScale = ImageZoomSettings.maximumScale()
+        setScaleLevels(1f, min(1.75f, maximumScale), maximumScale)
+    }
+
     private val ImageInfo.shouldUseLargeImageView: Boolean
         get() = shouldUseLargeImageView(width, height, mimeType)
 
@@ -517,7 +523,6 @@ internal class ImageViewerAdapter(
         binding.image.isVisible = false
         binding.largeImage.isVisible = false
         binding.videoContainer.isVisible = false
-        binding.secureImageContainer.isVisible = false
         if (foreground && holder.bindingAdapterPosition == currentPosition && path != null) {
             onMediaError(path)
         }

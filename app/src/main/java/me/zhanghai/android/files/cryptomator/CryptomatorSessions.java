@@ -279,6 +279,11 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     }
 
     @MainThread
+    void lockOnExit(Entry entry) {
+        requestLock(entry, true);
+    }
+
+    @MainThread
     private void requestLock(Entry entry, boolean notifyListener) {
         if (entry.revoked) return;
         if (fileOperationCount == 0) {

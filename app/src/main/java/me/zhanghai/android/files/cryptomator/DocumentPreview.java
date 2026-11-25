@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -45,6 +46,9 @@ final class DocumentPreview implements DocumentViewer {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final String kind;
     private final Runnable failure;
+    private final ImageView galleryImage;
+    private final Runnable imageLoaded;
+    private Bitmap galleryBitmap;
     private final IPreviewCallback callback = new IPreviewCallback.Stub() {
         @Override public void onLoaded(long callbackToken, int pages, int page, Bitmap bitmap) {
             receiveBitmap(callbackToken, pages, page, bitmap);
@@ -92,8 +96,21 @@ final class DocumentPreview implements DocumentViewer {
                 isPdf(filename) ? "pdf" : PreviewImageDecoder.expectedKind(filename), filename, failure);
     }
 
+    DocumentPreview(Activity activity, SecureViews views, RemoteStore.Reader reader, String filename,
+                    ImageView galleryImage, Runnable imageLoaded, Runnable failure) throws IOException {
+        this(activity, views, () -> new PreviewSource(activity, reader, PreviewSource.MAX_IMAGE_BYTES, "Image"),
+                PreviewImageDecoder.expectedKind(filename), filename, failure, galleryImage, imageLoaded);
+    }
+
     private DocumentPreview(Activity activity, SecureViews views, SourceFactory sourceFactory, String kind, String filename, Runnable failure) throws IOException {
+        this(activity, views, sourceFactory, kind, filename, failure, null, null);
+    }
+
+    private DocumentPreview(Activity activity, SecureViews views, SourceFactory sourceFactory, String kind,
+                            String filename, Runnable failure, ImageView galleryImage, Runnable imageLoaded) throws IOException {
         this.activity = activity;
+        this.galleryImage = galleryImage;
+        this.imageLoaded = imageLoaded;
         PreviewSource source = null;
         try {
             source = sourceFactory.open();
@@ -195,9 +212,27 @@ final class DocumentPreview implements DocumentViewer {
         totalPages = pages;
         currentPage = page;
         status.setText("");
-        image.setImage(bitmap);
+        if (galleryImage == null) {
+            image.setImage(bitmap);
+        } else {
+            Bitmap previous = galleryBitmap;
+            galleryBitmap = bitmap;
+            galleryImage.setImageBitmap(bitmap);
+            PreviewImageDecoder.wipe(previous);
+            imageLoaded.run();
+        }
         updatePager();
         if (!"pdf".equals(kind)) closeSource();
+    }
+
+    private void clearImage() {
+        if (galleryImage == null) {
+            image.clearImage();
+        } else if (galleryBitmap != null) {
+            galleryImage.setImageDrawable(null);
+            PreviewImageDecoder.wipe(galleryBitmap);
+            galleryBitmap = null;
+        }
     }
 
     /**
@@ -290,7 +325,7 @@ final class DocumentPreview implements DocumentViewer {
         IPreviewRenderer current = renderer;
         if (closed || loading || current == null || page < 0 || page >= totalPages) return;
         loading = true;
-        image.clearImage();
+        clearImage();
         status.setText(R.string.loading);
         updatePager();
         try {
@@ -338,10 +373,10 @@ final class DocumentPreview implements DocumentViewer {
         if (!foreground) {
             // Keep an in-flight deadline active. Otherwise a stuck parser hidden in the
             // background could lose its timeout and remain bound after the Activity returns.
-            image.clearImage();
+            clearImage();
             status.setText(R.string.secure_preview_paused);
             updatePager();
-        } else if (image.currentImage() == null && totalPages > 0) {
+        } else if ((galleryImage == null ? image.currentImage() : galleryBitmap) == null && totalPages > 0) {
             status.setText(R.string.loading);
             requestPage(currentPage);
         }
@@ -352,7 +387,7 @@ final class DocumentPreview implements DocumentViewer {
         closed = true;
         foreground = false;
         cancelTimeout();
-        image.clearImage();
+        clearImage();
         closeSource();
         try {
             IPreviewRenderer oldRenderer = renderer;

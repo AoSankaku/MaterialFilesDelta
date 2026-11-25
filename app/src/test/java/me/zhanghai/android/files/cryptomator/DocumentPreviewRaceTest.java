@@ -3,11 +3,13 @@ package me.zhanghai.android.files.cryptomator;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import org.junit.Before;
@@ -131,6 +133,43 @@ public class DocumentPreviewRaceTest {
             assertEquals(0, failures.get());
             preview.close();
             assertTrue(owned.isRecycled());
+        }
+    }
+
+    @Test public void galleryReceivesOwnedPixelsAndDropsLateResultsAfterClose() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            FakeRenderer renderer = new FakeRenderer();
+            AtomicInteger failures = new AtomicInteger();
+            byte[] callbackBuffer = new byte[16];
+            Arrays.fill(callbackBuffer, (byte) 5);
+            DocumentPreview preview = preview(controller.get(), "png", renderer, failures, callbackBuffer);
+            ImageView gallery = new ImageView(controller.get());
+            AtomicInteger loaded = new AtomicInteger();
+            put(preview, "galleryImage", gallery);
+            put(preview, "imageLoaded", (Runnable) loaded::incrementAndGet);
+
+            Bitmap transferred = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888);
+            transferred.eraseColor(Color.BLUE);
+            preview.receiveBitmap(0L, 1, 0, transferred);
+            mainLooper().idle();
+            Bitmap displayed = ((BitmapDrawable) gallery.getDrawable()).getBitmap();
+            assertTrue(transferred.isRecycled());
+            assertNotSame(transferred, displayed);
+            assertEquals(Color.BLUE, displayed.getPixel(0, 0));
+            assertEquals(1, loaded.get());
+            assertArrayEquals(new byte[callbackBuffer.length], callbackBuffer);
+
+            // Page changes and vault lock close the preview before a queued result can display.
+            Bitmap queued = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888);
+            preview.receiveBitmap(0L, 1, 0, queued);
+            preview.close();
+            mainLooper().idle();
+            assertTrue(displayed.isRecycled());
+            assertTrue(queued.isRecycled());
+            assertNull(gallery.getDrawable());
+            assertEquals(1, loaded.get());
+            assertEquals(0, failures.get());
+            assertEquals(List.of(0L), renderer.closedTokens);
         }
     }
 

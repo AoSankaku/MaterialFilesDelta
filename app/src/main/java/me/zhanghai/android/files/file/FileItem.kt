@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.file
 
+import android.os.Build
 import android.os.Parcelable
 import androidx.annotation.WorkerThread
 import java8.nio.file.LinkOption
@@ -15,6 +16,7 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
+import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
 import me.zhanghai.android.files.filelist.getCollationKeyForFileName
 import me.zhanghai.android.files.filelist.name
 import me.zhanghai.android.files.provider.common.AndroidFileTypeDetector
@@ -41,6 +43,10 @@ data class FileItem(
 ) : Parcelable {
     val attributes: BasicFileAttributes
         get() = symbolicLinkTargetAttributes ?: attributesNoFollowLinks
+
+    val isSolidExplorerFolder: Boolean
+        get() = Build.VERSION.SDK_INT >= 26 && attributesNoFollowLinks.isDirectory &&
+            !isCryptomatorVault && path.isSolidExplorerFolderLocation
 
     val isSymbolicLinkBroken: Boolean
         get() {

@@ -494,12 +494,24 @@ class FileListAdapter(
         }
         holder.iconLayout.setIconTapListeners(holder, file)
         holder.previewLayout?.setIconTapListeners(holder, file)
-        val iconRes = if (file.isCryptomatorVault) R.drawable.cryptomator_vault_icon_24dp else file.mimeType.iconRes
+        val isSolidExplorerFolder = file.isSolidExplorerFolder
+        val iconRes = when {
+            file.isCryptomatorVault -> R.drawable.cryptomator_vault_icon_24dp
+            isSolidExplorerFolder -> R.drawable.solid_explorer_folder_icon_24dp
+            else -> file.mimeType.iconRes
+        }
         holder.iconImage.apply {
             isVisible = true
             setImageResource(iconRes)
         }
-        holder.directoryThumbnailImage?.isVisible = isDirectory
+        holder.directoryThumbnailImage?.apply {
+            isVisible = isDirectory
+            if (isDirectory) {
+                setImageResource(
+                    if (isSolidExplorerFolder) iconRes else R.drawable.file_directory_thumbnail
+                )
+            }
+        }
         holder.thumbnailOutlineView?.isVisible = !isDirectory
         val supportsThumbnail = !file.isCryptomatorVault && file.supportsThumbnail
         val shouldLoadThumbnailIcon = supportsThumbnail && holder.thumbnailIconImage != null &&

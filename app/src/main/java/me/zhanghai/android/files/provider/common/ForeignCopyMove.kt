@@ -20,6 +20,8 @@ import java.io.IOException
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 
+private const val VAULT_COPY_BUFFER_BYTES = 64 * 1024L
+
 internal object ForeignCopyMove {
     @Throws(IOException::class)
     fun copy(source: Path, target: Path, vararg options: CopyOption) {
@@ -61,10 +63,24 @@ internal object ForeignCopyMove {
                     val outputStream = target.newOutputStream(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                     var successful = false
                     try {
-                        inputStream.copyTo(
-                            outputStream, copyOptions.progressIntervalMillis,
-                            copyOptions.progressListener
-                        )
+                        if (source.isCryptomatorPath) {
+                            val bufferSize = sourceAttributes.size()
+                                .coerceIn(1L, VAULT_COPY_BUFFER_BYTES).toInt()
+                            val buffer = ByteArray(bufferSize)
+                            try {
+                                inputStream.copyTo(
+                                    outputStream, copyOptions.progressIntervalMillis, buffer,
+                                    copyOptions.progressListener
+                                )
+                            } finally {
+                                buffer.fill(0)
+                            }
+                        } else {
+                            inputStream.copyTo(
+                                outputStream, copyOptions.progressIntervalMillis,
+                                copyOptions.progressListener
+                            )
+                        }
                         successful = true
                     } finally {
                         try {

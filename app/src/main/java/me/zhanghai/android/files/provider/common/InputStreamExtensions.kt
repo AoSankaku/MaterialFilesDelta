@@ -16,8 +16,15 @@ fun InputStream.copyTo(
     outputStream: OutputStream,
     intervalMillis: Long,
     listener: ((Long) -> Unit)?
+) = copyTo(outputStream, intervalMillis, ByteArray(DEFAULT_BUFFER_SIZE), listener)
+
+@Throws(IOException::class)
+internal fun InputStream.copyTo(
+    outputStream: OutputStream,
+    intervalMillis: Long,
+    buffer: ByteArray,
+    listener: ((Long) -> Unit)?
 ) {
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     var lastProgressMillis = System.currentTimeMillis()
     var copiedSize = 0L
     while (true) {

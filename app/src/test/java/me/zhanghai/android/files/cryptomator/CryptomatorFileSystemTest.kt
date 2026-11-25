@@ -29,6 +29,7 @@ import java8.nio.file.NoSuchFileException
 import java8.nio.file.Path
 import java8.nio.file.StandardCopyOption
 import java8.nio.file.StandardOpenOption
+import java8.nio.file.attribute.BasicFileAttributeView
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import java8.nio.file.spi.FileSystemProvider
@@ -689,6 +690,47 @@ class CryptomatorFileSystemTest {
             }
             assertPattern(foreignTarget, replacementSize, 19)
             assertMissing(failedNew)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun copiesFromVaultInBatchesToAnOrdinaryDestination() {
+        val fixture = Fixture()
+        try {
+            val source = fixture.mount().resolve("export.bin")
+            val bufferSize = 64 * 1024
+            val content = ByteArray(2 * bufferSize + 123) { (it * 31).toByte() }
+            CryptomatorFileSystemProvider.newOutputStream(source).use { it.write(content) }
+
+            val provider = mock(FileSystemProvider::class.java)
+            val fileSystem = mock(FileSystem::class.java).also {
+                `when`(it.provider()).thenReturn(provider)
+            }
+            val target = mock(Path::class.java).also {
+                `when`(it.fileSystem).thenReturn(fileSystem)
+            }
+            val writes = mutableListOf<Int>()
+            val output = object : ByteArrayOutputStream() {
+                override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                    writes += length
+                    super.write(bytes, offset, length)
+                }
+            }
+            doReturn(output).`when`(provider).newOutputStream(
+                target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
+            )
+            doReturn(mock(BasicFileAttributeView::class.java)).`when`(provider)
+                .getFileAttributeView(target, BasicFileAttributeView::class.java)
+            var copied = 0L
+
+            ForeignCopyMove.copy(source, target, StandardCopyOption.REPLACE_EXISTING,
+                ProgressCopyOption(0) { copied += it })
+
+            assertEquals(listOf(bufferSize, bufferSize, 123), writes)
+            assertEquals(content.size.toLong(), copied)
+            assertArrayEquals(content, output.toByteArray())
         } finally {
             fixture.close()
         }

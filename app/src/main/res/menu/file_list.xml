@@ -41,6 +41,12 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/action_vault_unlock_method"
+        android:title="@string/vault_unlock_method"
+        android:visible="false"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/action_backup_vault"
         android:title="@string/vault_backup_create"
         android:visible="false"

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_unlock_method">Vault unlock method</string>
+    <string name="vault_unlock_method_current">Unlock method · %1$s</string>
+    <string name="vault_unlock_password_only">Password only</string>
+    <string name="vault_unlock_biometric">Biometrics</string>
+    <string name="vault_unlock_biometric_action">Unlock with biometrics</string>
+    <string name="vault_unlock_until_restart">Keep unlocked until restart</string>
+    <string name="vault_unlock_until_restart_warning">The app will keep this vault unlocked when the screen sleeps or the app closes. Anyone who can use this unlocked device can open the vault without its password. Restart the device or lock the vault manually to end this authorization.</string>
+    <string name="vault_unlock_allow">Allow</string>
+    <string name="vault_unlock_save_method">Save unlock method</string>
+    <string name="vault_unlock_method_verify_password">Enter the vault password to confirm this unlock method.</string>
+    <string name="vault_unlock_method_save_failed">Could not save the unlock method securely.</string>
+    <string name="vault_unlock_saved_unavailable">The saved unlock method is unavailable. Enter the vault password to continue.</string>
+    <string name="vault_unlock_biometric_unavailable">Set up a supported fingerprint or other strong biometric on Android 11 or later to use this method.</string>
+    <string name="vault_unlock_screen_lock_required">Set up a PIN, pattern, or password for the device to use this method.</string>
+</resources>

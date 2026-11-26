@@ -896,7 +896,7 @@ class CryptomatorActivity : AppActivity(), CryptomatorSessions.Listener {
 
     private fun lockVisible() {
         lock(true)
-        sessionOwner.revokeAll(true)
+        sessionOwner.lockAll()
     }
 
     private fun dispose(result: Any?) {

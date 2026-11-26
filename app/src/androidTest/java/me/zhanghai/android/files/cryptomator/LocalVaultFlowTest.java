@@ -5,6 +5,7 @@ import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
+import android.os.Bundle;
 import android.test.InstrumentationTestCase;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,6 +36,147 @@ import org.deltavault.core.VaultSession;
 
 /** Exercises the actual local-vault wizard without a document-tree permission. */
 public final class LocalVaultFlowTest extends InstrumentationTestCase {
+    public void testBothVaultFormatsKeepUnlockOnlyForTheCurrentBoot() throws Exception {
+        verifyUnlockMethod(false);
+    }
+
+    public void testBothVaultFormatsAuthenticateTheirSavedPasswordWithBiometrics() throws Exception {
+        verifyUnlockMethod(true);
+    }
+
+    private void verifyUnlockMethod(boolean biometric) throws Exception {
+        Context context = getInstrumentation().getTargetContext();
+        VaultUnlockCredentials credentials = new VaultUnlockCredentials(context);
+        if (biometric) assertTrue("Enroll the test emulator's strong fingerprint first", credentials.canUseBiometrics());
+        else assertTrue("Set a screen lock on the test emulator first", credentials.canKeepUntilRestart());
+        File fixture = new File("/storage/emulated/0/Documents", "vault-unlock-method-" + UUID.randomUUID());
+        assertTrue(fixture.mkdirs());
+        char[] password = "test-only-saved-vault-password".toCharArray();
+        FilePaneStateStore store = new FilePaneStateStore(context, true);
+        String priorSession = store.readLatestSessionId();
+        List<String> savedSessions = new ArrayList<>();
+        try {
+            for (boolean solid : new boolean[] {false, true}) {
+                File folder = new File(fixture, solid ? "protected.sec" : "protected");
+                assertTrue(folder.mkdir());
+                Path root = Paths.get(folder.getPath());
+                if (solid) {
+                    SolidExplorerWriteSettings settings = new SolidExplorerWriteSettings(new File(fixture, "write-access"));
+                    settings.setAllowed(true);
+                    SolidExplorerFolder.Companion.create(new LocalDocumentTree(folder.getPath()), password, settings).close();
+                } else {
+                    VaultCreator.create(new LocalStore(new LocalDocumentTree(folder.getPath())), password).close();
+                }
+                String savedSession = FilePaneStateStore.Companion.newSessionId();
+                savedSessions.add(savedSession);
+                store.writeSession(savedSession, new FilePaneSession(List.of(new FilePaneDescriptor(0,
+                        FileListActivity.Companion.createViewIntent(root), "", "", null)), 0, 1, FilePaneSession.VERSION));
+                store.writeLatestSessionId(savedSession);
+                FileListActivity activity = launchStoredPanes(context);
+                CryptomatorSessions owner = CryptomatorSessions.get(activity.getApplication());
+                try {
+                    chooseUnlockMethod(activity, biometric);
+                    enterPassword(activity, password);
+                    if (biometric) waitingForBiometrics("ENROLL", solid);
+                    CryptomatorSessions.Entry entry = awaitEntry(owner, root, null);
+                    awaitPaneDirectory(activity, CryptomatorFileSystemProvider.INSTANCE.mount(root, entry), false);
+                    String id = credentials.identity(root, solid, false);
+                    assertNotNull(id);
+                    VaultUnlockCredentials.Record record = credentials.load(id);
+                    assertNotNull(record);
+                    assertNotNull(record.getAlias());
+                    assertEquals(biometric ? VaultUnlockMode.BIOMETRIC : VaultUnlockMode.UNTIL_RESTART, record.getMode());
+
+                    if (biometric) {
+                        // A saved envelope cannot be opened by invoking the cipher alone.
+                        try {
+                            char[] unverified = credentials.decrypt(id, record, credentials.decryptCipher(record));
+                            Arrays.fill(unverified, '\0');
+                            fail("Keystore allowed a read without fingerprint authentication");
+                        } catch (Exception expected) {
+                            assertTrue(expected instanceof java.security.GeneralSecurityException ||
+                                    expected instanceof java.security.ProviderException);
+                        }
+                        getInstrumentation().runOnMainSync(owner::lockAll);
+                        View panel = awaitUnlockPanel(activity);
+                        getInstrumentation().runOnMainSync(() -> assertTrue(findButton(panel,
+                                activity.getString(R.string.vault_unlock_biometric_action)).performClick()));
+                        waitingForBiometrics("UNLOCK", solid);
+                    } else {
+                        getInstrumentation().runOnMainSync(() -> {
+                            owner.onScreenOff();
+                            owner.onTaskRemoved();
+                            assertSame(entry, owner.find(root));
+                            owner.revoke(entry, true); // A fresh mount must work using only the on-disk grant.
+                        });
+                    }
+                    CryptomatorSessions.Entry reopened = awaitEntry(owner, root, entry);
+                    awaitPaneDirectory(activity, CryptomatorFileSystemProvider.INSTANCE.mount(root, reopened), false);
+                    getInstrumentation().runOnMainSync(owner::lockAll);
+                    awaitUnlockPanel(activity);
+                    assertNull(owner.find(root));
+                    if (!biometric) {
+                        assertNull("Manual lock also removes the dormant grant", credentials.load(id).getAlias());
+                    }
+                } finally {
+                    String id = credentials.identity(root, solid, false);
+                    if (id != null) credentials.forget(id);
+                    getInstrumentation().runOnMainSync(() -> { owner.lockAll(); activity.finish(); });
+                    getInstrumentation().waitForIdleSync();
+                }
+            }
+        } finally {
+            for (String session : savedSessions) store.deleteSession(session);
+            if (priorSession != null) store.writeLatestSessionId(priorSession);
+            Arrays.fill(password, '\0');
+            removeFixture(fixture);
+        }
+    }
+
+    private void chooseUnlockMethod(FileListActivity activity, boolean biometric) {
+        View panel = awaitUnlockPanel(activity);
+        getInstrumentation().runOnMainSync(() -> {
+            String method = activity.getString(R.string.vault_unlock_method_current,
+                    activity.getString(R.string.vault_unlock_password_only));
+            assertTrue(findButton(panel, method).performClick());
+            Fragment unlock = currentPane(activity).getChildFragmentManager()
+                    .findFragmentByTag(CryptomatorUnlockDialogFragment.RESULT_KEY);
+            int choice = biometric ? VaultUnlockMode.BIOMETRIC.ordinal() : VaultUnlockMode.UNTIL_RESTART.ordinal();
+            android.widget.ListView list = methodDialog(unlock).getListView();
+            assertTrue(list.performItemClick(null, choice, list.getAdapter().getItemId(choice)));
+            if (!biometric) assertTrue(methodDialog(unlock).getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick());
+        });
+    }
+
+    private static androidx.appcompat.app.AlertDialog methodDialog(Fragment unlock) {
+        try {
+            java.lang.reflect.Field field = CryptomatorUnlockDialogFragment.class.getDeclaredField("methodDialog");
+            field.setAccessible(true);
+            return (androidx.appcompat.app.AlertDialog) field.get(unlock);
+        } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+    }
+
+    private CryptomatorSessions.Entry awaitEntry(CryptomatorSessions owner, Path root,
+                                                CryptomatorSessions.Entry previous) {
+        AtomicReference<CryptomatorSessions.Entry> result = new AtomicReference<>();
+        long deadline = SystemClock.elapsedRealtime() + 30_000;
+        while (result.get() == null && SystemClock.elapsedRealtime() < deadline) {
+            getInstrumentation().runOnMainSync(() -> {
+                CryptomatorSessions.Entry entry = owner.find(root);
+                if (entry != previous) result.set(entry);
+            });
+            if (result.get() == null) SystemClock.sleep(50);
+        }
+        assertNotNull("The vault should have unlocked using the selected method", result.get());
+        return result.get();
+    }
+
+    private void waitingForBiometrics(String stage, boolean solid) {
+        Bundle status = new Bundle();
+        status.putString("stream", "\nWAITING_FOR_FINGERPRINT " + stage + (solid ? " SOLID\n" : " CRYPTOMATOR\n"));
+        getInstrumentation().sendStatus(2, status);
+    }
+
     public void testLauncherRestartRestoresEachVaultPaneAndCancelLeavesTheVault() throws Exception {
         Context context = getInstrumentation().getTargetContext();
         File fixture = new File("/storage/emulated/0/Documents", "vault-pane-restart-" + UUID.randomUUID());

@@ -29,6 +29,32 @@ import static org.mockito.Mockito.*;
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class CryptomatorSessionsTest {
+    @Test public void bootRetentionIsPerVaultAndEndsOnManualLock() {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path retainedRoot = root("/vault");
+        Path normalRoot = root("/other.sec");
+        CryptomatorSessions.Entry retained = sessions.create(retainedRoot,
+                mock(VaultSession.class), mock(LocalStore.class), 0, null);
+        CryptomatorSessions.Entry normal = sessions.createSolid(normalRoot,
+                mock(SolidExplorerFolder.class), 0);
+        sessions.setBootRetention(retained, "saved-device-session");
+        sessions.onScreenOff();
+        assertSame(retained, sessions.find(retainedRoot));
+        assertTrue(normal.revoked);
+
+        sessions.onAppBackgrounded();
+        clock.now = 360_000;
+        idleCurrentTurn();
+        sessions.onTaskRemoved();
+        assertSame(retained, sessions.find(retainedRoot));
+        try (CryptomatorSessions.FileOperation operation = sessions.beginFileOperation()) {
+            sessions.lockAll();
+            assertFalse(sessions.canConfigureUnlock(retained));
+        }
+        assertTrue(retained.revoked);
+    }
+
     @Test public void screenOffRevokesBothFormatsImmediatelyAndCanBeDisabled() {
         AtomicBoolean enabled = new AtomicBoolean(true);
         AtomicBoolean interactive = new AtomicBoolean(true);

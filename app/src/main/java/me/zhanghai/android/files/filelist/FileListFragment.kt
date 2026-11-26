@@ -851,8 +851,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
 
         menu.findItem(R.id.action_lock_vaults).isVisible =
-            CryptomatorSessions.hasUnlockedSessions(requireActivity().application)
+            CryptomatorSessions.forApplication(requireActivity().application).hasLockableVaults()
         val vaultActions = canUseVaultActions()
+        menu.findItem(R.id.action_vault_unlock_method).isVisible =
+            vaultActions && currentPath.isCryptomatorPath && !currentPath.isLockedCryptomatorPath
         menu.findItem(R.id.action_migrate_vault).isVisible =
             vaultActions && VaultMigrationDialogFragment.isAvailable(currentPath)
         menu.findItem(R.id.action_backup_vault).isVisible = vaultActions && localVaultBackupRoot() != null
@@ -884,6 +886,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 R.id.action_open_in_terminal, R.id.action_add_bookmark, R.id.action_create_shortcut,
                 R.id.action_navigate_to)) return true
         return when (item.itemId) {
+            R.id.action_vault_unlock_method -> {
+                val path = currentPath
+                if (canUseVaultActions() && path.isCryptomatorPath && !path.isLockedCryptomatorPath) {
+                    CryptomatorUnlockDialogFragment.showSettings(this, path.cryptomatorVaultRoot,
+                        path.isSolidExplorerPath)
+                }
+                true
+            }
             R.id.action_migrate_vault -> {
                 if (canUseVaultActions() && VaultMigrationDialogFragment.isAvailable(currentPath)) {
                     VaultMigrationDialogFragment.show(this, currentPath)

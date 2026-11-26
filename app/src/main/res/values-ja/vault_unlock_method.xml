@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_unlock_method">保管庫の解錠方法</string>
+    <string name="vault_unlock_method_current">解錠方法 · %1$s</string>
+    <string name="vault_unlock_password_only">パスワードのみ</string>
+    <string name="vault_unlock_biometric">生体認証</string>
+    <string name="vault_unlock_biometric_action">生体認証で解錠</string>
+    <string name="vault_unlock_until_restart">端末の再起動まで解錠を維持</string>
+    <string name="vault_unlock_until_restart_warning">画面がスリープしたり、アプリを終了したりしても、保管庫の解錠を維持します。端末のロックを解除できる人は、保管庫のパスワードなしで内容を閲覧できます。端末の再起動または保管庫の手動ロックで、この解錠許可は取り消されます。</string>
+    <string name="vault_unlock_allow">許可</string>
+    <string name="vault_unlock_save_method">解錠方法を保存</string>
+    <string name="vault_unlock_method_verify_password">保管庫のパスワードを入力して、この解錠方法を確定してください。</string>
+    <string name="vault_unlock_method_save_failed">解錠方法を安全に保存できませんでした。</string>
+    <string name="vault_unlock_saved_unavailable">保存済みの解錠方法を利用できません。保管庫のパスワードを入力してください。</string>
+    <string name="vault_unlock_biometric_unavailable">Android 11 以降で、指紋などの対応する強度の高い生体認証を登録してください。</string>
+    <string name="vault_unlock_screen_lock_required">端末に PIN、パターン、またはパスワードで画面ロックを設定してください。</string>
+</resources>

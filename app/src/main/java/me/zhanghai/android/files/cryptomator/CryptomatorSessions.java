@@ -60,6 +60,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
                 () -> CryptomatorSessionService.update(application),
                 () -> PreferenceManager.getDefaultSharedPreferences(application).getBoolean(key, true),
                 () -> power != null && power.isInteractive());
+        sessions.unlockCredentials = new VaultUnlockCredentials(application);
         // ACTION_SCREEN_OFF is a protected system-only broadcast.
         application.registerReceiver(new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
@@ -79,12 +80,17 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         return get(application).hasUnlockedSessions();
     }
 
+    public boolean hasLockableVaults() {
+        return hasUnlockedSessions() || (unlockCredentials != null && unlockCredentials.hasArmedBoot());
+    }
+
     private final Handler handler;
     private final LongSupplier elapsedClock;
     private final Runnable stateChanged;
     private final BooleanSupplier screenOffLockEnabled;
     private final BooleanSupplier screenInteractive;
     private long screenLockEpoch;
+    private VaultUnlockCredentials unlockCredentials;
     private final Map<String, Entry> entries = new HashMap<>();
     private final Map<String, Object> lockedRootReservations = new HashMap<>();
     private final Map<Entry, Boolean> pendingLocks = new IdentityHashMap<>();
@@ -114,9 +120,11 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
     @MainThread
     void onScreenOff() {
+        revokeIneligibleBootRetentions();
         if (!screenOffLockEnabled.getAsBoolean()) return;
         ++screenLockEpoch;
         for (Entry entry : snapshot()) {
+            if (entry.bootCredentialId != null) continue;
             entry.lockReason = LockReason.SCREEN_OFF;
             revoke(entry, true);
         }
@@ -140,6 +148,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         // Activity-to-Activity transitions can report the old stop before the new start.
         // Expire any previously established deadline before canceling it on foreground return.
         if (pendingBackgroundAt != NO_BACKGROUND) {
+            revokeIneligibleBootRetentions();
             pendingBackgroundAt = NO_BACKGROUND;
             handler.removeCallbacks(confirmBackground);
             foreground = true;
@@ -177,6 +186,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         if (pendingBackgroundAt == NO_BACKGROUND || !startedActivities.isEmpty()) return;
         long now = elapsedClock.getAsLong();
         for (Entry entry : snapshot()) {
+            if (entry.bootCredentialId != null) continue;
             long delay = entry.timeoutSeconds * 1000L;
             // Zero seconds normally locks in confirmBackground() at the end of this turn.
             // If that callback is stalled, only a bounded internal transition remains eligible.
@@ -193,7 +203,9 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         pendingBackgroundAt = NO_BACKGROUND;
         foreground = false;
         for (Entry entry : snapshot()) {
-            entry.autoLock.leaveAppAt(stoppedAt, entry.timeoutSeconds * 1000L);
+            if (entry.bootCredentialId == null) {
+                entry.autoLock.leaveAppAt(stoppedAt, entry.timeoutSeconds * 1000L);
+            }
         }
     }
 
@@ -205,13 +217,16 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         foreground = false;
         long stoppedAt = elapsedClock.getAsLong();
         for (Entry entry : snapshot()) {
-            entry.autoLock.leaveAppAt(stoppedAt, entry.timeoutSeconds * 1000L);
+            if (entry.bootCredentialId == null) {
+                entry.autoLock.leaveAppAt(stoppedAt, entry.timeoutSeconds * 1000L);
+            }
         }
     }
 
     /** Test hook and Activity callback path for returning from a confirmed background state. */
     @MainThread
     void onAppForegrounded() {
+        revokeIneligibleBootRetentions();
         expirePendingDeadlines();
         foreground = true;
         pendingBackgroundAt = NO_BACKGROUND;
@@ -249,7 +264,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
         if (blocksUnlock()) return null;
         Entry parent = CryptomatorFileSystemKt.mountedVaultEntry(root);
-        if (CryptomatorFileSystemKt.isCryptomatorPath(root) && (parent == null || !parent.isUsable())) return null;
+        if (CryptomatorFileSystemKt.isCryptomatorPath(root) && !canConfigureUnlock(parent)) return null;
         String key = key(root);
         String backupKey = backupKey(root);
         Entry entry;
@@ -309,6 +324,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
             listener = notifyListener ? entry.listener() : null;
             entry.markRevoked();
         }
+        if (entry.getLockReason() == LockReason.STORAGE_CHANGED) disarmBootTree(entry);
         for (Entry child : snapshot()) {
             if (child.parent == entry) {
                 child.lockReason = entry.getLockReason();
@@ -333,17 +349,70 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
     @MainThread
     public void lockAll() {
+        if (unlockCredentials != null) unlockCredentials.disarmAllBoot();
+        lockActiveForSafety();
+    }
+
+    @MainThread
+    void lockActiveForSafety() {
+        ++screenLockEpoch;
         for (Entry entry : snapshot()) requestLock(entry, true);
     }
 
     @MainThread
+    void onTaskRemoved() {
+        revokeIneligibleBootRetentions();
+        ++screenLockEpoch;
+        for (Entry entry : snapshot()) {
+            if (entry.bootCredentialId == null) requestLock(entry, true, LockReason.MANUAL);
+        }
+    }
+
+    @MainThread
     void lockOnExit(Entry entry) {
+        ++screenLockEpoch;
         requestLock(entry, true);
     }
 
     @MainThread
     private void requestLock(Entry entry, boolean notifyListener) {
+        disarmBootTree(entry);
         requestLock(entry, notifyListener, LockReason.MANUAL);
+    }
+
+    @MainThread
+    void setBootRetention(Entry entry, String id) {
+        if (!canConfigureUnlock(entry)) return;
+        entry.bootCredentialId = id;
+        if (id != null) entry.autoLock.cancel();
+    }
+
+    @MainThread
+    boolean canConfigureUnlock(Entry entry) {
+        if (entry == null) return false;
+        for (Entry current = entry; current != null; current = current.parent) {
+            if (!current.isUsable() || pendingLocks.containsKey(current)) return false;
+        }
+        return true;
+    }
+
+    private void revokeIneligibleBootRetentions() {
+        if (unlockCredentials == null) return;
+        List<Entry> retained = snapshot();
+        retained.removeIf(entry -> entry.bootCredentialId == null);
+        if (retained.isEmpty() || unlockCredentials.canKeepUntilRestart()) return;
+        for (Entry entry : retained) {
+            disarmBootTree(entry);
+            entry.lockReason = LockReason.SCREEN_OFF;
+            revoke(entry, true);
+        }
+    }
+
+    private void disarmBootTree(Entry entry) {
+        String id = entry.bootCredentialId;
+        entry.bootCredentialId = null;
+        if (id != null && unlockCredentials != null) unlockCredentials.disarmBoot(id);
+        for (Entry child : snapshot()) if (child.parent == entry) disarmBootTree(child);
     }
 
     @MainThread
@@ -479,6 +548,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         private String currentDirectoryId = "";
         private List<String> parents = Collections.emptyList();
         volatile boolean revoked;
+        private String bootCredentialId;
         private final AtomicBoolean storageChanged = new AtomicBoolean();
         private volatile LockReason lockReason = LockReason.MANUAL;
         private final Handler handler;

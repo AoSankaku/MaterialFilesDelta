@@ -11,7 +11,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.app.NotificationManagerCompat
 import me.zhanghai.android.files.app.NotificationIds
 
-/** Keeps an unlocked vault visible in system notifications and locks it when its task is removed. */
+/** Keeps unlocked vaults visible in system notifications and provides a manual lock action. */
 class CryptomatorSessionService : Service() {
     private var foreground = false
     private var notificationChannelReady = false
@@ -49,7 +49,7 @@ class CryptomatorSessionService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        CryptomatorSessions.forApplication(application).lockAll()
+        CryptomatorSessions.forApplication(application).onTaskRemoved()
         super.onTaskRemoved(rootIntent)
     }
 
@@ -116,7 +116,7 @@ class CryptomatorSessionService : Service() {
 
     companion object {
         @Volatile private var instance: CryptomatorSessionService? = null
-        // lockAll() reports its new state synchronously. Suppress a nested retry if startup itself
+        // Locking reports its new state synchronously. Suppress a nested retry if startup itself
         // failed while a file operation is active and locking is deferred.
         private var handlingStartFailure = false
 
@@ -164,7 +164,7 @@ class CryptomatorSessionService : Service() {
                 handlingStartFailure = true
             }
             try {
-                sessions.lockAll()
+                sessions.lockActiveForSafety()
             } finally {
                 synchronized(CryptomatorSessionService::class.java) {
                     handlingStartFailure = false

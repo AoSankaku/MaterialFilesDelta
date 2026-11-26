@@ -35,8 +35,18 @@ internal class VaultUnlockCredentials(private val context: Context) {
         val alias: String? = null,
         val iv: ByteArray? = null,
         val ciphertext: ByteArray? = null,
-        val proof: ByteArray? = null
-    )
+        val proof: ByteArray? = null,
+        val label: String? = null
+    ) {
+        fun withLabel(label: String?) = Record(mode, boot, alias, iv, ciphertext, proof, label)
+    }
+
+    class Managed(val id: String, val record: Record) {
+        val reference: String get() = id.take(8)
+    }
+
+    class EnrollmentRequired(cause: Exception) : IOException(cause)
+    class RestrictionIncomplete(cause: Exception) : IOException(cause)
 
     class Draft internal constructor(
         private val alias: String,
@@ -165,9 +175,16 @@ internal class VaultUnlockCredentials(private val context: Context) {
     fun load(id: String): Record? = synchronized(fileGate) {
         val record = read(id) ?: return null
         if (record.mode == VaultUnlockMode.UNTIL_RESTART && record.alias != null &&
+            runCatching { !keyStore().containsAlias(record.alias) }.getOrDefault(false)) {
+            // A prior restriction may have deleted the key before Android finished writing.
+            // Never re-arm that boot grant from an old record.
+            runCatching { deleteRecord(id) }
+            return null
+        }
+        if (record.mode == VaultUnlockMode.UNTIL_RESTART && record.alias != null &&
             (record.boot != bootCount() || keyguard?.isDeviceSecure != true)) {
             disarmBoot(id)
-            return Record(record.mode)
+            return Record(record.mode, label = record.label)
         }
         record
     }
@@ -184,19 +201,83 @@ internal class VaultUnlockCredentials(private val context: Context) {
         previous?.alias?.let(::deleteKey)
     }
 
+    fun listSaved(): List<Managed> = synchronized(fileGate) {
+        recordIds().mapNotNull { id -> load(id)?.let { Managed(id, it) } }.toList()
+    }
+
+    /** Check the picked record again in case another pane changed it while confirming. */
+    fun removeSaved(picked: Managed) = synchronized(fileGate) {
+        requireCurrent(picked)
+        forget(picked.id)
+    }
+
+    /** The management screen may replace only a boot grant, with a biometric key or enrollment. */
+    fun requireBiometrics(picked: Managed, authenticatedDraft: Draft?) = synchronized(fileGate) {
+        val current = requireCurrent(picked)
+        require(current.mode == VaultUnlockMode.UNTIL_RESTART)
+        val replacement = if (authenticatedDraft != null) {
+            val password = try {
+                decrypt(picked.id, current, decryptCipher(current))
+            } catch (error: Exception) {
+                throw EnrollmentRequired(error)
+            }
+            try {
+                authenticatedDraft.encrypt(password, checkNotNull(current.proof)).withLabel(current.label)
+            } finally {
+                password.fill('\u0000')
+            }
+        } else Record(VaultUnlockMode.BIOMETRIC, label = current.label)
+        require(replacement.mode == VaultUnlockMode.BIOMETRIC)
+        // Invalidate the less restrictive key even if publishing the replacement fails.
+        current.alias?.let(::deleteKeyChecked)
+        try {
+            write(picked.id, replacement)
+            val observed = read(picked.id)
+            if (observed?.mode != replacement.mode || observed.alias != replacement.alias) {
+                throw IOException("Could not commit the restricted vault credential")
+            }
+            authenticatedDraft?.markPublished()
+        } catch (error: Exception) {
+            runCatching { deleteRecord(picked.id) }
+            throw RestrictionIncomplete(error)
+        }
+    }
+
+    fun rememberDisplayName(id: String, root: Path) = synchronized(fileGate) {
+        val label = displayName(root) ?: return
+        val record = read(id) ?: return
+        if (record.label != label) write(id, record.withLabel(label))
+    }
+
+    private fun requireCurrent(picked: Managed): Record {
+        val current = read(picked.id)
+        if (current == null || current.mode != picked.record.mode || current.alias != picked.record.alias ||
+            current.boot != picked.record.boot) throw IOException("The saved unlock method has changed")
+        return current
+    }
+
     fun forget(id: String) = synchronized(fileGate) {
-        val previous = read(id)
-        previous?.alias?.let(::deleteKey)
+        read(id)?.alias?.let(::deleteKeyChecked)
+        try {
+            deleteRecord(id)
+        } catch (error: Exception) {
+            throw RestrictionIncomplete(error)
+        }
+    }
+
+    private fun deleteRecord(id: String) {
         val file = file(id)
         file.delete()
-        if (file.baseFile.exists()) throw IOException("Could not remove saved vault credential")
+        if (file.baseFile.exists() || File(directory, "$id.bak").exists() || File(directory, "$id.new").exists()) {
+            throw IOException("Could not remove saved vault credential")
+        }
     }
 
     fun disarmBoot(id: String) = synchronized(fileGate) {
         val previous = read(id)
         if (previous?.mode != VaultUnlockMode.UNTIL_RESTART || previous.alias == null) return
         try {
-            write(id, Record(previous.mode))
+            write(id, Record(previous.mode, label = previous.label))
         } catch (_: Exception) {
             file(id).delete()
         } finally {
@@ -224,8 +305,9 @@ internal class VaultUnlockCredentials(private val context: Context) {
             val json = JSONObject(bytes.toString(Charsets.UTF_8))
             val mode = VaultUnlockMode.valueOf(json.getString("mode"))
             if (mode == VaultUnlockMode.PASSWORD) return null
+            val label = json.optString("label").takeIf { it.isNotBlank() && it.length <= MAX_LABEL_CHARS }
             val alias = json.optString("alias")
-            if (mode == VaultUnlockMode.UNTIL_RESTART && alias.isEmpty()) return Record(mode)
+            if (alias.isEmpty()) return Record(mode, label = label)
             require(ALIAS.matches(alias))
             val boot = if (mode == VaultUnlockMode.UNTIL_RESTART) json.getInt("boot").also { require(it >= 0) }
                 else null
@@ -233,7 +315,7 @@ internal class VaultUnlockCredentials(private val context: Context) {
             val ciphertext = Base64.decode(json.getString("encrypted"), Base64.NO_WRAP)
             val proof = Base64.decode(json.getString("proof"), Base64.NO_WRAP)
             require(iv.size == 12 && ciphertext.size in 18..(MAX_PASSWORD_CHARS * 2 + 16) && proof.size == PROOF_BYTES)
-            Record(mode, boot, alias, iv, ciphertext, proof)
+            Record(mode, boot, alias, iv, ciphertext, proof, label)
         } catch (_: Exception) {
             null
         }
@@ -242,6 +324,7 @@ internal class VaultUnlockCredentials(private val context: Context) {
     private fun write(id: String, record: Record) {
         val bytes = JSONObject().apply {
             put("mode", record.mode.name)
+            record.label?.let { put("label", it) }
             record.alias?.let { put("alias", it) }
             record.boot?.let { put("boot", it) }
             record.iv?.let { put("iv", Base64.encodeToString(it, Base64.NO_WRAP)) }
@@ -291,6 +374,7 @@ internal class VaultUnlockCredentials(private val context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val MAX_RECORD_BYTES = 16 * 1024
         private const val MAX_PASSWORD_CHARS = 4096
+        private const val MAX_LABEL_CHARS = 160
         private const val PROOF_BYTES = org.deltavault.core.VaultResumeCipher.OVERHEAD
         private val ID = Regex("[A-Za-z0-9_-]{43}")
         private val ALIAS = Regex("$KEY_PREFIX[0-9a-f-]{36}")
@@ -300,6 +384,19 @@ internal class VaultUnlockCredentials(private val context: Context) {
 
         private fun deleteKey(alias: String) {
             runCatching { keyStore().deleteEntry(alias) }
+        }
+
+        private fun deleteKeyChecked(alias: String) {
+            val store = keyStore()
+            store.deleteEntry(alias)
+            if (store.containsAlias(alias)) throw IOException("Could not delete vault key")
+        }
+
+        // A nested directory name belongs to the encrypted contents. Leave it out of settings.
+        fun displayName(root: Path): String? = if (root.isCryptomatorPath) null else {
+            root.fileName?.toString()?.filterNot {
+                it.isISOControl() || Character.getType(it) == Character.FORMAT.toInt()
+            }?.take(MAX_LABEL_CHARS)?.takeIf { it.isNotBlank() }
         }
     }
 }

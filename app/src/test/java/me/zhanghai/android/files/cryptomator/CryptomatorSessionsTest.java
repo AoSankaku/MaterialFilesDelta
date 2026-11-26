@@ -38,7 +38,7 @@ public class CryptomatorSessionsTest {
                 mock(VaultSession.class), mock(LocalStore.class), 0, null);
         CryptomatorSessions.Entry normal = sessions.createSolid(normalRoot,
                 mock(SolidExplorerFolder.class), 0);
-        sessions.setBootRetention(retained, "saved-device-session");
+        sessions.setUnlockCredential(retained, "saved-device-session", true);
         sessions.onScreenOff();
         assertSame(retained, sessions.find(retainedRoot));
         assertTrue(normal.revoked);
@@ -53,6 +53,27 @@ public class CryptomatorSessionsTest {
             assertFalse(sessions.canConfigureUnlock(retained));
         }
         assertTrue(retained.revoked);
+    }
+
+    @Test public void restrictingASavedUnlockOnlyLocksTheMatchingVaultAndCancelsInFlightUnlocks() {
+        CryptomatorSessions sessions = sessions(new FakeClock());
+        Path target = root("/target.sec");
+        Path other = root("/other");
+        CryptomatorSessions.Entry targetEntry = sessions.createSolid(target, mock(SolidExplorerFolder.class), 60);
+        CryptomatorSessions.Entry otherEntry = sessions.create(other,
+                mock(VaultSession.class), mock(LocalStore.class), 60, null);
+        sessions.setUnlockCredential(targetEntry, "target-record", true);
+        sessions.setUnlockCredential(otherEntry, "other-record", true);
+        long before = sessions.screenLockEpoch();
+        try (CryptomatorSessions.FileOperation operation = sessions.beginFileOperation()) {
+            assertTrue(sessions.onSavedUnlockRestricted("target-record"));
+            assertFalse(sessions.canConfigureUnlock(targetEntry));
+            assertSame(otherEntry, sessions.find(other));
+            assertEquals(before + 1, sessions.screenLockEpoch());
+        }
+        assertTrue(targetEntry.revoked);
+        assertSame(otherEntry, sessions.find(other));
+        sessions.revokeAll(false);
     }
 
     @Test public void screenOffRevokesBothFormatsImmediatelyAndCanBeDisabled() {

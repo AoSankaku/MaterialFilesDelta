@@ -14,4 +14,23 @@
     <string name="vault_unlock_saved_unavailable">The saved unlock method is unavailable. Enter the vault password to continue.</string>
     <string name="vault_unlock_biometric_unavailable">Set up a supported fingerprint or other strong biometric on Android 11 or later to use this method.</string>
     <string name="vault_unlock_screen_lock_required">Set up a PIN, pattern, or password for the device to use this method.</string>
+    <string name="vault_manage_title">Saved vault unlock methods</string>
+    <string name="vault_manage_summary">Require biometrics or remove a saved unlock method</string>
+    <string name="vault_manage_empty">There are no saved vault unlock methods.</string>
+    <string name="vault_manage_vault">Vault</string>
+    <string name="vault_manage_label_reference">%1$s · %2$s</string>
+    <string name="vault_manage_method_reference">Vault unlock method · %1$s</string>
+    <string name="vault_manage_biometric_pending">Biometrics · enrollment needed</string>
+    <string name="vault_manage_restart_expired">Keep unlocked until restart · password needed</string>
+    <string name="vault_manage_action_body">%1$s\n\n%2$s</string>
+    <string name="vault_manage_actions_delete">Removing the saved method deletes its key and requires the vault password to reopen it.</string>
+    <string name="vault_manage_actions_biometric">Use biometric authentication now to require it for future unlocks. Removing the saved method requires the vault password instead.</string>
+    <string name="vault_manage_actions_enroll">Requiring biometrics ends automatic unlock. Enter the vault password and confirm with biometrics the next time you open it. Removing the saved method returns to password-only unlock.</string>
+    <string name="vault_manage_require_biometrics">Require biometrics</string>
+    <string name="vault_manage_delete">Delete saved key</string>
+    <string name="vault_manage_deleted">Saved key deleted. Unlock with the vault password.</string>
+    <string name="vault_manage_changed">Biometrics are now required for the saved unlock method.</string>
+    <string name="vault_manage_enrollment_required">Automatic unlock ended. Enroll with the vault password and biometrics.</string>
+    <string name="vault_manage_lock_pending">Unlock method changed. The vault will lock when its current file operation finishes.</string>
+    <string name="vault_manage_failed">Could not change the saved unlock method. Check its current status.</string>
 </resources>

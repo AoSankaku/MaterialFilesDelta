@@ -5,7 +5,6 @@ package me.zhanghai.android.files.cryptomator
 
 import android.app.Dialog
 import android.content.DialogInterface
-import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -215,19 +214,27 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         }
         input.addView(password)
         credentials = VaultUnlockCredentials(requireContext().applicationContext)
-        try {
-            credentialId = credentials.identity(args.root, args.solid)
-            credentialRecord = credentialId?.let(credentials::load)
-        } catch (_: Exception) {
-            credentialId = null
-            credentialRecord = null
-        }
+        refreshCredentialRecord()
         try {
             initializeAccess()
         } catch (error: Exception) {
             input.error = getString(unlockIssue(error) ?: R.string.cryptomator_access_unavailable)
         }
         password.isEnabled = hasStorageAccess
+    }
+
+    private fun refreshCredentialRecord() {
+        val previous = credentialRecord
+        try {
+            credentialId = credentialId ?: credentials.identity(args.root, args.solid)
+            credentialRecord = credentialId?.let(credentials::load)
+        } catch (_: Exception) {
+            credentialRecord = null
+        }
+        if (previous?.alias != credentialRecord?.alias || previous?.mode != credentialRecord?.mode) {
+            pendingMode = null
+            bootAttempted = false
+        }
     }
 
     private fun focusPassword() {
@@ -293,12 +300,15 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     private fun updateButtons() {
         biometricButton?.apply {
             isVisible = !args.settingsOnly && credentialRecord?.mode == VaultUnlockMode.BIOMETRIC &&
+                credentialRecord?.alias != null &&
                 credentials.canUseBiometrics()
             isEnabled = !busy && hasStorageAccess && pendingMode == null
         }
         methodButton?.apply {
             isEnabled = !busy && hasStorageAccess
-            text = getString(R.string.vault_unlock_method_current, getString(modeTitle(selectedMode())))
+            val mode = if (pendingMode == null && needsBiometricEnrollment())
+                R.string.vault_manage_biometric_pending else modeTitle(selectedMode())
+            text = getString(R.string.vault_unlock_method_current, getString(mode))
         }
         inlineUnlock?.isEnabled = !busy && hasStorageAccess
         val shown = dialog as? AlertDialog ?: return
@@ -312,6 +322,9 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     }
 
     private fun selectedMode() = pendingMode ?: credentialRecord?.mode ?: VaultUnlockMode.PASSWORD
+
+    private fun needsBiometricEnrollment() = credentialRecord?.mode == VaultUnlockMode.BIOMETRIC &&
+        credentialRecord?.alias == null
 
     private fun createCredentialActions() = LinearLayout(requireContext()).apply {
         orientation = LinearLayout.VERTICAL
@@ -332,9 +345,14 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
 
     private fun chooseMethod() {
         if (busy || !isResumed || methodDialog?.isShowing == true) return
+        refreshCredentialRecord()
+        updateButtons()
         val options = VaultUnlockMode.entries.map { getString(modeTitle(it)) }.toTypedArray()
+        val title = credentialId?.take(8)?.takeIf { credentialRecord != null }?.let {
+            getString(R.string.vault_manage_method_reference, it)
+        } ?: getString(R.string.vault_unlock_method)
         showMethodDialog(MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.vault_unlock_method)
+            .setTitle(title)
             .setSingleChoiceItems(options, selectedMode().ordinal) { dialog, which ->
                 dialog.dismiss()
                 when (val mode = VaultUnlockMode.entries[which]) {
@@ -381,18 +399,24 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             credentialRecord = null
             pendingMode = null
             val owner = CryptomatorSessions.get(requireActivity().application)
-            owner.setBootRetention(owner.find(args.root), null)
+            owner.setUnlockCredential(owner.find(args.root), null, false)
             input.error = null
             input.helperText = null
             updateButtons()
             if (args.settingsOnly) dismiss()
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (error is VaultUnlockCredentials.RestrictionIncomplete) {
+                credentialId?.let { CryptomatorSessions.get(requireActivity().application).onSavedUnlockRestricted(it) }
+            }
             showFailure(R.string.vault_unlock_method_save_failed)
         }
     }
 
     override fun onResume() {
         super.onResume()
+        if (!::credentials.isInitialized) return
+        refreshCredentialRecord()
+        updateButtons()
         val id = credentialId ?: return
         val record = credentialRecord ?: return
         if (args.settingsOnly || bootAttempted || busy || !hasStorageAccess || pendingMode != null ||
@@ -408,8 +432,10 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
 
     private fun unlockWithBiometrics() {
         if (Build.VERSION.SDK_INT < 30 || busy || !isResumed || !hasStorageAccess) return
+        refreshCredentialRecord()
+        updateButtons()
         val id = credentialId ?: return
-        val record = credentialRecord?.takeIf { it.mode == VaultUnlockMode.BIOMETRIC } ?: return
+        val record = credentialRecord?.takeIf { it.mode == VaultUnlockMode.BIOMETRIC && it.alias != null } ?: return
         try {
             authenticate(credentials.decryptCipher(record), {}) { cipher ->
                 val chars = credentials.decrypt(id, record, cipher)
@@ -429,38 +455,23 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
         biometricCleanup = cleanup
         busy = true
         updateButtons()
-        val executor = requireContext().mainExecutor
-        val prompt = BiometricPrompt.Builder(requireContext())
-            .setTitle(getString(R.string.vault_unlock_biometric_action))
-            .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButton(getString(android.R.string.cancel), executor) { _, _ -> finishBiometric(signal) }
-            .build()
         try {
-            prompt.authenticate(BiometricPrompt.CryptoObject(cipher), signal, executor,
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationError(code: Int, message: CharSequence) {
-                        finishBiometric(signal)
-                    }
-
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        if (biometricSignal !== signal) return
-                        if (!isResumed || owner.screenLockEpoch() != epoch || owner.blocksUnlock()) {
-                            finishBiometric(signal)
-                            return
-                        }
-                        biometricSignal = null
-                        biometricCleanup = null
-                        busy = false
-                        try {
-                            val authorized = result.cryptoObject?.cipher
-                            check(authorized === cipher)
-                            success(cipher)
-                        } catch (_: Exception) {
-                            cleanup()
-                            showFailure(R.string.vault_unlock_saved_unavailable)
-                        }
-                    }
-                })
+            authenticateVaultCipher(requireContext(), getString(R.string.vault_unlock_biometric_action), cipher, signal) { result ->
+                if (biometricSignal !== signal) return@authenticateVaultCipher
+                if (result == null || !isResumed || owner.screenLockEpoch() != epoch || owner.blocksUnlock()) {
+                    finishBiometric(signal)
+                    return@authenticateVaultCipher
+                }
+                biometricSignal = null
+                biometricCleanup = null
+                busy = false
+                try {
+                    success(result)
+                } catch (_: Exception) {
+                    cleanup()
+                    showFailure(R.string.vault_unlock_saved_unavailable)
+                }
+            }
         } catch (error: Exception) {
             finishBiometric(signal)
             throw error
@@ -478,7 +489,9 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
     }
 
     private fun unlock() {
-        if (busy || !isResumed || !hasStorageAccess || (args.settingsOnly && pendingMode == null)) return
+        if (busy || !isResumed || !hasStorageAccess) return
+        refreshCredentialRecord()
+        if (args.settingsOnly && pendingMode == null) return
         val chars = CharArray(password.text?.length ?: 0)
         for (index in chars.indices) chars[index] = password.text!![index]
         password.text?.clear()
@@ -488,8 +501,12 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             )
             return
         }
-        val mode = if (pendingMode == VaultUnlockMode.BIOMETRIC) VaultUnlockMode.BIOMETRIC
-            else selectedMode().takeIf { it == VaultUnlockMode.UNTIL_RESTART }
+        val mode = when {
+            pendingMode == VaultUnlockMode.BIOMETRIC -> VaultUnlockMode.BIOMETRIC
+            pendingMode == null && needsBiometricEnrollment() && credentials.canUseBiometrics() ->
+                VaultUnlockMode.BIOMETRIC
+            else -> selectedMode().takeIf { it == VaultUnlockMode.UNTIL_RESTART }
+        }
         if (mode == VaultUnlockMode.BIOMETRIC && Build.VERSION.SDK_INT >= 30) {
             var draft: VaultUnlockCredentials.Draft? = null
             try {
@@ -605,6 +622,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                             candidateDraft = request.draft
                         }
                         request.draft.encrypt(chars, sealProof(session, proofBinding(request.id)))
+                            .withLabel(VaultUnlockCredentials.displayName(root))
                     } catch (_: Exception) {
                         couldNotSave = true
                         null
@@ -640,21 +658,24 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
                         showFailure(R.string.vault_unlock_backup_running.takeIf { owner.isRootReserved(root) })
                         return@post
                     }
+                    if (settingsEntry == null) owner.setUnlockCredential(entry, credentialId, false)
                     try {
                         if (newRecord != null && preparedCredential != null) {
                             credentials.save(preparedCredential.id, newRecord, preparedCredential.draft)
                             credentialId = preparedCredential.id
                             credentialRecord = newRecord
-                            owner.setBootRetention(entry, preparedCredential.id.takeIf {
-                                newRecord.mode == VaultUnlockMode.UNTIL_RESTART
-                            })
+                            owner.setUnlockCredential(entry, preparedCredential.id,
+                                newRecord.mode == VaultUnlockMode.UNTIL_RESTART)
                         } else if (saved?.record?.mode == VaultUnlockMode.UNTIL_RESTART) {
-                            owner.setBootRetention(entry, saved.id)
+                            owner.setUnlockCredential(entry, saved.id, true)
                         }
                     } catch (_: Exception) {
                         couldNotSave = true
                     } finally {
                         preparedCredential?.draft?.close()
+                    }
+                    if (settingsEntry == null && newRecord == null && credentialRecord != null) {
+                        credentialId?.let { runCatching { credentials.rememberDisplayName(it, root) } }
                     }
                     synchronized(gate) { candidateSession = null; candidateStore = null; candidateDraft = null }
                     if (settingsEntry != null) {

@@ -381,10 +381,25 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     }
 
     @MainThread
-    void setBootRetention(Entry entry, String id) {
+    void setUnlockCredential(Entry entry, String id, boolean keepUntilRestart) {
         if (!canConfigureUnlock(entry)) return;
-        entry.bootCredentialId = id;
-        if (id != null) entry.autoLock.cancel();
+        entry.savedCredentialId = id;
+        entry.bootCredentialId = keepUntilRestart ? id : null;
+        if (entry.bootCredentialId != null) entry.autoLock.cancel();
+    }
+
+    @MainThread
+    boolean onSavedUnlockRestricted(String id) {
+        ++screenLockEpoch;
+        boolean waiting = false;
+        for (Entry entry : snapshot()) {
+            if (!id.equals(entry.savedCredentialId)) continue;
+            entry.savedCredentialId = null;
+            entry.bootCredentialId = null;
+            requestLock(entry, true, LockReason.MANUAL);
+            waiting |= pendingLocks.containsKey(entry);
+        }
+        return waiting;
     }
 
     @MainThread
@@ -549,6 +564,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         private List<String> parents = Collections.emptyList();
         volatile boolean revoked;
         private String bootCredentialId;
+        private String savedCredentialId;
         private final AtomicBoolean storageChanged = new AtomicBoolean();
         private volatile LockReason lockReason = LockReason.MANUAL;
         private final Handler handler;

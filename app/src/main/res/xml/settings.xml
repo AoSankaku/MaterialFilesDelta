@@ -141,6 +141,11 @@
         <me.zhanghai.android.files.settings.VaultExitResetPreference
             android:title="@string/vault_exit_reset_title" />
 
+        <Preference
+            android:key="vault_unlock_management"
+            android:title="@string/vault_manage_title"
+            android:summary="@string/vault_manage_summary" />
+
         <me.zhanghai.android.files.settings.SolidExplorerWritePreference
             android:key="solid_explorer_write"
             android:title="@string/solid_explorer_write_title"

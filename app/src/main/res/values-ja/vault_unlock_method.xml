@@ -14,4 +14,23 @@
     <string name="vault_unlock_saved_unavailable">保存済みの解錠方法を利用できません。保管庫のパスワードを入力してください。</string>
     <string name="vault_unlock_biometric_unavailable">Android 11 以降で、指紋などの対応する強度の高い生体認証を登録してください。</string>
     <string name="vault_unlock_screen_lock_required">端末に PIN、パターン、またはパスワードで画面ロックを設定してください。</string>
+    <string name="vault_manage_title">保存済みの保管庫の解錠方法</string>
+    <string name="vault_manage_summary">生体認証を必須にするか、保存済みの解錠方法を削除します</string>
+    <string name="vault_manage_empty">保存済みの解錠方法はありません。</string>
+    <string name="vault_manage_vault">保管庫</string>
+    <string name="vault_manage_label_reference">%1$s · %2$s</string>
+    <string name="vault_manage_method_reference">保管庫の解錠方法 · %1$s</string>
+    <string name="vault_manage_biometric_pending">生体認証 · 登録待ち</string>
+    <string name="vault_manage_restart_expired">端末の再起動まで解錠を維持 · パスワードが必要</string>
+    <string name="vault_manage_action_body">%1$s\n\n%2$s</string>
+    <string name="vault_manage_actions_delete">保存済みの解錠方法を削除すると、鍵が削除され、次回は保管庫のパスワードが必要になります。</string>
+    <string name="vault_manage_actions_biometric">ここで生体認証を行うと、次回から保存済みの方法で開くには生体認証が必要になります。鍵を削除すると、保管庫のパスワードが必要になります。</string>
+    <string name="vault_manage_actions_enroll">生体認証を必須にすると、自動解錠は終了します。次に開く際、保管庫のパスワードと生体認証で登録してください。鍵を削除すると、パスワードのみで解錠する設定になります。</string>
+    <string name="vault_manage_require_biometrics">生体認証を必須にする</string>
+    <string name="vault_manage_delete">保存済みの鍵を削除</string>
+    <string name="vault_manage_deleted">保存済みの鍵を削除しました。保管庫のパスワードで解錠してください。</string>
+    <string name="vault_manage_changed">保存済みの解錠方法で生体認証が必要になりました。</string>
+    <string name="vault_manage_enrollment_required">自動解錠を終了しました。保管庫のパスワードと生体認証で登録してください。</string>
+    <string name="vault_manage_lock_pending">解錠方法を変更しました。実行中のファイル操作が完了すると保管庫をロックします。</string>
+    <string name="vault_manage_failed">保存済みの解錠方法を変更できませんでした。現在の設定を確認してください。</string>
 </resources>

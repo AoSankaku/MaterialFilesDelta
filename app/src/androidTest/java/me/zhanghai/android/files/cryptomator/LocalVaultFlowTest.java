@@ -12,6 +12,9 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentManager;
+import androidx.appcompat.app.AlertDialog;
+import androidx.preference.Preference;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -19,6 +22,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.security.KeyStore;
 import java8.nio.file.Files;
 import java8.nio.file.Path;
 import java8.nio.file.Paths;
@@ -28,6 +32,8 @@ import me.zhanghai.android.files.filelist.FileListFragment;
 import me.zhanghai.android.files.filelist.FilePaneDescriptor;
 import me.zhanghai.android.files.filelist.FilePaneSession;
 import me.zhanghai.android.files.filelist.FilePaneStateStore;
+import me.zhanghai.android.files.settings.SettingsActivity;
+import me.zhanghai.android.files.settings.SettingsPreferenceFragment;
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder;
 import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings;
 import org.deltavault.core.LocalStore;
@@ -44,11 +50,19 @@ public final class LocalVaultFlowTest extends InstrumentationTestCase {
         verifyUnlockMethod(true);
     }
 
+    public void testSettingsRequireBiometricsAndDeleteSavedKeysForBothFormats() throws Exception {
+        verifyUnlockMethod(false, true);
+    }
+
     private void verifyUnlockMethod(boolean biometric) throws Exception {
+        verifyUnlockMethod(biometric, false);
+    }
+
+    private void verifyUnlockMethod(boolean biometric, boolean manage) throws Exception {
         Context context = getInstrumentation().getTargetContext();
         VaultUnlockCredentials credentials = new VaultUnlockCredentials(context);
-        if (biometric) assertTrue("Enroll the test emulator's strong fingerprint first", credentials.canUseBiometrics());
-        else assertTrue("Set a screen lock on the test emulator first", credentials.canKeepUntilRestart());
+        if (biometric || manage) assertTrue("Enroll the test emulator's strong fingerprint first", credentials.canUseBiometrics());
+        if (!biometric) assertTrue("Set a screen lock on the test emulator first", credentials.canKeepUntilRestart());
         File fixture = new File("/storage/emulated/0/Documents", "vault-unlock-method-" + UUID.randomUUID());
         assertTrue(fixture.mkdirs());
         char[] password = "test-only-saved-vault-password".toCharArray();
@@ -86,6 +100,11 @@ public final class LocalVaultFlowTest extends InstrumentationTestCase {
                     assertNotNull(record);
                     assertNotNull(record.getAlias());
                     assertEquals(biometric ? VaultUnlockMode.BIOMETRIC : VaultUnlockMode.UNTIL_RESTART, record.getMode());
+
+                    if (manage) {
+                        verifySettingsRestriction(activity, owner, credentials, root, solid, id, record, password);
+                        continue;
+                    }
 
                     if (biometric) {
                         // A saved envelope cannot be opened by invoking the cipher alone.
@@ -131,6 +150,127 @@ public final class LocalVaultFlowTest extends InstrumentationTestCase {
             Arrays.fill(password, '\0');
             removeFixture(fixture);
         }
+    }
+
+    private void verifySettingsRestriction(FileListActivity files, CryptomatorSessions owner,
+            VaultUnlockCredentials credentials, Path root, boolean solid, String id,
+            VaultUnlockCredentials.Record bootRecord, char[] password) throws Exception {
+        assertEquals(root.getFileName().toString(), bootRecord.getLabel());
+        VaultUnlockCredentials.Managed picked = new VaultUnlockCredentials.Managed(id, bootRecord);
+        // Cover both an immediately convertible grant and an already-disarmed grant.
+        if (solid) {
+            getInstrumentation().runOnMainSync(owner::lockAll);
+            awaitUnlockPanel(files);
+            assertNull(credentials.load(id).getAlias());
+        }
+        SettingsActivity settings = openManagement(id, true);
+        try {
+            if (!solid) waitingForBiometrics("RESTRICT", false);
+            VaultUnlockCredentials.Record restricted = awaitBiometricRecord(credentials, id);
+            if (solid) assertNull(restricted.getAlias());
+            else assertNotNull(restricted.getAlias());
+            assertFalse(keystoreHas(bootRecord.getAlias()));
+            try {
+                credentials.removeSaved(picked);
+                fail("Stale settings must not delete the replacement credential");
+            } catch (Exception expected) {
+                assertTrue(expected instanceof java.io.IOException);
+            }
+            try {
+                credentials.requireBiometrics(new VaultUnlockCredentials.Managed(id, restricted), null);
+                fail("Settings can only switch from a boot grant to biometrics");
+            } catch (IllegalArgumentException expected) { }
+        } finally {
+            getInstrumentation().runOnMainSync(settings::finish);
+            getInstrumentation().waitForIdleSync();
+        }
+        assertNull("Restricting an active vault locks it", owner.find(root));
+        View panel = awaitUnlockPanel(files);
+        if (solid) {
+            enterPassword(files, password);
+            waitingForBiometrics("ENROLL", true);
+        } else {
+            getInstrumentation().runOnMainSync(() -> assertTrue(findButton(panel,
+                    files.getString(R.string.vault_unlock_biometric_action)).performClick()));
+            waitingForBiometrics("REOPEN", false);
+        }
+        CryptomatorSessions.Entry reopened = awaitEntry(owner, root, null);
+        awaitPaneDirectory(files, CryptomatorFileSystemProvider.INSTANCE.mount(root, reopened), false);
+        String biometricAlias = credentials.load(id).getAlias();
+        assertNotNull(biometricAlias);
+
+        SettingsActivity deleting = openManagement(id, false);
+        try {
+            long deadline = SystemClock.elapsedRealtime() + 10_000;
+            while (credentials.load(id) != null && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(50);
+            assertNull(credentials.load(id));
+            assertFalse(keystoreHas(biometricAlias));
+        } finally {
+            getInstrumentation().runOnMainSync(deleting::finish);
+            getInstrumentation().waitForIdleSync();
+        }
+        assertNull("Deleting the saved key locks the vault", owner.find(root));
+        awaitUnlockPanel(files);
+    }
+
+    private SettingsActivity openManagement(String id, boolean restrict) throws Exception {
+        Context context = getInstrumentation().getTargetContext();
+        SettingsActivity activity = (SettingsActivity) getInstrumentation().startActivitySync(
+                new Intent(context, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        getInstrumentation().waitForIdleSync();
+        String key = "vault_unlock_management";
+        AtomicReference<SettingsPreferenceFragment> fragment = new AtomicReference<>();
+        getInstrumentation().runOnMainSync(() -> {
+            fragment.set(findFragment(activity.getSupportFragmentManager(), SettingsPreferenceFragment.class));
+            Preference preference = fragment.get().findPreference(key);
+            preference.performClick();
+        });
+        getInstrumentation().waitForIdleSync();
+        getInstrumentation().runOnMainSync(() -> {
+            VaultCredentialManagementDialog management = (VaultCredentialManagementDialog) fragment.get()
+                    .getChildFragmentManager().findFragmentByTag(key);
+            android.widget.ListView list = ((AlertDialog) management.getDialog()).getListView();
+            int position = 0;
+            while (position < list.getCount() && !list.getItemAtPosition(position).toString().contains(id.substring(0, 8))) {
+                ++position;
+            }
+            assertTrue("The selected vault is in Settings", position < list.getCount());
+            list.performItemClick(null, position, list.getAdapter().getItemId(position));
+            try {
+                java.lang.reflect.Field field = VaultCredentialManagementDialog.class.getDeclaredField("actions");
+                field.setAccessible(true);
+                AlertDialog actions = (AlertDialog) field.get(management);
+                Button change = actions.getButton(AlertDialog.BUTTON_NEUTRAL);
+                assertEquals(restrict ? View.VISIBLE : View.GONE, change.getVisibility());
+                assertTrue((restrict ? change : actions.getButton(AlertDialog.BUTTON_POSITIVE)).performClick());
+            } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+        });
+        return activity;
+    }
+
+    private static <T extends Fragment> T findFragment(FragmentManager manager, Class<T> type) {
+        for (Fragment candidate : manager.getFragments()) {
+            if (type.isInstance(candidate)) return type.cast(candidate);
+            T child = findFragment(candidate.getChildFragmentManager(), type);
+            if (child != null) return child;
+        }
+        return null;
+    }
+
+    private static VaultUnlockCredentials.Record awaitBiometricRecord(VaultUnlockCredentials credentials, String id) {
+        long deadline = SystemClock.elapsedRealtime() + 30_000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            VaultUnlockCredentials.Record record = credentials.load(id);
+            if (record != null && record.getMode() == VaultUnlockMode.BIOMETRIC) return record;
+            SystemClock.sleep(50);
+        }
+        throw new AssertionError("Settings did not switch the vault to biometrics");
+    }
+
+    private static boolean keystoreHas(String alias) throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        return store.containsAlias(alias);
     }
 
     private void chooseUnlockMethod(FileListActivity activity, boolean biometric) {

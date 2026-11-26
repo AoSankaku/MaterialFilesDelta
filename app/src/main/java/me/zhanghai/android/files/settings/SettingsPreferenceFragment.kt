@@ -7,7 +7,9 @@ package me.zhanghai.android.files.settings
 
 import android.os.Build
 import android.os.Bundle
+import androidx.preference.Preference
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.VaultCredentialManagementDialog
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper
 import me.zhanghai.android.files.theme.custom.ThemeColor
 import me.zhanghai.android.files.theme.night.NightMode
@@ -19,6 +21,17 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
     override fun onCreatePreferencesFix(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.settings)
+
+        findPreference<Preference>("vault_unlock_management")?.apply {
+            isVisible = Build.VERSION.SDK_INT >= 26
+            setOnPreferenceClickListener {
+                val manager = childFragmentManager
+                if (!manager.isStateSaved && manager.findFragmentByTag(key) == null) {
+                    VaultCredentialManagementDialog().show(manager, key)
+                }
+                true
+            }
+        }
 
         localePreference = preferenceScreen.findPreference(getString(R.string.pref_key_locale))!!
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {

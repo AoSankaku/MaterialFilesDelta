@@ -788,8 +788,9 @@ internal class CryptomatorFileSystem(
 
     private fun toAttributes(node: MountedVaultNode?, size: Long): CryptomatorFileAttributes {
         val cipherPath = node?.encryptedId ?: "root"
+        val lastModifiedTime = FileTime.fromMillis(node?.solid?.document?.lastModifiedMillis ?: 0)
         return CryptomatorFileAttributes(
-            FileTime.fromMillis(0), FileTime.fromMillis(0), FileTime.fromMillis(0),
+            lastModifiedTime, FileTime.fromMillis(0), FileTime.fromMillis(0),
             if (node == null || node.directory) BasicFileType.DIRECTORY else BasicFileType.REGULAR_FILE,
             size, CryptomatorFileKey(mountId, cipherPath)
         )

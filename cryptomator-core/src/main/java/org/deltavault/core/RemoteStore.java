@@ -31,7 +31,13 @@ public interface RemoteStore extends AutoCloseable {
     final class Entry {
         public final String path;
         public final boolean directory;
-        public Entry(String path, boolean directory) { this.path = path; this.directory = directory; }
+        public final Long lastModifiedMillis;
+        public Entry(String path, boolean directory) { this(path, directory, null); }
+        public Entry(String path, boolean directory, Long lastModifiedMillis) {
+            this.path = path;
+            this.directory = directory;
+            this.lastModifiedMillis = lastModifiedMillis;
+        }
     }
     Blob get(String path, int maxBytes) throws IOException;
     List<Entry> list(String path) throws IOException;

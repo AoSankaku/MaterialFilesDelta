@@ -316,7 +316,8 @@ class CryptomatorFileSystemTest {
 
     @Test
     fun solidExplorerListUsesOneEnumerationAndDoesNotReadFilePayloads() {
-        val documents = MemoryDocuments().view()
+        val modifiedMillis = 1_693_587_605_000L
+        val documents = MemoryDocuments(modifiedMillis).view()
         val backing = object : LocalStore.DocumentTree by documents {
             var enumerations = 0
             var openedReaders = 0
@@ -355,11 +356,15 @@ class CryptomatorFileSystemTest {
             val sizes = mutableListOf<Long>()
             CryptomatorFileSystemProvider.visitFileList(root) { _, attrs, isNestedVault ->
                 assertFalse(isNestedVault)
+                assertEquals(modifiedMillis, attrs.lastModifiedTime().toMillis())
                 sizes += attrs.size()
             }
             assertEquals((1L..12L).toList(), sizes.sorted())
             assertEquals(1, backing.enumerations)
             assertEquals(0, backing.openedReaders)
+            val item = root.resolve("item-1.txt")
+            assertEquals(modifiedMillis, item.readAttributes(BasicFileAttributes::class.java)
+                .lastModifiedTime().toMillis())
             backing.storageChanged = true
             assertThrows(LocalDocumentTree.IdentityChangedException::class.java) {
                 CryptomatorFileSystemProvider.visitFileList(root) { _, _, _ -> }
@@ -419,7 +424,8 @@ class CryptomatorFileSystemTest {
 
     @Test
     fun solidExplorerFolderInsideCryptomatorUsesScopedReadOnlyStorage() {
-        val fixture = Fixture()
+        val modifiedMillis = 1_693_587_605_000L
+        val fixture = Fixture(modifiedMillis)
         try {
             val root = fixture.mount()
             val secPath = root.resolve("sample.sec")
@@ -437,6 +443,7 @@ class CryptomatorFileSystemTest {
             try {
                 val entry = folder.list().single()
                 assertEquals("test.txt", entry.name)
+                assertEquals(modifiedMillis, entry.document.lastModifiedMillis)
                 assertEquals("testtesttest", folder.readFile(entry, 12).toString(Charsets.UTF_8))
                 val reader = folder.openReader(entry)
                 try {
@@ -1254,9 +1261,9 @@ class CryptomatorFileSystemTest {
         }
     }
 
-    private class Fixture {
+    private class Fixture(lastModifiedMillis: Long? = null) {
         val physicalRoot: Path = LinuxFileSystemProvider.getPath(URI.create("file:///vault-root"))
-        private val backing = MemoryDocuments()
+        private val backing = MemoryDocuments(lastModifiedMillis)
         private val store = LocalStore(backing.view())
         private val password = "mount integration test passphrase".toCharArray()
         private val session: VaultSession = VaultCreator.create(store, password)
@@ -1284,7 +1291,7 @@ class CryptomatorFileSystemTest {
         }
     }
 
-    private class MemoryDocuments {
+    private class MemoryDocuments(private val lastModifiedMillis: Long? = null) {
         private data class Item(
             val id: String,
             val parentId: String?,
@@ -1306,7 +1313,7 @@ class CryptomatorFileSystemTest {
                 val parent = item(id)
                 if (!parent.directory) throw IOException("Not a folder")
                 items.values.filter { it.parentId == id }.map {
-                    LocalStore.Document(it.id, it.name, it.directory, it.bytes.size.toLong())
+                    LocalStore.Document(it.id, it.name, it.directory, it.bytes.size.toLong(), lastModifiedMillis)
                 }
             }
 

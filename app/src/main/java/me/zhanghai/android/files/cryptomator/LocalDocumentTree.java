@@ -150,7 +150,7 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
                 return null;
             }
             Node child = register(parent, name, stat);
-            return new LocalStore.Document(child.id, name, child.directory, stat.getSt_size());
+            return child.document(stat);
         } finally { closeQuietly(parentFd); }
     }
 
@@ -409,8 +409,7 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
                 if (result.size() >= MAX_CHILDREN) throw new IOException("The local folder contains too many entries.");
                 me.zhanghai.android.files.provider.linux.syscall.StructStat stat = statAt(parentFd, name);
                 Node child = register(parent, name, stat);
-                result.add(new EnumeratedNode(child,
-                        new LocalStore.Document(child.id, name, child.directory, stat.getSt_size())));
+                result.add(new EnumeratedNode(child, child.document(stat)));
             }
             return result;
         } catch (SyscallException e) {
@@ -802,6 +801,11 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             this.device = device; this.inode = inode;
         }
         LocalStore.Document document() { return new LocalStore.Document(id, name, directory); }
+
+        LocalStore.Document document(me.zhanghai.android.files.provider.linux.syscall.StructStat stat) {
+            long lastModifiedMillis = stat.getSt_mtime() * 1000 + stat.getSt_mtim().getTv_nsec() / 1_000_000;
+            return new LocalStore.Document(id, name, directory, stat.getSt_size(), lastModifiedMillis);
+        }
     }
 
     private static final class Stat {

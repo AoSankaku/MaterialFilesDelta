@@ -37,7 +37,8 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     private static final int STREAM_BUFFER_BYTES = 64 * 1024;
     private static final String[] COLUMNS = {
             DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_FLAGS
+            DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_FLAGS,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
     };
     private final ContentResolver resolver;
     private final Uri tree;
@@ -375,7 +376,11 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         String name = cursor.getString(cursor.getColumnIndexOrThrow(COLUMNS[1]));
         String mime = cursor.getString(cursor.getColumnIndexOrThrow(COLUMNS[2]));
         if (id == null || name == null || mime == null) throw new IOException("フォルダーの応答が不正です。");
-        return new Record(new LocalStore.Document(id, name, DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)),
+        int modifiedColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+        Long lastModifiedMillis = modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)
+                ? cursor.getLong(modifiedColumn) : null;
+        return new Record(new LocalStore.Document(id, name, DocumentsContract.Document.MIME_TYPE_DIR.equals(mime),
+                        -1, lastModifiedMillis),
                 cursor.getInt(cursor.getColumnIndexOrThrow(COLUMNS[3])));
     }
     private static final class Record {

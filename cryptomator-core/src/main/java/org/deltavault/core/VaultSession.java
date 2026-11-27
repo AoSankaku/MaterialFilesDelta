@@ -129,12 +129,13 @@ public final class VaultSession implements AutoCloseable {
 		public final String path;
 		public final boolean directory;
 		public final String directoryId;
+		public final Long lastModifiedMillis;
 		private final String contentPath;
 		private final String parentDirectoryId;
 		private final String cipherName;
 		private final VaultSession owner;
 
-		private Node(VaultSession owner, String name, String path, boolean directory, String directoryId, String contentPath, String parentDirectoryId, String cipherName) {
+		private Node(VaultSession owner, String name, String path, boolean directory, String directoryId, String contentPath, String parentDirectoryId, String cipherName, Long lastModifiedMillis) {
 			this.owner = owner;
 			this.name = name;
 			this.path = path;
@@ -143,6 +144,7 @@ public final class VaultSession implements AutoCloseable {
 			this.contentPath = contentPath;
 			this.parentDirectoryId = parentDirectoryId;
 			this.cipherName = cipherName;
+			this.lastModifiedMillis = lastModifiedMillis;
 		}
 	}
 
@@ -487,7 +489,7 @@ public final class VaultSession implements AutoCloseable {
 			Arrays.fill(idBytes, (byte) 0);
 		}
 		return new Node(this, safeName, parentPath + "/" + entryName, true, newDirectoryId, null,
-				parentDirId, stripSuffix(encryptedFullName, ".c9r"));
+				parentDirId, stripSuffix(encryptedFullName, ".c9r"), null);
 	}
 
 	@Override
@@ -611,7 +613,8 @@ public final class VaultSession implements AutoCloseable {
 		String cipherBase = stripSuffix(entryName, ".c9r");
 		String clearName = decryptName(cipherBase, parentId);
 		if (!entry.directory) {
-			return new Node(this, clearName, entry.path, false, null, entry.path, parentId, cipherBase);
+			return new Node(this, clearName, entry.path, false, null, entry.path, parentId, cipherBase,
+					entry.lastModifiedMillis);
 		}
 		List<RemoteStore.Entry> children = listInternal(entry.path);
 		if (hasChild(children, "symlink.c9r")) {
@@ -622,7 +625,8 @@ public final class VaultSession implements AutoCloseable {
 			throw new IOException("Malformed Cryptomator directory entry: " + entryName);
 		}
 		String childId = readDirectoryId(marker.path);
-		return new Node(this, clearName, entry.path, true, childId, null, parentId, cipherBase);
+		return new Node(this, clearName, entry.path, true, childId, null, parentId, cipherBase,
+				entry.lastModifiedMillis);
 	}
 
 	private Node decodeShortenedEntry(String parentPath, String parentId, String entryName, RemoteStore.Entry entry) throws IOException {
@@ -656,13 +660,15 @@ public final class VaultSession implements AutoCloseable {
 				throw new IOException("Malformed directory marker");
 			}
 			String childId = readDirectoryId(dirMarker.path);
-			return new Node(this, clearName, entry.path, true, childId, null, parentId, cipherBase);
+			return new Node(this, clearName, entry.path, true, childId, null, parentId, cipherBase,
+					entry.lastModifiedMillis);
 		}
 		if (contents != null) {
 			if (contents.directory || children.size() != 2) {
 				throw new IOException("Malformed contents object");
 			}
-			return new Node(this, clearName, entry.path, false, null, contents.path, parentId, cipherBase);
+			return new Node(this, clearName, entry.path, false, null, contents.path, parentId, cipherBase,
+					contents.lastModifiedMillis);
 		}
 		throw new IOException("Unsupported or incomplete shortened Cryptomator entry: " + entryName);
 	}

@@ -46,6 +46,22 @@ class LocalDocumentTreeTest : InstrumentationTestCase() {
         }
     }
 
+    fun testChildrenAndExactLookupReportObservedModificationTimes() {
+        val file = File(fixture, "ciphertext").apply { writeBytes(byteArrayOf(1)) }
+        val directory = File(fixture, "directory")
+        assertTrue(directory.mkdir())
+        assertTrue(file.setLastModified(1_693_587_605_000L))
+        assertTrue(directory.setLastModified(1_707_888_000_000L))
+        LocalDocumentTree(fixture.absolutePath, false).useAuto { tree ->
+            val root = tree.rootId()
+            val children = tree.children(root).associateBy { it.name }
+            for (entry in listOf(file, directory)) {
+                assertEquals(entry.lastModified(), children.getValue(entry.name).lastModifiedMillis)
+                assertEquals(entry.lastModified(), tree.findChild(root, entry.name)?.lastModifiedMillis)
+            }
+        }
+    }
+
     fun testVaultCreateWriteSeekReopenAndFolderConversion() {
         val password = "local-tree-test-password-123".toCharArray()
         val expected = "ordinary local files work without a document picker".toByteArray(StandardCharsets.UTF_8)

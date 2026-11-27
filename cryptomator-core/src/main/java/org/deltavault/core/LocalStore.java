@@ -40,16 +40,23 @@ public final class LocalStore implements RemoteStore {
         public final boolean directory;
         /** File size observed during enumeration, or -1 if unavailable or a directory. */
         public final long size;
+        /** Backing entry's last modification time in milliseconds since the epoch, when available. */
+        public final Long lastModifiedMillis;
 
         public Document(String id, String name, boolean directory) {
             this(id, name, directory, -1);
         }
 
         public Document(String id, String name, boolean directory, long size) {
+            this(id, name, directory, size, null);
+        }
+
+        public Document(String id, String name, boolean directory, long size, Long lastModifiedMillis) {
             this.id = id;
             this.name = name;
             this.directory = directory;
             this.size = directory ? -1 : size;
+            this.lastModifiedMillis = lastModifiedMillis;
         }
     }
 
@@ -132,7 +139,8 @@ public final class LocalStore implements RemoteStore {
         List<Entry> entries = new ArrayList<>(documents.size());
         for (Document document : documents) {
             ensureOpen();
-            entries.add(new Entry(path.isEmpty() ? document.name : path + "/" + document.name, document.directory));
+            entries.add(new Entry(path.isEmpty() ? document.name : path + "/" + document.name,
+                    document.directory, document.lastModifiedMillis));
         }
         ensureOpen();
         return Collections.unmodifiableList(entries);

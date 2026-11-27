@@ -57,6 +57,10 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.view.GravityCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePaddingRelative
 import androidx.drawerlayout.widget.DrawerLayout
@@ -477,6 +481,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val activity = requireActivity() as AppCompatActivity
         activity.setTitle(R.string.file_list_title)
         activity.setSupportActionBar(binding.toolbar)
+        // Route predictive Back through the pane. Legacy Back may still go through AppCompat.
+        binding.toolbar.setBackInvokedCallbackEnabled(false)
         binding.paneSelector.setOnClickListener {
             (activity as FileListActivity).showPaneMenu(it)
         }
@@ -656,6 +662,19 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                 }
         )
+        addOnBackPressedCallback(
+            object : OnBackPressedCallback(false) {
+                override fun handleOnBackPressed() {
+                    if (this@FileListFragment::menuBinding.isInitialized) {
+                        menuBinding.searchItem.collapseActionView()
+                    }
+                }
+            }.also { callback ->
+                viewModel.searchViewExpandedLiveData.observe(viewLifecycleOwner) {
+                    callback.isEnabled = it
+                }
+            }
+        )
         addOnBackPressedCallback(overlayActionMode.onBackPressedCallback)
         addOnBackPressedCallback(SpeedDialViewOnBackPressedCallback(binding.speedDialView))
         binding.drawerLayout?.let {
@@ -798,6 +817,27 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun setUpSearchView() {
         val searchView = menuBinding.searchItem.actionView as FixQueryChangeSearchView
+        val ime = WindowInsetsCompat.Type.ime()
+        var imeHideAnimation: WindowInsetsAnimationCompat? = null
+        ViewCompat.setWindowInsetsAnimationCallback(
+            searchView, object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                    if (animation.typeMask and ime != 0 &&
+                        ViewCompat.getRootWindowInsets(searchView)?.isVisible(ime) == true
+                    ) {
+                        imeHideAnimation = animation
+                    }
+                }
+
+                override fun onProgress(
+                    insets: WindowInsetsCompat, runningAnimations: List<WindowInsetsAnimationCompat>
+                ) = insets
+
+                override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                    if (imeHideAnimation === animation) imeHideAnimation = null
+                }
+            }
+        )
         // MenuItem.OnActionExpandListener.onMenuItemActionExpand() is called before SearchView
         // resets the query.
         searchView.setOnSearchClickListener {
@@ -810,6 +850,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             override fun onMenuItemActionExpand(item: MenuItem): Boolean = true
 
             override fun onMenuItemActionCollapse(item: MenuItem): Boolean {
+                // Legacy Back can reach AppCompat after Android has already started hiding the IME.
+                if (!isLeavingSearch && (imeHideAnimation != null ||
+                        ViewCompat.getRootWindowInsets(searchView)?.isVisible(ime) == true)
+                ) {
+                    WindowCompat.getInsetsController(requireActivity().window, searchView).hide(ime)
+                    return false
+                }
                 viewModel.isSearchViewExpanded = false
                 viewModel.stopSearching()
                 return true
@@ -836,9 +883,16 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
+    private var isLeavingSearch = false
+
     private fun collapseSearchView() {
         if (this::menuBinding.isInitialized && menuBinding.searchItem.isActionViewExpanded) {
-            menuBinding.searchItem.collapseActionView()
+            isLeavingSearch = true
+            try {
+                menuBinding.searchItem.collapseActionView()
+            } finally {
+                isLeavingSearch = false
+            }
         }
     }
 

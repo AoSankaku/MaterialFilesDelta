@@ -105,7 +105,7 @@ private class CryptomatorDirectoryTree(
                 ensureOpenLocked()
                 val childId = idsByCipherPath.getOrPut(node.path) { UUID.randomUUID().toString() }
                 nodesById[childId] = node
-                LocalStore.Document(childId, node.name, node.directory)
+                LocalStore.Document(childId, node.name, node.directory, -1, node.lastModifiedMillis)
             }
         }
     }
@@ -397,7 +397,10 @@ internal class SolidExplorerVaultStore(
         val directory = resolve(path, allowRoot = true)
         if (!directory.isDirectory) throw IOException("The requested parent is not a folder")
         val entries = indexedChildren(directory).values.map { child ->
-            RemoteStore.Entry(if (path.isEmpty()) child.name else "$path/${child.name}", child.isDirectory)
+            RemoteStore.Entry(
+                if (path.isEmpty()) child.name else "$path/${child.name}", child.isDirectory,
+                child.document.lastModifiedMillis
+            )
         }
         ensureOpen()
         return entries

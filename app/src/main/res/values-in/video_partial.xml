@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">Perlu lebih banyak data video</string>
+    <string name="video_partial_index_missing">Indeks MP4 (moov) tidak ada atau belum lengkap. Jika video ini sedang diunduh, coba lagi setelah lebih banyak data terunduh.</string>
+    <string name="video_partial_data_needed">Perlu lebih banyak data dari file MP4 ini untuk melanjutkan pemutaran. Coba lagi setelah unduhan berlanjut.</string>
+</resources>

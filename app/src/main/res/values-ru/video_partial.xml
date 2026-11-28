@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">Требуется больше видеоданных</string>
+    <string name="video_partial_index_missing">Индекс MP4 (moov) отсутствует или неполон. Если видео ещё скачивается, повторите попытку, когда загрузится больше данных.</string>
+    <string name="video_partial_data_needed">Чтобы продолжить воспроизведение, нужно скачать больше данных из этого файла MP4. Повторите попытку, когда загрузка продвинется.</string>
+</resources>

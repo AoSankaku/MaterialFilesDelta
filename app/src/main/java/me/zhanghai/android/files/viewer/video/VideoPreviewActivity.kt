@@ -58,6 +58,7 @@ class VideoPreviewActivity : AppActivity() {
         val playbackSnapshot = savedInstanceState?.let(::readPlaybackSnapshot)
             ?: VideoPlaybackSnapshot.DEFAULT
         playerView = VideoPlaybackView(this, brightnessSession = brightnessSession).also { view ->
+            view.onDownloadFinalized = { intent.extraPath = it }
             setContentView(view)
             view.open(path, mimeType, playbackSnapshot)
         }

@@ -73,6 +73,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.leinardi.android.speeddial.SpeedDialView
+import java.io.IOException
 import java8.nio.file.Files
 import java8.nio.file.Path
 import java8.nio.file.Paths
@@ -122,6 +123,7 @@ import me.zhanghai.android.files.databinding.FileListFragmentIncludeBinding
 import me.zhanghai.android.files.databinding.FileListFragmentSpeedDialIncludeBinding
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.MimeType
+import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.file.asMimeTypeOrNull
 import me.zhanghai.android.files.file.extension
 import me.zhanghai.android.files.file.fileProviderUri
@@ -161,6 +163,7 @@ import me.zhanghai.android.files.ui.ScrollingViewOnApplyWindowInsetsListener
 import me.zhanghai.android.files.ui.SpeedDialViewOnBackPressedCallback
 import me.zhanghai.android.files.ui.ThemedFastScroller
 import me.zhanghai.android.files.ui.ToolbarActionMode
+import me.zhanghai.android.files.viewer.video.PartialMp4Probe
 import me.zhanghai.android.files.viewer.video.VideoPreviewActivity
 import me.zhanghai.android.files.viewer.video.shouldOpenAudioPreview
 import me.zhanghai.android.files.ui.classifyFilePaneGesture
@@ -250,6 +253,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private val viewModel by viewModels { { FileListViewModel() } }
     private var archiveDownloadFailureJob: Job? = null
+    private var pendingPartialMp4Open: Job? = null
 
     private val exitOnBackPressedCallback = DoubleBackToExitOnBackPressedCallback(
         showWarning = { showToast(R.string.file_list_press_back_again_to_exit) },
@@ -794,6 +798,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!viewModel.isStorageAccessRequested) ensureNotificationPermission()
     }
 
+    override fun onPause() {
+        cancelPendingPartialMp4Open()
+        super.onPause()
+    }
+
     override fun onStop() {
         vaultExitPrompt.dismiss()
         archiveDownloadFailureJob?.cancel()
@@ -1107,6 +1116,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun onCurrentPathChanged(path: Path) {
         val pathChanged = lastVaultPanePath != path
         val recentFilesChanged = lastPaneShowingRecentFiles != isShowingRecentFiles
+        if (pathChanged || recentFilesChanged) cancelPendingPartialMp4Open()
         if (viewModel.vaultLockNotice?.first != path) viewModel.vaultLockNotice = null
         if (requestedInitialVaultUnlock != path) requestedInitialVaultUnlock = null
         if (requestedVaultReopen?.root != path) requestedVaultReopen = null
@@ -2453,6 +2463,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun openFile(file: FileItem) {
+        cancelPendingPartialMp4Open()
         if (file.isCryptomatorVault) {
             if (viewModel.pickOptions == null) {
                 if (Build.VERSION.SDK_INT < 26) showToast(R.string.cryptomator_requires_android_8)
@@ -2550,6 +2561,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun openFileWith(file: FileItem) {
+        cancelPendingPartialMp4Open()
         if (file.isCryptomatorVault) {
             openFile(file)
             return
@@ -2558,6 +2570,49 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun openFileWithIntent(file: FileItem, withChooser: Boolean) {
+        if (withChooser || !file.attributes.isRegularFile ||
+            !PartialMp4Probe.isDownloadName(file.name)) {
+            launchFileIntent(file, withChooser)
+            return
+        }
+
+        val path = file.path
+        val origin = currentPath
+        pendingPartialMp4Open = viewLifecycleOwner.lifecycleScope.launch {
+            val isMp4 = runInterruptible(Dispatchers.IO) {
+                try {
+                    if (path.isCryptomatorContentPath && !path.isCryptomatorPath) {
+                        return@runInterruptible false
+                    }
+                    !path.isRawVaultCiphertextPath && Files.isRegularFile(path) &&
+                        PartialMp4Probe.inspect(path) != null
+                } catch (_: IOException) {
+                    false
+                } catch (_: SecurityException) {
+                    false
+                } catch (_: UnsupportedOperationException) {
+                    false
+                }
+            }
+            if (!isResumed || !isFileListInitialized || currentPath != origin ||
+                viewModel.pickOptions != null || parentFragmentManager.isStateSaved) {
+                return@launch
+            }
+            if (isMp4) {
+                val video = "video/mp4".asMimeType()
+                startActivitySafe(VideoPreviewActivity.createIntent(requireContext(), path, video))
+            } else {
+                launchFileIntent(file, withChooser = false)
+            }
+        }
+    }
+
+    private fun cancelPendingPartialMp4Open() {
+        pendingPartialMp4Open?.cancel()
+        pendingPartialMp4Open = null
+    }
+
+    private fun launchFileIntent(file: FileItem, withChooser: Boolean) {
         val path = file.path
         val mimeType = file.mimeType
         if (path.isCryptomatorContentPath && !path.isCryptomatorPath) {

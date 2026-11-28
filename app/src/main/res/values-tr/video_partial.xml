@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">Daha fazla video verisi gerekiyor</string>
+    <string name="video_partial_index_missing">MP4 dizini (moov) eksik veya tamamlanmamış. Video indiriliyorsa daha fazla veri indikten sonra tekrar deneyin.</string>
+    <string name="video_partial_data_needed">Oynatmayı sürdürmek için bu MP4 dosyasından daha fazla veri gerekiyor. İndirme ilerledikten sonra tekrar deneyin.</string>
+</resources>

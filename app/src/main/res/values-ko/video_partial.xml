@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">동영상 데이터가 더 필요합니다</string>
+    <string name="video_partial_index_missing">MP4 인덱스(moov)가 없거나 불완전합니다. 동영상이 다운로드 중이라면 데이터가 더 다운로드된 후 다시 시도하세요.</string>
+    <string name="video_partial_data_needed">재생을 계속하려면 이 MP4 파일의 데이터가 더 필요합니다. 다운로드가 더 진행되면 다시 시도하세요.</string>
+</resources>

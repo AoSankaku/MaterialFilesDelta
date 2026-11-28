@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">続きの動画データが必要です</string>
+    <string name="video_partial_index_missing">再生に必要な MP4 の索引（moov）がないか、途中までしかありません。ダウンロード中の場合は、データが増えてから再試行してください。</string>
+    <string name="video_partial_data_needed">この MP4 の再生を続けるには、追加のデータが必要です。ダウンロードが進んでから再試行してください。</string>
+</resources>

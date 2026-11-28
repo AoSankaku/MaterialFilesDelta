@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">需要更多视频数据</string>
+    <string name="video_partial_index_missing">MP4 索引（moov）缺失或不完整。如果视频正在下载，请在下载更多数据后重试。</string>
+    <string name="video_partial_data_needed">需要此 MP4 文件的更多数据才能继续播放。请在下载更多数据后重试。</string>
+</resources>

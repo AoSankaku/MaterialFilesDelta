@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">Sunt necesare mai multe date video</string>
+    <string name="video_partial_index_missing">Indexul MP4 (moov) lipsește sau este incomplet. Dacă videoclipul se descarcă, încercați din nou după ce se descarcă mai multe date.</string>
+    <string name="video_partial_data_needed">Sunt necesare mai multe date din acest fișier MP4 pentru a continua redarea. Încercați din nou când descărcarea a avansat.</string>
+</resources>

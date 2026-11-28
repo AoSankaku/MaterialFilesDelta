@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">São necessários mais dados de vídeo</string>
+    <string name="video_partial_index_missing">O índice MP4 (moov) está em falta ou incompleto. Se a transferência do vídeo estiver em curso, volte a tentar depois de receber mais dados.</string>
+    <string name="video_partial_data_needed">São necessários mais dados deste ficheiro MP4 para continuar a reprodução. Volte a tentar quando a transferência tiver avançado.</string>
+</resources>

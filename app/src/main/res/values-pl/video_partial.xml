@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">Potrzeba więcej danych wideo</string>
+    <string name="video_partial_index_missing">Indeks MP4 (moov) jest niedostępny lub niekompletny. Jeśli film jest pobierany, spróbuj ponownie, gdy pobierze się więcej danych.</string>
+    <string name="video_partial_data_needed">Aby kontynuować odtwarzanie, potrzeba więcej danych z tego pliku MP4. Spróbuj ponownie, gdy pobieranie będzie bardziej zaawansowane.</string>
+</resources>

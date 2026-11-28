@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">Cần thêm dữ liệu video</string>
+    <string name="video_partial_index_missing">Chỉ mục MP4 (moov) bị thiếu hoặc chưa đầy đủ. Nếu video đang được tải xuống, hãy thử lại sau khi tải thêm dữ liệu.</string>
+    <string name="video_partial_data_needed">Cần thêm dữ liệu từ tệp MP4 này để tiếp tục phát. Hãy thử lại khi đã tải thêm dữ liệu.</string>
+</resources>

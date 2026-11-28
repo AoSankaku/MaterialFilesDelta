@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">वीडियो का और डेटा चाहिए</string>
+    <string name="video_partial_index_missing">MP4 का इंडेक्स (moov) मौजूद नहीं है या अधूरा है। अगर वीडियो डाउनलोड हो रहा है, तो और डेटा डाउनलोड होने के बाद फिर कोशिश करें।</string>
+    <string name="video_partial_data_needed">वीडियो चलाते रहने के लिए इस MP4 फ़ाइल का और डेटा चाहिए। डाउनलोड आगे बढ़ने के बाद फिर कोशिश करें।</string>
+</resources>

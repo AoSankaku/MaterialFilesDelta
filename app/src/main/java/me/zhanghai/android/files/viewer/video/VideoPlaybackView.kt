@@ -40,7 +40,12 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import dev.chrisbanes.insetter.applySystemWindowInsetsToPadding
+import java8.nio.file.Files
+import java8.nio.file.LinkOption
+import java8.nio.file.NoSuchFileException
 import java8.nio.file.Path
+import java8.nio.file.attribute.BasicFileAttributes
+import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.math.abs
 import java.util.concurrent.atomic.AtomicReference
@@ -49,6 +54,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -59,6 +65,7 @@ import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.guessFromPath
 import me.zhanghai.android.files.file.isAudio
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.ui.ErrorContext
 import me.zhanghai.android.files.ui.ErrorView
 import me.zhanghai.android.files.settings.Settings
@@ -133,6 +140,13 @@ class VideoPlaybackView @JvmOverloads constructor(
     private var sourceDescriptor: ParcelFileDescriptor? = null
     private var vaultSource: SecureVideoSource? = null
     private var sourceOpenJob: kotlinx.coroutines.Job? = null
+    private var partialGrowthJob: kotlinx.coroutines.Job? = null
+    private var partialMp4: PartialMp4Info? = null
+    private var partialFileKey: Any? = null
+    private var avformatSize: Long? = null
+    private var waitingForPartialMp4 = false
+    private var lastPlaybackPositionMs = 0L
+    private var playedPartialThroughMs = 0L
     private var playbackGeneration = 0
     private var hasPrepared = false
     private var userWantsPlayback = true
@@ -187,6 +201,8 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     /** Observes playback failures while the view keeps its own error details visible. */
     var onPlaybackError: ((Throwable?) -> Unit)? = null
+
+    internal var onDownloadFinalized: ((Path) -> Unit)? = null
 
     /** Reports control visibility only while this page is the foreground page. */
     var onControlsVisibilityChanged: ((Boolean) -> Unit)? = null
@@ -456,6 +472,10 @@ class VideoPlaybackView @JvmOverloads constructor(
         releasePlayback()
         boundPath = path
         this.mimeType = mimeType
+        partialMp4 = null
+        partialFileKey = null
+        avformatSize = null
+        waitingForPartialMp4 = false
         isAudioMode = mimeType.isAudio
         rotateButton.visibility = if (isAudioMode) View.GONE else View.VISIBLE
         videoLayout.visibility = if (isAudioMode) View.GONE else View.VISIBLE
@@ -471,6 +491,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         cachedVideoHeight = null
         videoIsLandscape = null
         cachedVideoSizeBytes = null
+        playedPartialThroughMs = savedPositionMs
         updateSpeedControls()
         updateWindowSecureFlag()
         playbackErrorView.clear()
@@ -496,6 +517,10 @@ class VideoPlaybackView @JvmOverloads constructor(
             if (!isAudioMode) {
                 startAutomaticOrientation()
                 brightnessSession.activate(this, activity?.window)
+            }
+            if (waitingForPartialMp4) {
+                watchPartialMp4Growth()
+                return
             }
             gestureSurface.isEnabled = true
             val controlsWereVisible = areControlsVisible
@@ -525,6 +550,10 @@ class VideoPlaybackView @JvmOverloads constructor(
         releasePlayback(preservePosition = false)
         boundPath = null
         mimeType = null
+        partialMp4 = null
+        partialFileKey = null
+        avformatSize = null
+        waitingForPartialMp4 = false
         isAudioMode = false
         audioIdentity.visibility = View.GONE
         playbackState.resetForNewSource()
@@ -533,10 +562,12 @@ class VideoPlaybackView @JvmOverloads constructor(
         cachedVideoHeight = null
         videoIsLandscape = null
         cachedVideoSizeBytes = null
+        playedPartialThroughMs = 0
         playbackErrorView.clear()
         updateSpeedControls()
         setControlsVisible(false)
         onPlaybackError = null
+        onDownloadFinalized = null
         onPreviousVideo = null
         onNextVideo = null
         brightnessSession.deactivate(this)
@@ -564,32 +595,79 @@ class VideoPlaybackView @JvmOverloads constructor(
         )
     }
 
-    private fun startPlayback() {
+    private fun startPlayback(tryAvformat: Boolean = false) {
         val path = boundPath ?: return
         if (!active || mediaPlayer != null || sourceOpenJob?.isActive == true) return
+        val inspectMp4 = mimeType?.value == "video/mp4" &&
+            (path.isLinuxPath || PartialMp4Probe.isDownloadName(path.fileName?.toString().orEmpty()))
+        val previousPartial = partialMp4
+        val previousKey = partialFileKey
+        waitingForPartialMp4 = false
+        partialGrowthJob?.cancel()
+        partialGrowthJob = null
+        lastPlaybackPositionMs = savedPositionMs
         resetErrorForPlaybackAttempt()
         val generation = playbackGeneration
         val result = AtomicReference<PlaybackSource?>()
         sourceOpenJob = openingScope.launch {
             try {
                 val opened = withContext(Dispatchers.IO) {
-                    runInterruptible { openSource(path).also(result::set) }
+                    runInterruptible {
+                        val observed = previousKey?.let { resolveDownload(path, it) }
+                        val actualPath = observed?.path ?: path
+                        val info = if (inspectMp4) inspectPartialMp4(actualPath) else null
+                        val fileKey = if (info != null && path.isLinuxPath) {
+                            observed?.key ?: try { readDownloadFile(actualPath).key } catch (_: IOException) { null }
+                        } else null
+                        val source = if (info != null && (!info.hasMoov || !info.hasMediaData)) {
+                            null
+                        } else {
+                            openSource(actualPath).also(result::set)
+                        }
+                        OpenedPlayback(actualPath, source, info, fileKey, observed?.size)
+                    }
                 }
                 if (!active || generation != playbackGeneration || boundPath != path) {
-                    opened.close()
+                    opened.source?.close()
                     result.set(null)
                     return@launch
                 }
                 result.set(null)
                 sourceOpenJob = null
-                startNativePlayback(opened, generation)
+                if (opened.path != path) {
+                    boundPath = opened.path
+                    onDownloadFinalized?.invoke(opened.path)
+                }
+                if (previousPartial != null && opened.observedSize?.let { it < previousPartial.size } == true) {
+                    playbackState.resetForNewSource()
+                    savedPositionMs = 0
+                    lastPlaybackPositionMs = 0
+                    playedPartialThroughMs = 0
+                }
+                val info = opened.partial
+                partialMp4 = info
+                partialFileKey = opened.fileKey
+                cachedVideoSizeBytes = info?.size
+                val source = opened.source
+                if (source == null) {
+                    waitForPartialMp4(checkNotNull(info).waitingMessage)
+                } else {
+                    val avformat = info != null && info.supportsAvformatRetry &&
+                        (tryAvformat || avformatSize == info.size)
+                    if (avformat) avformatSize = info?.size
+                    startNativePlayback(source, generation, avformat)
+                }
             } catch (e: CancellationException) {
                 result.getAndSet(null)?.close()
             } catch (e: Exception) {
                 result.getAndSet(null)?.close()
                 if (generation == playbackGeneration && active) {
-                    e.printStackTrace()
-                    showPlaybackError(e)
+                    if (previousPartial != null && (e is NoSuchFileException || e is FileNotFoundException)) {
+                        waitForPartialMp4(previousPartial.waitingMessage)
+                    } else {
+                        e.printStackTrace()
+                        showPlaybackError(e)
+                    }
                 }
             } catch (e: LinkageError) {
                 result.getAndSet(null)?.close()
@@ -599,6 +677,98 @@ class VideoPlaybackView @JvmOverloads constructor(
                 }
             }
         }
+    }
+
+    private fun inspectPartialMp4(path: Path): PartialMp4Info? = try {
+        val downloadName = PartialMp4Probe.isDownloadName(path.fileName?.toString().orEmpty())
+        PartialMp4Probe.inspect(path)?.takeIf {
+            !it.hasMoov || !it.hasMediaData || it.isTruncated ||
+                (downloadName && it.isFragmented && !it.hasFinalFragmentIndex)
+        }
+    } catch (error: IOException) {
+        if (Thread.currentThread().isInterrupted) throw error
+        null
+    }
+
+    private val PartialMp4Info.supportsAvformatRetry: Boolean
+        get() = hasMoov && hasMediaData && isTruncated && !isFragmented
+
+    private val PartialMp4Info.waitingMessage: Int
+        get() = if (hasMoov) R.string.video_partial_data_needed else R.string.video_partial_index_missing
+
+    private fun onPartialMp4Stopped(info: PartialMp4Info) {
+        if (info.supportsAvformatRetry && avformatSize != info.size) {
+            // Reopen the same prefix at the last playback time using LibVLC's alternative demuxer.
+            preservePartialPosition()
+            startPlayback(tryAvformat = true)
+        } else {
+            waitForPartialMp4(info.waitingMessage)
+        }
+    }
+
+    private fun waitForPartialMp4(message: Int) {
+        preservePartialPosition()
+        waitingForPartialMp4 = true
+        gestureSurface.isEnabled = false
+        setControlsVisible(false)
+        playbackErrorView.showMessage(R.string.video_partial_waiting, message)
+        playbackErrorView.setAction(context.getText(R.string.retry)) { startPlayback() }
+        watchPartialMp4Growth()
+    }
+
+    private fun preservePartialPosition() {
+        val resumeAt = playbackState.pendingSeekPositionMs ?: lastPlaybackPositionMs
+        releasePlayback(preservePosition = false)
+        savedPositionMs = resumeAt
+        playbackState.prepareSeek(resumeAt)
+    }
+
+    private fun watchPartialMp4Growth() {
+        val path = boundPath ?: return
+        val previousSize = partialMp4?.size ?: return
+        val expectedKey = partialFileKey
+        if (!active || !waitingForPartialMp4 || !path.isLinuxPath || partialGrowthJob?.isActive == true) {
+            return
+        }
+        partialGrowthJob = openingScope.launch {
+            while (true) {
+                delay(PARTIAL_MP4_RECHECK_MS)
+                val observed = withContext(Dispatchers.IO) {
+                    runInterruptible {
+                        try { resolveDownload(path, expectedKey) } catch (_: IOException) { null }
+                    }
+                }
+                if (!active || !waitingForPartialMp4 || boundPath != path) return@launch
+                if (observed != null && (observed.size > previousSize || observed.path != path)) {
+                    partialGrowthJob = null
+                    startPlayback()
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private fun resolveDownload(path: Path, expectedKey: Any?): DownloadFile {
+        val file = try {
+            readDownloadFile(path)
+        } catch (error: NoSuchFileException) {
+            val name = path.fileName?.toString() ?: throw error
+            val completedName = name.substringBeforeLast('.')
+            if (expectedKey == null || !PartialMp4Probe.isDownloadName(name) ||
+                !completedName.endsWith(".mp4", ignoreCase = true)
+            ) throw error
+            readDownloadFile(path.resolveSibling(completedName))
+        }
+        if (expectedKey != null && file.key != expectedKey) {
+            throw NoSuchFileException(path.toString())
+        }
+        return file
+    }
+
+    private fun readDownloadFile(path: Path): DownloadFile {
+        val attributes = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        if (!attributes.isRegularFile) throw NoSuchFileException(path.toString())
+        return DownloadFile(path, attributes.size(), attributes.fileKey())
     }
 
     private fun openSource(path: Path): PlaybackSource {
@@ -611,7 +781,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         return PlaybackSource(descriptor, null)
     }
 
-    private fun startNativePlayback(source: PlaybackSource, generation: Int) {
+    private fun startNativePlayback(source: PlaybackSource, generation: Int, avformat: Boolean) {
         try {
             val vlc = LibVLC(context, arrayListOf("--no-video-title-show"))
             libVlc = vlc
@@ -638,6 +808,11 @@ class VideoPlaybackView @JvmOverloads constructor(
                             showControls()
                         }
                         MediaPlayer.Event.EndReached -> {
+                            val partial = partialMp4
+                            if (partial != null) {
+                                onPartialMp4Stopped(partial)
+                                return@post
+                            }
                             playbackState.markCompleted(player.length)
                             savedPositionMs = playbackState.durationMs
                             userWantsPlayback = false
@@ -646,11 +821,23 @@ class VideoPlaybackView @JvmOverloads constructor(
                             renderProgress(playbackState.durationMs, playbackState.durationMs)
                             showControls()
                         }
+                        MediaPlayer.Event.TimeChanged -> {
+                            if (partialMp4 != null && hasPrepared &&
+                                playbackState.pendingSeekPositionMs == null && event.timeChanged >= 0
+                            ) {
+                                recordPartialProgress(event.timeChanged)
+                            }
+                        }
                         MediaPlayer.Event.SeekableChanged -> applyPendingSeek(player)
                         MediaPlayer.Event.Vout, MediaPlayer.Event.ESSelected -> cachePlaybackInfo(player)
                         MediaPlayer.Event.EncounteredError -> {
-                            showPlaybackError()
-                            releasePlayback(preservePosition = true)
+                            val partial = partialMp4
+                            if (partial != null) {
+                                onPartialMp4Stopped(partial)
+                            } else {
+                                showPlaybackError()
+                                releasePlayback(preservePosition = true)
+                            }
                         }
                     }
                 }
@@ -661,6 +848,7 @@ class VideoPlaybackView @JvmOverloads constructor(
             cacheVideoSize()
             vaultSource = source.vaultSource
             val media = Media(vlc, source.descriptor.fileDescriptor)
+            if (avformat) media.addOption(":demux=avformat")
             player.media = media
             media.release()
             applyPlaybackRate(player)
@@ -715,7 +903,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     private fun seekTo(requestedPositionMs: Long): Boolean {
         val length = playbackState.duration(mediaPlayer?.length ?: 0)
         if (!hasPrepared || length <= 0) return false
-        val target = playbackState.clampPosition(requestedPositionMs)
+        val target = clampSeekPosition(requestedPositionMs)
         if (playbackState.isCompleted) {
             restartPlaybackAt(target)
             return true
@@ -723,6 +911,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         val player = mediaPlayer ?: return false
         player.time = target
         savedPositionMs = target
+        lastPlaybackPositionMs = target
         renderProgress(target, length)
         return true
     }
@@ -744,6 +933,8 @@ class VideoPlaybackView @JvmOverloads constructor(
         playbackGeneration++
         sourceOpenJob?.cancel()
         sourceOpenJob = null
+        partialGrowthJob?.cancel()
+        partialGrowthJob = null
         main.removeCallbacks(updateProgress)
         main.removeCallbacks(hideControls)
         removeCallbacks(applyTransform)
@@ -924,8 +1115,21 @@ class VideoPlaybackView @JvmOverloads constructor(
         if (!hasPrepared) return
         val length = playbackState.duration(player.length)
         val position = if (playbackState.isCompleted) length else player.time.coerceAtLeast(0)
+        if (partialMp4 != null && playbackState.pendingSeekPositionMs == null && position > 0) {
+            recordPartialProgress(position)
+        }
         renderProgress(position, length)
     }
+
+    private fun recordPartialProgress(positionMs: Long) {
+        lastPlaybackPositionMs = maxOf(lastPlaybackPositionMs, positionMs)
+        playedPartialThroughMs = maxOf(playedPartialThroughMs, positionMs)
+    }
+
+    private fun clampSeekPosition(requestedMs: Long): Long =
+        playbackState.clampPosition(requestedMs).let {
+            if (partialMp4 != null) it.coerceAtMost(playedPartialThroughMs) else it
+        }
 
     private fun renderProgress(positionMs: Long, lengthMs: Long) {
         val length = lengthMs.coerceAtLeast(0)
@@ -940,7 +1144,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     private fun showTimeForProgress(progress: Int) {
         val length = playbackState.duration(mediaPlayer?.length ?: 0)
         if (length > 0) {
-            elapsedTimeLabel.text = formatTime(length * progress / SEEK_MAX)
+            elapsedTimeLabel.text = formatTime(clampSeekPosition(length * progress / SEEK_MAX))
             durationLabel.text = formatTime(length)
         }
     }
@@ -1449,6 +1653,16 @@ class VideoPlaybackView @JvmOverloads constructor(
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
+    private data class OpenedPlayback(
+        val path: Path,
+        val source: PlaybackSource?,
+        val partial: PartialMp4Info?,
+        val fileKey: Any?,
+        val observedSize: Long?
+    )
+
+    private data class DownloadFile(val path: Path, val size: Long, val key: Any?)
+
     private data class PlaybackSource(
         val descriptor: ParcelFileDescriptor,
         val vaultSource: SecureVideoSource?
@@ -1462,6 +1676,7 @@ class VideoPlaybackView @JvmOverloads constructor(
     private companion object {
         const val SEEK_MAX = 1000
         const val PROGRESS_INTERVAL_MS = 500L
+        const val PARTIAL_MP4_RECHECK_MS = 2_000L
         const val MIN_ZOOM = 1f
         const val MAX_ZOOM = 5f
         const val DOUBLE_TAP_SEEK_MS = 10_000L

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_partial_waiting">هناك حاجة إلى مزيد من بيانات الفيديو</string>
+    <string name="video_partial_index_missing">فهرس MP4 ‏(moov) مفقود أو غير مكتمل. إذا كان تنزيل الفيديو جارياً، حاول مجدداً بعد تنزيل مزيد من البيانات.</string>
+    <string name="video_partial_data_needed">تلزم بيانات إضافية من ملف MP4 هذا لمواصلة التشغيل. أعد المحاولة عندما يتقدّم التنزيل.</string>
+</resources>

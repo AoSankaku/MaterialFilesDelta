@@ -7,6 +7,7 @@ import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.TextView
+import androidx.annotation.StringRes
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.button.MaterialButton
 import me.zhanghai.android.files.R
@@ -37,13 +38,18 @@ class ErrorView @JvmOverloads constructor(
     }
 
     fun showError(throwable: Throwable?, operation: ErrorContext = ErrorContext.FILE_OPERATION) {
-        clearAction()
         val description = ErrorMessages.describe(throwable, operation)
-        titleView.setText(description.titleRes)
-        messageView.setText(description.messageRes)
+        showMessage(description.titleRes, description.messageRes)
         val details = throwable?.let { ErrorMessages.details(it) }
             ?: context.getString(R.string.error_details_unavailable)
         detailsView.showDetails(details)
+    }
+
+    fun showMessage(@StringRes title: Int, @StringRes message: Int) {
+        clearAction()
+        titleView.setText(title)
+        messageView.setText(message)
+        detailsView.clear()
         scrollTo(0, 0)
         visibility = View.VISIBLE
         bringToFront()

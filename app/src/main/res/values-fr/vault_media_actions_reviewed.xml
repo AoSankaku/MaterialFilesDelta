@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Méthodes enregistrées de déverrouillage des coffres</string>
+    <string name="vault_manage_summary">Exiger l’authentification biométrique ou supprimer une méthode de déverrouillage enregistrée</string>
+    <string name="vault_unlock_biometric_action">Déverrouiller par biométrie</string>
+    <string name="vault_unlock_until_restart">Garder déverrouillé jusqu’au redémarrage</string>
+    <string name="solid_explorer_unlock_title">Déverrouiller le dossier Solid Explorer</string>
+    <string name="solid_explorer_password">Mot de passe</string>
+    <string name="solid_explorer_unlock_error">Impossible de déverrouiller ce dossier. Vérifiez le mot de passe et assurez-vous que le dossier chiffré est complet.</string>
+    <string name="cryptomator_unlock_action">Déverrouiller</string>
+    <string name="video_controls_rotate">Faire pivoter l’écran</string>
+    <string name="video_controls_brightness">Luminosité %1$d%%</string>
+</resources>

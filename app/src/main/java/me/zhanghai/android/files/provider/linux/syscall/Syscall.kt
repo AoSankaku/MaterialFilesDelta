@@ -203,6 +203,9 @@ object Syscall {
     external fun fstatat(dirFd: FileDescriptor, name: ByteString, flags: Int): StructStat
 
     @Throws(SyscallException::class)
+    external fun setLastModifiedMillis(fd: FileDescriptor, millis: Long)
+
+    @Throws(SyscallException::class)
     external fun opendir(path: ByteString): Long
 
     @Throws(SyscallException::class)

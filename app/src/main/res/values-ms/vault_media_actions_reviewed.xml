@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Kaedah yang disimpan untuk membuka kunci bilik kebal</string>
+    <string name="vault_manage_summary">Wajibkan pengesahan biometrik atau alih keluar kaedah buka kunci yang disimpan</string>
+    <string name="vault_unlock_biometric_action">Buka kunci dengan biometrik</string>
+    <string name="vault_unlock_until_restart">Biarkan bilik kebal tidak berkunci hingga peranti dimulakan semula</string>
+    <string name="solid_explorer_unlock_title">Buka kunci folder Solid Explorer</string>
+    <string name="solid_explorer_password">Kata laluan</string>
+    <string name="solid_explorer_unlock_error">Folder ini tidak dapat dibuka kuncinya. Semak kata laluan dan pastikan semua fail dalam folder yang disulitkan ada.</string>
+    <string name="cryptomator_unlock_action">Buka kunci</string>
+    <string name="video_controls_rotate">Putar skrin</string>
+    <string name="video_controls_brightness">Kecerahan %1$d%%</string>
+    <string name="settings_title">Tetapan</string>
+</resources>

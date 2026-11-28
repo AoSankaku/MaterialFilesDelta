@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Metodi salvati per sbloccare le casseforti</string>
+    <string name="vault_manage_summary">Richiedi l’autenticazione biometrica o rimuovi un metodo di sblocco salvato</string>
+    <string name="vault_unlock_biometric_action">Sblocca con i dati biometrici</string>
+    <string name="vault_unlock_until_restart">Mantieni sbloccata fino al riavvio</string>
+    <string name="solid_explorer_unlock_title">Sblocca cartella Solid Explorer</string>
+    <string name="solid_explorer_password">Password</string>
+    <string name="solid_explorer_unlock_error">Impossibile sbloccare la cartella. Controlla la password e verifica che la cartella cifrata contenga tutti i file.</string>
+    <string name="cryptomator_unlock_action">Sblocca</string>
+    <string name="video_controls_rotate">Ruota lo schermo</string>
+    <string name="video_controls_brightness">Luminosità %1$d%%</string>
+</resources>

@@ -1278,6 +1278,25 @@ static void readStructTimespec(JNIEnv *env, jobject javaTime, struct timespec *t
 }
 
 JNIEXPORT void JNICALL
+Java_me_zhanghai_android_files_provider_linux_syscall_Syscall_setLastModifiedMillis(
+        JNIEnv *env, jclass clazz, jobject javaFd, jlong millis) {
+    int fd = getFdFromFileDescriptor(env, javaFd);
+    jlong seconds = millis / 1000;
+    jlong remainderMillis = millis % 1000;
+    if (remainderMillis < 0) {
+        --seconds;
+        remainderMillis += 1000;
+    }
+    struct timespec times[2] = {{0, UTIME_OMIT}, {(time_t) seconds, (long) remainderMillis * 1000000}};
+    if ((jlong) times[1].tv_sec != seconds) {
+        errno = EOVERFLOW;
+        throwSyscallException(env, "futimens");
+    } else if (TEMP_FAILURE_RETRY(futimens(fd, times)) == -1) {
+        throwSyscallException(env, "futimens");
+    }
+}
+
+JNIEXPORT void JNICALL
 doUtimens(JNIEnv *env, jobject javaPath, jobjectArray javaTimes, bool isLutimens) {
     char *path = mallocStringFromByteString(env, javaPath);
     size_t timesSize = (size_t) (*env)->GetArrayLength(env, javaTimes);

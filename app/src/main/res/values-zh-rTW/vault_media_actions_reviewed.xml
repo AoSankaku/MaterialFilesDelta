@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">已儲存的保管庫解鎖方式</string>
+    <string name="vault_manage_summary">要求生物辨識驗證，或移除已儲存的解鎖方式</string>
+    <string name="vault_unlock_biometric_action">以生物辨識解鎖</string>
+    <string name="vault_unlock_until_restart">維持解鎖直到裝置重新啟動</string>
+    <string name="solid_explorer_unlock_title">解鎖 Solid Explorer 資料夾</string>
+    <string name="solid_explorer_password">密碼</string>
+    <string name="solid_explorer_unlock_error">無法解鎖此資料夾。請檢查密碼，並確認加密資料夾內的檔案完整無缺。</string>
+    <string name="cryptomator_unlock_action">解鎖</string>
+    <string name="video_controls_rotate">旋轉螢幕</string>
+    <string name="video_controls_brightness">亮度 %1$d%%</string>
+</resources>

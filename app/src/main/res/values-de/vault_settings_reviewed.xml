@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Verschlüsselte Tresore</string>
+    <string name="vault_lock_on_screen_off_title">Tresore beim Ausschalten des Bildschirms sperren</string>
+    <string name="vault_lock_on_screen_off_summary">Sperrt alle Cryptomator- und Solid Explorer-Ordner sofort. Dateivorgänge in diesen Ordnern können unterbrochen werden.</string>
+    <string name="vault_unlock_until_restart_warning">Der Tresor bleibt entsperrt, wenn sich der Bildschirm ausschaltet oder die App geschlossen wird. Jede Person, die dieses entsperrte Gerät verwenden kann, kann den Tresor ohne dessen Passwort öffnen. Starten Sie das Gerät neu oder sperren Sie den Tresor manuell, um diese Berechtigung zu widerrufen.</string>
+    <string name="vault_manage_actions_delete">Beim Entfernen der gespeicherten Entsperrmethode wird ihr Schlüssel gelöscht. Zum erneuten Öffnen benötigen Sie das Passwort des Tresors.</string>
+    <string name="vault_manage_actions_biometric">Bestätigen Sie jetzt Ihre Identität per Biometrie, damit beim künftigen Entsperren mit der gespeicherten Methode weiterhin ein biometrischer Nachweis erforderlich ist. Wenn Sie diese Methode entfernen, benötigen Sie stattdessen das Passwort des Tresors.</string>
+    <string name="vault_manage_actions_enroll">Wenn Sie biometrische Authentifizierung verlangen, wird das automatische Entsperren deaktiviert. Geben Sie beim nächsten Öffnen das Tresorpasswort ein und bestätigen Sie Ihre Identität per Biometrie, um die Methode einzurichten. Wenn Sie die gespeicherte Methode entfernen, kann der Tresor nur noch mit seinem Passwort entsperrt werden.</string>
+    <string name="solid_explorer_write_warning">Das Solid Explorer-Format erkennt keine Manipulationen am Inhalt verschlüsselter Dateien. Das Schreiben mit dieser App kann außerdem Kompatibilitätsprobleme mit Solid Explorer verursachen. Sichern Sie den verschlüsselten Ordner, bevor Sie Änderungen vornehmen. Schreibzugriff für unterstützte Solid Explorer-Ordner auf diesem Gerät erlauben?</string>
+</resources>

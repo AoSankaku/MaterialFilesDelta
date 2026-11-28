@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_vaults_title">暗号化保管庫</string>
     <string name="vault_unlock_method">保管庫の解錠方法</string>
     <string name="vault_unlock_method_current">解錠方法 · %1$s</string>
     <string name="vault_unlock_password_only">パスワードのみ</string>

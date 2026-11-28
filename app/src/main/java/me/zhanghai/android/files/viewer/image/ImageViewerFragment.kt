@@ -77,6 +77,7 @@ import me.zhanghai.android.files.util.startActivitySafe
 import me.zhanghai.android.files.util.withChooser
 import me.zhanghai.android.systemuihelper.SystemUiHelper
 import me.zhanghai.android.files.viewer.video.createVideoDetailsDialog
+import me.zhanghai.android.files.viewer.video.VideoBrightnessSession
 import me.zhanghai.android.files.viewer.video.VideoOrientationSession
 import java.io.IOException
 
@@ -111,6 +112,9 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     private val playbackModel by lazy {
         ViewModelProvider(requireActivity())[ImageViewerPlaybackViewModel::class.java]
     }
+    private val videoBrightnessSession by lazy {
+        ViewModelProvider(requireActivity())[VideoBrightnessSession::class.java]
+    }
 
     private val hasVaultPaths: Boolean
         get() = paths.any { it.isCryptomatorPath }
@@ -121,6 +125,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
             dismissVideoDetails()
             if (::adapter.isInitialized) adapter.close()
             playbackModel.clear()
+            videoBrightnessSession.clear()
             paths.clear()
             args.intent.extraPathList = emptyList()
             requireActivity().intent.extraPathList = emptyList()
@@ -224,7 +229,8 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
             { error -> archivePasswordPrompt.request(error).also { if (!it) finish() } },
             playbackSnapshots = playbackModel.snapshots,
             onOpenWith = ::openFailedMediaWith,
-            onMediaError = ::showMediaError
+            onMediaError = ::showMediaError,
+            videoBrightnessSession = videoBrightnessSession
         ).apply {
             replace(paths)
         }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Metode buka kunci brankas yang tersimpan</string>
+    <string name="vault_manage_summary">Wajibkan autentikasi biometrik atau hapus metode buka kunci yang tersimpan</string>
+    <string name="vault_unlock_biometric_action">Buka kunci dengan biometrik</string>
+    <string name="vault_unlock_until_restart">Biarkan tidak terkunci hingga perangkat dimulai ulang</string>
+    <string name="solid_explorer_unlock_title">Buka kunci folder Solid Explorer</string>
+    <string name="solid_explorer_password">Kata sandi</string>
+    <string name="solid_explorer_unlock_error">Tidak dapat membuka kunci folder ini. Periksa kata sandi dan pastikan semua berkas di folder terenkripsi lengkap.</string>
+    <string name="cryptomator_unlock_action">Buka kunci</string>
+    <string name="video_controls_rotate">Putar layar</string>
+    <string name="video_controls_brightness">Kecerahan %1$d%%</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Uložené způsoby odemykání trezorů</string>
+    <string name="vault_manage_summary">Vyžadovat biometrické ověření nebo odebrat uložený způsob odemykání</string>
+    <string name="vault_unlock_biometric_action">Odemknout pomocí biometrie</string>
+    <string name="vault_unlock_until_restart">Ponechat odemčené až do restartu</string>
+    <string name="solid_explorer_unlock_title">Odemknout složku Solid Explorer</string>
+    <string name="solid_explorer_password">Heslo</string>
+    <string name="solid_explorer_unlock_error">Složku se nepodařilo odemknout. Zkontrolujte heslo a ověřte, že v zašifrované složce nechybí žádný soubor.</string>
+    <string name="cryptomator_unlock_action">Odemknout</string>
+    <string name="video_controls_rotate">Otočit obrazovku</string>
+    <string name="video_controls_brightness">Jas %1$d%%</string>
+</resources>

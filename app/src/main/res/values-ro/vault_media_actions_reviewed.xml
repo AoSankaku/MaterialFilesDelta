@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Metode salvate de deblocare a seifurilor</string>
+    <string name="vault_manage_summary">Impune autentificarea biometrică sau elimină o metodă de deblocare salvată</string>
+    <string name="vault_unlock_biometric_action">Deblochează prin biometrie</string>
+    <string name="vault_unlock_until_restart">Păstrează deblocat până la repornire</string>
+    <string name="solid_explorer_unlock_title">Deblochează dosarul Solid Explorer</string>
+    <string name="solid_explorer_password">Parolă</string>
+    <string name="solid_explorer_unlock_error">Dosarul nu a putut fi deblocat. Verifică parola și asigură-te că dosarul criptat conține toate fișierele.</string>
+    <string name="cryptomator_unlock_action">Deblochează</string>
+    <string name="video_controls_rotate">Rotește ecranul</string>
+    <string name="video_controls_brightness">Luminozitate %1$d%%</string>
+</resources>

@@ -14,7 +14,6 @@ import java.util.concurrent.CancellationException
 import java8.nio.file.Files
 import java8.nio.file.LinkOption
 import java8.nio.file.Path
-import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.filejob.FileJob
 import me.zhanghai.android.files.filejob.postSolidExplorerExportNotification
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
@@ -92,7 +91,7 @@ class SolidExplorerExportFileJob(
         val name = source.fileName?.toString() ?: throw IOException()
         validateName(name)
         val attributes = source.readAttributes(
-            BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
+            CryptomatorFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
         )
         if (attributes.isDirectory) {
             val directory = targetTree.create(targetParentId, name, true)
@@ -115,7 +114,7 @@ class SolidExplorerExportFileJob(
             val size = reader.size()
             val file = targetTree.create(targetParentId, name, false)
             created.add(file)
-            targetTree.write(file.id, ReaderChannel(reader, size), size)
+            targetTree.write(file.id, ReaderChannel(reader, size), size, attributes.lastModifiedMillis)
         }
     }
 

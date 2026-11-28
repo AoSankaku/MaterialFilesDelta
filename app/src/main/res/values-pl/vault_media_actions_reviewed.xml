@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Zapisane metody odblokowywania sejfów</string>
+    <string name="vault_manage_summary">Wymagaj uwierzytelniania biometrycznego lub usuń zapisaną metodę odblokowywania</string>
+    <string name="vault_unlock_biometric_action">Odblokuj biometrycznie</string>
+    <string name="vault_unlock_until_restart">Nie blokuj do ponownego uruchomienia</string>
+    <string name="solid_explorer_unlock_title">Odblokuj folder Solid Explorer</string>
+    <string name="solid_explorer_password">Hasło</string>
+    <string name="solid_explorer_unlock_error">Nie udało się odblokować tego folderu. Sprawdź hasło i upewnij się, że w zaszyfrowanym folderze są wszystkie pliki.</string>
+    <string name="cryptomator_unlock_action">Odblokuj</string>
+    <string name="video_controls_rotate">Obróć ekran</string>
+    <string name="video_controls_brightness">Jasność %1$d%%</string>
+</resources>

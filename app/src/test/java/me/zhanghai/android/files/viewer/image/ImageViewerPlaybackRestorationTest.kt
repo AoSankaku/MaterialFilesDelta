@@ -15,6 +15,7 @@ import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.theme.custom.CustomThemeHelper
 import me.zhanghai.android.files.theme.night.NightModeHelper
+import me.zhanghai.android.files.viewer.video.VideoBrightnessSession
 import me.zhanghai.android.files.viewer.video.VideoPlaybackSnapshot
 import me.zhanghai.android.files.viewer.video.VideoPlaybackView
 import org.junit.Assert.assertEquals
@@ -67,13 +68,19 @@ class ImageViewerPlaybackRestorationTest {
 
     @Test
     fun vaultRotationPreservesPlaybackWithoutSavingSensitiveInstanceState() = checkRotation(
-        VideoPlaybackSnapshot(42_000, 1.5f, false), vault = true
+        VideoPlaybackSnapshot(42_000, 1.5f, false), vault = true, brightness = 0.65f
+    )
+
+    @Test
+    fun repeatedRotationRetainsTheVideoBrightnessAdjustment() = checkRotation(
+        VideoPlaybackSnapshot(42_000, 1.5f, false), rotations = 2, brightness = 0.35f
     )
 
     private fun checkRotation(
         snapshot: VideoPlaybackSnapshot,
         rotations: Int = 1,
-        vault: Boolean = false
+        vault: Boolean = false,
+        brightness: Float? = null
     ) {
         val root = if (vault) {
             val entry = mock(CryptomatorSessions.Entry::class.java) { invocation ->
@@ -97,6 +104,12 @@ class ImageViewerPlaybackRestorationTest {
                     val player = bindVideo(activity, adapter, 1)
                     player.open(paths[1], "video/mp4".asMimeType(), snapshot)
                     assertEquals(snapshot, player.getPlaybackSnapshot())
+                    if (brightness != null) {
+                        val session = brightnessSession(player)
+                        session.activate(player, activity.window)
+                        session.setBrightness(player, brightness)
+                        assertEquals(brightness, activity.window.attributes.screenBrightness, 0f)
+                    }
 
                     repeat(rotations) {
                         if (vault) {
@@ -113,12 +126,21 @@ class ImageViewerPlaybackRestorationTest {
                         val restoredPlayer = bindVideo(recreated, restoredAdapter, 1)
                         assertEquals("Rotation must keep playback state", snapshot,
                             restoredPlayer.getPlaybackSnapshot())
+                        if (brightness != null) {
+                            brightnessSession(restoredPlayer).activate(restoredPlayer, recreated.window)
+                            assertEquals("Rotation must keep the adjusted brightness", brightness,
+                                recreated.window.attributes.screenBrightness, 0f)
+                        }
                     }
                 }
         } finally {
             if (vault) root.fileSystem.close()
         }
     }
+
+    private fun brightnessSession(player: VideoPlaybackView): VideoBrightnessSession =
+        VideoPlaybackView::class.java.getDeclaredField("brightnessSession")
+            .apply { isAccessible = true }.get(player) as VideoBrightnessSession
 
     private fun bindVideo(
         activity: ImageViewerActivity,

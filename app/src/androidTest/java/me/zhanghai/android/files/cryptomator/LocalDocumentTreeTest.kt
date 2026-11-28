@@ -1,5 +1,9 @@
 package me.zhanghai.android.files.cryptomator
 
+import android.app.Application
+import android.content.Intent
+import android.os.Environment
+import android.os.SystemClock
 import android.system.Os
 import android.test.InstrumentationTestCase
 import org.deltavault.core.LocalStore
@@ -13,6 +17,15 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import java8.nio.file.Paths
+import java8.nio.file.attribute.BasicFileAttributes
+import me.zhanghai.android.files.filejob.FileJobService
+import me.zhanghai.android.files.filelist.FileListActivity
+import me.zhanghai.android.files.provider.common.copyTo
+import me.zhanghai.android.files.provider.common.readAttributes
+import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
+import me.zhanghai.android.files.solidexplorer.SolidExplorerWriteSettings
 
 /** Exercises the descriptor-relative adapter against ordinary app-owned local files. */
 class LocalDocumentTreeTest : InstrumentationTestCase() {
@@ -59,6 +72,100 @@ class LocalDocumentTreeTest : InstrumentationTestCase() {
                 assertEquals(entry.lastModified(), children.getValue(entry.name).lastModifiedMillis)
                 assertEquals(entry.lastModified(), tree.findChild(root, entry.name)?.lastModifiedMillis)
             }
+        }
+    }
+
+    fun testSolidExplorerCopyAndExportKeepOriginalModificationTime() {
+        verifySolidExplorerCopyAndExportModificationTimes(
+            fixture, mapOf("dated.txt" to 1_707_888_000_237L, "epoch.txt" to 0L)
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    fun testSolidExplorerSharedStorageCopyAndExportKeepOriginalModificationTime() {
+        val documents = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        val shared = File(documents, "material-files-solid-time-${UUID.randomUUID()}").canonicalFile
+        assertTrue("Create a temporary shared Documents fixture", shared.mkdirs())
+        try {
+            verifySolidExplorerCopyAndExportModificationTimes(
+                shared, mapOf("dated.txt" to 1_707_888_000_000L)
+            )
+        } finally {
+            deleteFixture(shared)
+        }
+    }
+
+    private fun verifySolidExplorerCopyAndExportModificationTimes(root: File, modificationTimes: Map<String, Long>) {
+        val context = instrumentation.targetContext
+        val scope = Paths.get(root.path)
+        val sourceDirectory = File(root, "source").apply { assertTrue(mkdir()) }
+        val outputDirectory = File(root, "output").apply { assertTrue(mkdir()) }
+        val encryptedDirectory = File(root, "vault.sec").apply { assertTrue(mkdir()) }
+        val physicalVault = Paths.get(encryptedDirectory.path)
+        val fixtures = modificationTimes.map { (name, millis) ->
+            File(sourceDirectory, name).apply {
+                writeText(name)
+                assertTrue(setLastModified(millis))
+                assertEquals(millis, lastModified())
+            }
+        }
+        val password = "solid-time-fixture".toCharArray()
+        val writes = SolidExplorerWriteSettings(File(fixture, "write-permission")).apply { setAllowed(true) }
+        val folder = try {
+            SolidExplorerFolder.create(LocalDocumentTree(encryptedDirectory.path), password, writes)
+        } finally {
+            password.fill('\u0000')
+        }
+        val owner = CryptomatorSessions.forApplication(context.applicationContext as Application)
+        val entryReference = AtomicReference<CryptomatorSessions.Entry>()
+        var activity: FileListActivity? = null
+        try {
+            activity = instrumentation.startActivitySync(FileListActivity.createViewIntent(scope)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as FileListActivity
+            instrumentation.runOnMainSync {
+                entryReference.set(owner.createSolid(physicalVault, folder, 60))
+            }
+            val entry = checkNotNull(entryReference.get())
+            val mounted = CryptomatorFileSystemProvider.mount(physicalVault, entry)
+            val files = fixtures.map { original ->
+                mounted.resolve(original.name).also { target ->
+                    Paths.get(original.path).copyTo(target)
+                    assertEquals(original.lastModified(),
+                        target.readAttributes(BasicFileAttributes::class.java).lastModifiedTime().toMillis())
+                }
+            }
+            val stored = folder.list().associateBy { it.name }
+            for (original in fixtures) {
+                val document = stored.getValue(original.name).document
+                assertEquals(original.lastModified(), File(encryptedDirectory, document.name).lastModified())
+            }
+            instrumentation.runOnMainSync {
+                FileJobService.exportSolidExplorer(files, Paths.get(outputDirectory.path), context)
+            }
+            awaitExportedFiles(outputDirectory, fixtures)
+        } finally {
+            instrumentation.runOnMainSync {
+                activity?.finish()
+                val entry = entryReference.get()
+                if (entry == null) folder.close() else owner.revoke(entry, false)
+            }
+        }
+    }
+
+    private fun awaitExportedFiles(outputDirectory: File, originals: List<File>) {
+        val deadline = SystemClock.elapsedRealtime() + 10_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (originals.all { original ->
+                val file = File(outputDirectory, original.name)
+                file.isFile && file.lastModified() == original.lastModified()
+            }) break
+            SystemClock.sleep(50)
+        }
+        for (original in originals) {
+            val file = File(outputDirectory, original.name)
+            assertTrue("${original.name} was not exported", file.isFile)
+            assertEquals(original.lastModified(), file.lastModified())
+            assertEquals(original.readText(), file.readText())
         }
     }
 

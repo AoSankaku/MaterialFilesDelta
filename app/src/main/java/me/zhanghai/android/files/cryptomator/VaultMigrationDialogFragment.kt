@@ -118,7 +118,10 @@ class VaultMigrationDialogFragment : DialogFragment() {
         val layout = TextInputLayout(form.context).apply {
             hint = getString(label)
             isSaveEnabled = false
-            if (secret) endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+            if (secret) {
+                endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+                errorIconDrawable = null
+            }
         }
         val edit = TextInputEditText(layout.context).apply {
             inputType = if (secret) {

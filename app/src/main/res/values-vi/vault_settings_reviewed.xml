@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Kho mã hóa</string>
+    <string name="vault_lock_on_screen_off_title">Khóa kho khi màn hình tắt</string>
+    <string name="vault_lock_on_screen_off_summary">Khóa ngay tất cả thư mục Cryptomator và Solid Explorer. Các thao tác với tệp đang diễn ra trong những thư mục này có thể bị gián đoạn.</string>
+    <string name="vault_unlock_until_restart_warning">Kho này sẽ vẫn mở khóa khi màn hình chuyển sang chế độ ngủ hoặc khi đóng ứng dụng. Bất kỳ ai có thể sử dụng thiết bị đã mở khóa này đều có thể mở kho mà không cần mật khẩu. Khởi động lại thiết bị hoặc khóa kho theo cách thủ công để thu hồi quyền này.</string>
+    <string name="vault_manage_actions_delete">Khi xóa phương thức mở khóa đã lưu, khóa tương ứng cũng sẽ bị xóa. Bạn cần nhập mật khẩu để mở lại kho.</string>
+    <string name="vault_manage_actions_biometric">Hãy xác thực bằng sinh trắc học ngay để những lần mở khóa sau bằng phương thức đã lưu đều yêu cầu xác thực sinh trắc học. Nếu xóa phương thức đó, bạn cần nhập mật khẩu của kho.</string>
+    <string name="vault_manage_actions_enroll">Yêu cầu xác thực sinh trắc học sẽ tắt tính năng mở khóa tự động. Lần sau khi mở kho, hãy nhập mật khẩu của kho rồi xác thực bằng sinh trắc học để thiết lập phương thức này. Nếu xóa phương thức đã lưu, bạn chỉ có thể mở khóa bằng mật khẩu.</string>
+    <string name="solid_explorer_write_warning">Định dạng Solid Explorer không phát hiện việc can thiệp vào nội dung tệp đã mã hóa. Việc ghi bằng ứng dụng này cũng có thể gây ra vấn đề tương thích với Solid Explorer. Hãy sao lưu thư mục đã mã hóa trước khi thay đổi. Bạn có muốn cho phép ghi vào các thư mục Solid Explorer được hỗ trợ trên thiết bị này không?</string>
+</resources>

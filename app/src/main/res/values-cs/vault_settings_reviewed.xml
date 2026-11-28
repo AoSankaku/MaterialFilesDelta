@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Šifrované trezory</string>
+    <string name="vault_lock_on_screen_off_title">Zamykat trezory při vypnutí obrazovky</string>
+    <string name="vault_lock_on_screen_off_summary">Okamžitě zamkne všechny složky Cryptomator a Solid Explorer. Operace se soubory v těchto složkách se mohou přerušit.</string>
+    <string name="vault_unlock_until_restart_warning">Tento trezor zůstane odemčený, i když se obrazovka uspí nebo aplikaci zavřete. Kdokoli, kdo může toto odemčené zařízení používat, může otevřít trezor bez jeho hesla. Oprávnění zrušíte restartováním zařízení nebo ručním zamknutím trezoru.</string>
+    <string name="vault_manage_actions_delete">Odebráním uloženého způsobu odemykání se smaže příslušný klíč. K opětovnému otevření trezoru bude potřeba jeho heslo.</string>
+    <string name="vault_manage_actions_biometric">Ověřte svou totožnost pomocí biometrických údajů, aby se biometrické ověření vyžadovalo při každém dalším odemčení uloženým způsobem. Pokud uložený způsob odeberete, budete potřebovat heslo k trezoru.</string>
+    <string name="vault_manage_actions_enroll">Po zapnutí povinného biometrického ověření se trezor přestane odemykat automaticky. Až ho příště otevřete, zadejte heslo a ověřte svou totožnost pomocí biometrických údajů, abyste tento způsob nastavili. Po odebrání uloženého způsobu půjde trezor odemykat jen heslem.</string>
+    <string name="solid_explorer_write_warning">Formát Solid Explorer nerozpozná neoprávněné změny zašifrovaného obsahu souborů. Zápis v této aplikaci může také způsobit problémy s kompatibilitou se Solid Explorerem. Před úpravami zašifrovanou složku zazálohujte. Povolit zápis do podporovaných složek Solid Explorer na tomto zařízení?</string>
+</resources>

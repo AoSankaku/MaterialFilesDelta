@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Brankas terenkripsi</string>
+    <string name="vault_lock_on_screen_off_title">Kunci brankas saat layar mati</string>
+    <string name="vault_lock_on_screen_off_summary">Segera mengunci semua folder Cryptomator dan Solid Explorer. Operasi berkas yang sedang berjalan di folder tersebut dapat terhenti.</string>
+    <string name="vault_unlock_until_restart_warning">Brankas ini tetap tidak terkunci saat layar masuk ke mode tidur atau aplikasi ditutup. Siapa pun yang dapat menggunakan perangkat yang tidak terkunci ini bisa membuka brankas tanpa kata sandi. Untuk mencabut izin ini, mulai ulang perangkat atau kunci brankas secara manual.</string>
+    <string name="vault_manage_actions_delete">Menghapus cara membuka kunci yang tersimpan juga akan menghapus kuncinya. Anda akan memerlukan kata sandi brankas untuk membukanya kembali.</string>
+    <string name="vault_manage_actions_biometric">Lakukan autentikasi biometrik sekarang agar biometrik diwajibkan setiap kali Anda menggunakan cara membuka kunci yang tersimpan. Jika Anda menghapus cara tersebut, Anda akan memerlukan kata sandi brankas.</string>
+    <string name="vault_manage_actions_enroll">Mewajibkan autentikasi biometrik akan menonaktifkan buka kunci otomatis. Saat membuka brankas lagi, masukkan kata sandi dan konfirmasikan dengan biometrik untuk menyiapkan cara ini. Jika cara yang tersimpan dihapus, brankas hanya bisa dibuka dengan kata sandinya.</string>
+    <string name="solid_explorer_write_warning">Format Solid Explorer tidak mendeteksi perubahan tidak sah pada konten berkas yang terenkripsi. Menulis dengan aplikasi ini juga dapat menyebabkan masalah kompatibilitas dengan Solid Explorer. Cadangkan folder terenkripsi sebelum melakukan perubahan. Izinkan penulisan pada folder Solid Explorer yang didukung di perangkat ini?</string>
+</resources>

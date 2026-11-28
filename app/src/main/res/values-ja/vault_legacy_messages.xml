@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="secure_preview_zoom_description">画像を拡大・縮小して表示します</string>
+    <string name="vault_saf_invalid_root">有効な保管庫フォルダーを選択してください。</string>
+    <string name="vault_saf_choose_root">保管庫のフォルダーを選択してください。</string>
+    <string name="vault_saf_read_folder_failed">フォルダーを読み取れません。</string>
+    <string name="vault_saf_too_many_entries">フォルダーの項目が多すぎます。</string>
+    <string name="vault_saf_not_regular_file">保管庫のファイルを通常のファイルとして開けません。</string>
+    <string name="vault_saf_open_file_failed">ファイルを開けません。</string>
+    <string name="vault_saf_not_regular_video">動画を通常のファイルとして開けません。</string>
+    <string name="vault_saf_open_video_failed">動画を開けません。</string>
+    <string name="vault_saf_video_seek_unsupported">このフォルダー提供元は動画のシークに対応していません。</string>
+    <string name="vault_saf_video_requires_seekable_file">動画にはシーク可能なローカルファイルが必要です。</string>
+    <string name="vault_saf_video_changed">再生中に動画が変更されました。</string>
+    <string name="vault_saf_video_truncated">動画が途中で切れています。</string>
+    <string name="vault_saf_video_read_interrupted">動画の読み込みが中断されました。</string>
+    <string name="vault_saf_video_reader_closed">動画の読み込みは終了しました。</string>
+    <string name="vault_saf_invalid_file_destination">ファイルの保存先が不正です。</string>
+    <string name="vault_saf_write_file_failed">ファイルを書き込めません。</string>
+    <string name="vault_saf_destination_not_folder">保存先がフォルダーではありません。</string>
+    <string name="vault_saf_delete_root_denied">保管庫ルートは削除できません。</string>
+    <string name="vault_saf_remove_work_file_failed">作業ファイルを削除できません。</string>
+    <string name="vault_saf_invalid_provider_result">フォルダー提供元が無効な結果を返しました。</string>
+    <string name="vault_saf_outside_vault_denied">選択した保管庫の外へのアクセスを拒否しました。</string>
+    <string name="vault_saf_file_not_found">保管庫のファイルが見つかりません。</string>
+    <string name="vault_saf_invalid_folder_response">フォルダーの応答が不正です。</string>
+    <string name="vault_saf_provider_write_unsupported">このフォルダー提供元は必要な書き込み操作に対応していません。</string>
+    <string name="vault_saf_provider_failure">フォルダーへのアクセス権または提供元の対応機能を確認してください。</string>
+    <string name="vault_saf_locked">保管庫はロックされています。</string>
+</resources>

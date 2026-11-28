@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Métodos guardados para desbloquear cofres</string>
+    <string name="vault_manage_summary">Exija a autenticação biométrica ou remova um método de desbloqueio guardado</string>
+    <string name="vault_unlock_biometric_action">Desbloquear com biometria</string>
+    <string name="vault_unlock_until_restart">Manter desbloqueado até reiniciar</string>
+    <string name="solid_explorer_unlock_title">Desbloquear pasta do Solid Explorer</string>
+    <string name="solid_explorer_password">Palavra-passe</string>
+    <string name="solid_explorer_unlock_error">Não foi possível desbloquear esta pasta. Verifique a palavra-passe e confirme que a pasta encriptada está completa.</string>
+    <string name="cryptomator_unlock_action">Desbloquear</string>
+    <string name="video_controls_rotate">Rodar o ecrã</string>
+    <string name="video_controls_brightness">Brilho %1$d%%</string>
+</resources>

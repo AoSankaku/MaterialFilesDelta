@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Các phương thức đã lưu để mở khóa kho</string>
+    <string name="vault_manage_summary">Yêu cầu xác thực sinh trắc học hoặc xóa phương thức mở khóa đã lưu</string>
+    <string name="vault_unlock_biometric_action">Mở khóa bằng sinh trắc học</string>
+    <string name="vault_unlock_until_restart">Giữ trạng thái mở khóa đến khi khởi động lại</string>
+    <string name="solid_explorer_unlock_title">Mở khóa thư mục Solid Explorer</string>
+    <string name="solid_explorer_password">Mật khẩu</string>
+    <string name="solid_explorer_unlock_error">Không thể mở khóa thư mục này. Hãy kiểm tra mật khẩu và đảm bảo thư mục đã mã hóa có đủ tệp.</string>
+    <string name="cryptomator_unlock_action">Mở khóa</string>
+    <string name="video_controls_rotate">Xoay màn hình</string>
+    <string name="video_controls_brightness">Độ sáng %1$d%%</string>
+</resources>

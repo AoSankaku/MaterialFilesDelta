@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="secure_preview_zoom_description">View and zoom this image</string>
+    <string name="vault_saf_invalid_root">Choose a valid vault folder.</string>
+    <string name="vault_saf_choose_root">Choose the vault folder.</string>
+    <string name="vault_saf_read_folder_failed">Could not read the folder.</string>
+    <string name="vault_saf_too_many_entries">The folder contains too many items.</string>
+    <string name="vault_saf_not_regular_file">Could not open the vault file as a regular file.</string>
+    <string name="vault_saf_open_file_failed">Could not open the file.</string>
+    <string name="vault_saf_not_regular_video">Could not open the video as a regular file.</string>
+    <string name="vault_saf_open_video_failed">Could not open the video.</string>
+    <string name="vault_saf_video_seek_unsupported">This storage provider does not support seeking in videos.</string>
+    <string name="vault_saf_video_requires_seekable_file">Video playback requires a seekable local file.</string>
+    <string name="vault_saf_video_changed">The video changed during playback.</string>
+    <string name="vault_saf_video_truncated">The video file is incomplete.</string>
+    <string name="vault_saf_video_read_interrupted">Reading the video was interrupted.</string>
+    <string name="vault_saf_video_reader_closed">The video reader has closed.</string>
+    <string name="vault_saf_invalid_file_destination">The file destination is invalid.</string>
+    <string name="vault_saf_write_file_failed">Could not write the file.</string>
+    <string name="vault_saf_destination_not_folder">The destination is not a folder.</string>
+    <string name="vault_saf_delete_root_denied">The vault root cannot be deleted.</string>
+    <string name="vault_saf_remove_work_file_failed">Could not delete the temporary file.</string>
+    <string name="vault_saf_invalid_provider_result">The storage provider returned an invalid result.</string>
+    <string name="vault_saf_outside_vault_denied">Access outside the selected vault was denied.</string>
+    <string name="vault_saf_file_not_found">Could not find the vault file.</string>
+    <string name="vault_saf_invalid_folder_response">The storage provider returned invalid folder information.</string>
+    <string name="vault_saf_provider_write_unsupported">This storage provider does not support the required write operation.</string>
+    <string name="vault_saf_provider_failure">Check folder access and the features supported by the storage provider.</string>
+    <string name="vault_saf_locked">The vault is locked.</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">加密保管庫</string>
+    <string name="vault_lock_on_screen_off_title">螢幕關閉時鎖定保管庫</string>
+    <string name="vault_lock_on_screen_off_summary">立即鎖定所有 Cryptomator 和 Solid Explorer 資料夾。這些資料夾中正在進行的檔案操作可能會中斷。</string>
+    <string name="vault_unlock_until_restart_warning">即使螢幕休眠或應用程式關閉，此保管庫仍會維持解鎖。任何可使用這部已解鎖裝置的人，都可毋須輸入保管庫密碼便開啟它。重新啟動裝置或手動鎖定保管庫，即可撤銷此授權。</string>
+    <string name="vault_manage_actions_delete">移除已儲存的解鎖方式會刪除其密鑰。再次開啟時，必須輸入保管庫密碼。</string>
+    <string name="vault_manage_actions_biometric">現在使用生物認證，日後以已儲存的方式解鎖時便須進行生物認證。移除已儲存的解鎖方式後，必須輸入保管庫密碼。</string>
+    <string name="vault_manage_actions_enroll">設定必須使用生物認證後，會停止自動解鎖。下次開啟時，請輸入保管庫密碼，再以生物認證確認登記。移除已儲存的解鎖方式後，只可使用保管庫密碼解鎖。</string>
+    <string name="solid_explorer_write_warning">Solid Explorer 格式無法偵測加密檔案的內容是否遭到竄改。使用此應用程式寫入資料也可能與 Solid Explorer 不兼容。作出變更前，請先備份加密資料夾。是否允許寫入此裝置上支援的 Solid Explorer 資料夾？</string>
+</resources>

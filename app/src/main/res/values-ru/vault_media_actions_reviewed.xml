@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Сохранённые способы разблокировки хранилищ</string>
+    <string name="vault_manage_summary">Требовать биометрическую проверку или удалить сохранённый способ разблокировки</string>
+    <string name="vault_unlock_biometric_action">Разблокировать по биометрии</string>
+    <string name="vault_unlock_until_restart">Оставить разблокированным до перезагрузки</string>
+    <string name="solid_explorer_unlock_title">Разблокировать папку Solid Explorer</string>
+    <string name="solid_explorer_password">Пароль</string>
+    <string name="solid_explorer_unlock_error">Не удалось разблокировать эту папку. Проверьте пароль и убедитесь, что в зашифрованной папке есть все файлы.</string>
+    <string name="cryptomator_unlock_action">Разблокировать</string>
+    <string name="video_controls_rotate">Повернуть экран</string>
+    <string name="video_controls_brightness">Яркость %1$d%%</string>
+</resources>

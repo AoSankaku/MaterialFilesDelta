@@ -128,30 +128,6 @@
             app:min="@integer/pref_min_value_webdav_directory_parallelism"
             app:showSeekBarValue="true" />
 
-        <me.zhanghai.android.files.settings.CryptomatorAutoLockPreference
-            android:key="cryptomator_auto_lock"
-            android:title="@string/cryptomator_auto_lock_title" />
-
-        <SwitchPreferenceCompat
-            android:key="@string/pref_key_vault_lock_on_screen_off"
-            android:title="@string/vault_lock_on_screen_off_title"
-            android:summary="@string/vault_lock_on_screen_off_summary"
-            android:defaultValue="true" />
-
-        <me.zhanghai.android.files.settings.VaultExitResetPreference
-            android:title="@string/vault_exit_reset_title" />
-
-        <Preference
-            android:key="vault_unlock_management"
-            android:title="@string/vault_manage_title"
-            android:summary="@string/vault_manage_summary" />
-
-        <me.zhanghai.android.files.settings.SolidExplorerWritePreference
-            android:key="solid_explorer_write"
-            android:title="@string/solid_explorer_write_title"
-            android:summaryOff="@string/solid_explorer_write_summary_off"
-            android:summaryOn="@string/solid_explorer_write_summary_on" />
-
         <me.zhanghai.android.files.settings.DefaultDirectoryPreference
             android:key="@string/pref_key_file_list_default_directory"
             android:title="@string/settings_default_directory_title"
@@ -208,6 +184,33 @@
             android:key="@string/pref_key_read_remote_files_for_thumbnail"
             android:title="@string/settings_read_remote_files_for_thumbnail_title"
             android:defaultValue="@bool/pref_default_value_read_remote_files_for_thumbnail" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/settings_vaults_title">
+
+        <me.zhanghai.android.files.settings.CryptomatorAutoLockPreference
+            android:key="cryptomator_auto_lock"
+            android:title="@string/cryptomator_auto_lock_title" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_vault_lock_on_screen_off"
+            android:title="@string/vault_lock_on_screen_off_title"
+            android:summary="@string/vault_lock_on_screen_off_summary"
+            android:defaultValue="true" />
+
+        <me.zhanghai.android.files.settings.VaultExitResetPreference
+            android:title="@string/vault_exit_reset_title" />
+
+        <Preference
+            android:key="vault_unlock_management"
+            android:title="@string/vault_manage_title"
+            android:summary="@string/vault_manage_summary" />
+
+        <me.zhanghai.android.files.settings.SolidExplorerWritePreference
+            android:key="solid_explorer_write"
+            android:title="@string/solid_explorer_write_title"
+            android:summaryOff="@string/solid_explorer_write_summary_off"
+            android:summaryOn="@string/solid_explorer_write_summary_on" />
 
         <SwitchPreferenceCompat
             android:key="@string/pref_key_show_cryptomator_thumbnail"

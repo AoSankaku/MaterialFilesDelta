@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Kasalar için kayıtlı kilit açma yöntemleri</string>
+    <string name="vault_manage_summary">Biyometrik doğrulamayı zorunlu kılın veya kayıtlı bir kilit açma yöntemini kaldırın</string>
+    <string name="vault_unlock_biometric_action">Biyometriyle kilidi aç</string>
+    <string name="vault_unlock_until_restart">Yeniden başlatılana kadar kilidi açık tut</string>
+    <string name="solid_explorer_unlock_title">Solid Explorer klasörünün kilidini aç</string>
+    <string name="solid_explorer_password">Parola</string>
+    <string name="solid_explorer_unlock_error">Bu klasörün kilidi açılamadı. Parolayı kontrol edin ve şifrelenmiş klasörde tüm dosyaların bulunduğundan emin olun.</string>
+    <string name="cryptomator_unlock_action">Kilidi aç</string>
+    <string name="video_controls_rotate">Ekranı döndür</string>
+    <string name="video_controls_brightness">Parlaklık %1$d%%</string>
+</resources>

@@ -184,7 +184,9 @@ internal class SolidExplorerFolder private constructor(
     }
 
     /** Writes one new file using a hidden stage, then publishes it with an exact rename. */
-    fun writeNew(parent: Entry?, name: String, source: RemoteStore.Reader): Entry = synchronized(writeLock) {
+    fun writeNew(
+        parent: Entry?, name: String, source: RemoteStore.Reader, lastModifiedMillis: Long? = null
+    ): Entry = synchronized(writeLock) {
         val permission = requireWriteAccess()
         require(parent == null || parent.isDirectory) { "The parent must be a folder" }
         if (parent != null) requireEntry(parent)
@@ -225,7 +227,7 @@ internal class SolidExplorerFolder private constructor(
             val stage = permission.withWriteAccess { tree.create(parentId, temporaryName, false) }
             temporary = stage
             verifyExactDocument(parentId, stage, temporaryName, directory = false)
-            channel.use { tree.write(stage.id, it, expectedSize) }
+            channel.use { tree.write(stage.id, it, expectedSize, lastModifiedMillis) }
             checkInterrupted()
             verifyExactDocument(parentId, stage, temporaryName, directory = false)
             ensureNameAbsent(parent, name, encryptedName)

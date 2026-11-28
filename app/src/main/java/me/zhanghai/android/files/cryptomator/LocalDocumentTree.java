@@ -196,6 +196,11 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
     }
 
     @Override public void write(String id, ReadableByteChannel ciphertext, long expectedSize) throws IOException {
+        write(id, ciphertext, expectedSize, null);
+    }
+
+    @Override public void write(String id, ReadableByteChannel ciphertext, long expectedSize, Long lastModifiedMillis)
+            throws IOException {
         requireWritable();
         if (ciphertext == null || expectedSize < 0 || expectedSize > MAX_FILE_SIZE) {
             throw new IOException("Invalid or oversized ciphertext stream.");
@@ -236,7 +241,21 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
             if (written != expectedSize) throw new IOException("Ciphertext stream is truncated.");
             ensureFileIdentity(file, false);
             if (Os.fstat(file.fd).st_size != expectedSize) throw new IOException("Ciphertext write has an unexpected length.");
-        } catch (ErrnoException e) {
+            if (lastModifiedMillis != null) {
+                synchronized (writer) {
+                    checkIo();
+                    try {
+                        Syscall.INSTANCE.setLastModifiedMillis(file.fd, lastModifiedMillis);
+                    } catch (SyscallException e) {
+                        int errno = e.getErrno();
+                        // Timestamp support varies by filesystem even when writing file data is allowed.
+                        if (errno != OsConstants.EOPNOTSUPP && errno != OsConstants.ENOSYS &&
+                                errno != OsConstants.EPERM && errno != OsConstants.EACCES &&
+                                errno != OsConstants.EOVERFLOW) throw e;
+                    }
+                }
+            }
+        } catch (ErrnoException | SyscallException e) {
             throw io("Unable to write the local file", e);
         } finally {
             Arrays.fill(bytes, (byte) 0);

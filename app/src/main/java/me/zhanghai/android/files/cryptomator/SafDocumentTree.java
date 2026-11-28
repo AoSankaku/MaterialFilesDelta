@@ -12,6 +12,9 @@ import android.system.OsConstants;
 import android.system.ErrnoException;
 import android.system.StructStat;
 
+import androidx.annotation.StringRes;
+import androidx.core.content.ContextCompat;
+
 import org.deltavault.core.LocalStore;
 import org.deltavault.core.RemoteStore;
 
@@ -31,6 +34,9 @@ import java.util.HashMap;
 import java.util.Map;
 import java8.nio.file.Path;
 import java.util.Set;
+
+import me.zhanghai.android.files.R;
+import me.zhanghai.android.files.app.AppProviderKt;
 
 /** Accesses only ciphertext and format metadata through the selected SAF tree grant. */
 final class SafDocumentTree implements LocalStore.DocumentTree {
@@ -62,7 +68,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         this.sourcePaths = sourceRootPath == null ? null : new HashMap<>();
         if (tree == null || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree)
                 || tree.getAuthority() == null || tree.getQuery() != null || tree.getFragment() != null) {
-            throw new IOException("有効な保管庫フォルダーを選択してください。");
+            throw new IOException(message(R.string.vault_saf_invalid_root));
         }
         this.resolver = resolver; this.tree = tree; grantRoot = DocumentsContract.getTreeDocumentId(tree);
         if (vaultRoot == null || vaultRoot.isEmpty()) throw new IOException("Invalid vault folder.");
@@ -93,17 +99,17 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         if (root.equals(id)) {
             // Query only after MainActivity has registered this cancellable connection.
             Record rootRecord = record(root);
-            if (!rootRecord.document.directory) throw new IOException("保管庫のフォルダーを選択してください。");
+            if (!rootRecord.document.directory) throw new IOException(message(R.string.vault_saf_choose_root));
             if (writableRoot) requireFlag(rootRecord, DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE);
         }
         documentUri(id);
         List<LocalStore.Document> result = new ArrayList<>();
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
         try (Cursor cursor = resolver.query(children, COLUMNS, null, cancellation)) {
-            if (cursor == null) throw new IOException("フォルダーを読み取れません。");
+            if (cursor == null) throw new IOException(message(R.string.vault_saf_read_folder_failed));
             while (cursor.moveToNext()) {
                 ensureOpen();
-                if (result.size() >= 10000) throw new IOException("フォルダーの項目が多すぎます。");
+                if (result.size() >= 10000) throw new IOException(message(R.string.vault_saf_too_many_entries));
                 Record record = fromCursor(cursor);
                 if ((record.flags & DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT) != 0) {
                     throw new IOException("Virtual documents are not supported in a Cryptomator vault.");
@@ -118,12 +124,12 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     @Override public InputStream read(String id) throws IOException {
         Record record = record(id);
         if (record.document.directory || (record.flags & DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT) != 0) {
-            throw new IOException("保管庫のファイルを通常のファイルとして開けません。");
+            throw new IOException(message(R.string.vault_saf_not_regular_file));
         }
         AssetFileDescriptor descriptor = null;
         try {
             descriptor = resolver.openAssetFileDescriptor(documentUri(id), "r", cancellation);
-            if (descriptor == null) throw new IOException("ファイルを開けません。");
+            if (descriptor == null) throw new IOException(message(R.string.vault_saf_open_file_failed));
             InputStream input = descriptor.createInputStream();
             track(input);
             AssetFileDescriptor owned = descriptor;
@@ -146,12 +152,12 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     @Override public RemoteStore.Reader openReader(String id) throws IOException {
         Record record = record(id);
         if (record.document.directory || (record.flags & DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT) != 0) {
-            throw new IOException("動画を通常のファイルとして開けません。");
+            throw new IOException(message(R.string.vault_saf_not_regular_video));
         }
         AssetFileDescriptor asset = null;
         try {
             asset = resolver.openAssetFileDescriptor(documentUri(id), "r", cancellation);
-            if (asset == null) throw new IOException("動画を開けません。");
+            if (asset == null) throw new IOException(message(R.string.vault_saf_open_video_failed));
             FileDescriptor fd = asset.getFileDescriptor();
             Os.lseek(fd, 0, OsConstants.SEEK_CUR); // Refuse pipes and nonseekable providers.
             StructStat stat = Os.fstat(fd);
@@ -159,13 +165,13 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
             long size = asset.getDeclaredLength() < 0 ? stat.st_size - start : asset.getDeclaredLength();
             if (!OsConstants.S_ISREG(stat.st_mode) || start < 0 || size < 0 || size > (1L << 40)
                     || start > stat.st_size || size > stat.st_size - start) {
-                throw new IOException("このフォルダー提供元は動画のシークに対応していません。");
+                throw new IOException(message(R.string.vault_saf_video_seek_unsupported));
             }
             LocalReader reader = new LocalReader(asset, start, size, stat.st_size);
             track(reader); return reader;
         } catch (IOException | ErrnoException | RuntimeException e) {
             if (asset != null) try { asset.close(); } catch (IOException ignored) { }
-            throw new IOException("動画にはシーク可能なローカルファイルが必要です。", e);
+            throw new IOException(message(R.string.vault_saf_video_requires_seekable_file), e);
         }
     }
 
@@ -181,18 +187,18 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
             RemoteStore.checkRange(size, position, destination, offset, length);
             try {
                 check();
-                if (Os.fstat(asset.getFileDescriptor()).st_size != containerSize) throw new IOException("再生中に動画が変更されました。");
+                if (Os.fstat(asset.getFileDescriptor()).st_size != containerSize) throw new IOException(message(R.string.vault_saf_video_changed));
                 int used = 0;
                 while (used < length) {
                     check();
                     int count = Os.pread(asset.getFileDescriptor(), destination, offset + used, length - used, start + position + used);
-                    if (count <= 0) throw new IOException("動画が途中で切れています。");
+                    if (count <= 0) throw new IOException(message(R.string.vault_saf_video_truncated));
                     used += count;
                 }
                 check();
-            } catch (ErrnoException e) { throw new IOException("動画の読み込みが中断されました。", e); }
+            } catch (ErrnoException e) { throw new IOException(message(R.string.vault_saf_video_read_interrupted), e); }
         }
-        private void check() throws IOException { ensureOpen(); if (ended) throw new IOException("動画の読み込みは終了しました。"); }
+        private void check() throws IOException { ensureOpen(); if (ended) throw new IOException(message(R.string.vault_saf_video_reader_closed)); }
         @Override public void close() {
             ended = true; untrack(this);
             try { asset.close(); } catch (IOException ignored) { }
@@ -203,11 +209,11 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         requireWritableScope();
         Record record = record(id);
         if (record.document.directory || (record.flags & DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT) != 0) {
-            throw new IOException("ファイルの保存先が不正です。");
+            throw new IOException(message(R.string.vault_saf_invalid_file_destination));
         }
         requireFlag(record, DocumentsContract.Document.FLAG_SUPPORTS_WRITE);
         try (AssetFileDescriptor descriptor = resolver.openAssetFileDescriptor(documentUri(id), "wt", cancellation)) {
-            if (descriptor == null) throw new IOException("ファイルを書き込めません。");
+            if (descriptor == null) throw new IOException(message(R.string.vault_saf_write_file_failed));
             try (OutputStream output = descriptor.createOutputStream()) {
                 track(output);
                 try {
@@ -228,12 +234,12 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         if (expectedSize < 0) throw new IOException("Invalid ciphertext size.");
         Record record = record(id);
         if (record.document.directory || (record.flags & DocumentsContract.Document.FLAG_VIRTUAL_DOCUMENT) != 0) {
-            throw new IOException("ファイルの保存先が不正です。");
+            throw new IOException(message(R.string.vault_saf_invalid_file_destination));
         }
         requireFlag(record, DocumentsContract.Document.FLAG_SUPPORTS_WRITE);
         byte[] bytes = new byte[(int) Math.min(Math.max(1, expectedSize), STREAM_BUFFER_BYTES)];
         try (AssetFileDescriptor descriptor = resolver.openAssetFileDescriptor(documentUri(id), "wt", cancellation)) {
-            if (descriptor == null) throw new IOException("ファイルを書き込めません。");
+            if (descriptor == null) throw new IOException(message(R.string.vault_saf_write_file_failed));
             try (OutputStream output = descriptor.createOutputStream()) {
                 track(output);
                 try {
@@ -269,7 +275,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     @Override public LocalStore.Document create(String parentId, String name, boolean directory) throws IOException {
         requireWritableScope();
         Record parent = record(parentId);
-        if (!parent.document.directory) throw new IOException("保存先がフォルダーではありません。");
+        if (!parent.document.directory) throw new IOException(message(R.string.vault_saf_destination_not_folder));
         requireFlag(parent, DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE);
         try {
             ensureOpen();
@@ -290,17 +296,17 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
 
     @Override public void delete(String id) throws IOException {
         requireWritableScope();
-        if (root.equals(id)) throw new IOException("保管庫ルートは削除できません。");
+        if (root.equals(id)) throw new IOException(message(R.string.vault_saf_delete_root_denied));
         requireFlag(record(id), DocumentsContract.Document.FLAG_SUPPORTS_DELETE);
         try {
             ensureOpen();
-            if (!DocumentsContract.deleteDocument(resolver, documentUri(id))) throw new IOException("作業ファイルを削除できません。");
+            if (!DocumentsContract.deleteDocument(resolver, documentUri(id))) throw new IOException(message(R.string.vault_saf_remove_work_file_failed));
         } catch (RuntimeException e) { throw providerFailure(e); }
     }
 
     private LocalStore.Document returnedDocument(Uri uri) throws IOException {
         if (uri == null || !"content".equals(uri.getScheme()) || !tree.getAuthority().equals(uri.getAuthority())) {
-            throw new IOException("フォルダー提供元が無効な結果を返しました。");
+            throw new IOException(message(R.string.vault_saf_invalid_provider_result));
         }
         return record(DocumentsContract.getDocumentId(uri)).document;
     }
@@ -357,7 +363,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
             try {
                 Uri rootUri = DocumentsContract.buildDocumentUriUsingTree(tree, root);
                 if (!DocumentsContract.isChildDocument(resolver, rootUri, uri)) {
-                    throw new IOException("選択した保管庫の外へのアクセスを拒否しました。");
+                    throw new IOException(message(R.string.vault_saf_outside_vault_denied));
                 }
             } catch (RuntimeException e) { throw providerFailure(e); }
         }
@@ -365,9 +371,9 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
     }
     private Record record(String id) throws IOException {
         try (Cursor cursor = resolver.query(documentUri(id), COLUMNS, null, cancellation)) {
-            if (cursor == null || !cursor.moveToFirst()) throw new IOException("保管庫のファイルが見つかりません。");
+            if (cursor == null || !cursor.moveToFirst()) throw new IOException(message(R.string.vault_saf_file_not_found));
             Record record = fromCursor(cursor);
-            if (!id.equals(record.document.id) || cursor.moveToNext()) throw new IOException("フォルダーの応答が不正です。");
+            if (!id.equals(record.document.id) || cursor.moveToNext()) throw new IOException(message(R.string.vault_saf_invalid_folder_response));
             ensureOpen(); return record;
         } catch (RuntimeException e) { throw providerFailure(e); }
     }
@@ -375,7 +381,7 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         String id = cursor.getString(cursor.getColumnIndexOrThrow(COLUMNS[0]));
         String name = cursor.getString(cursor.getColumnIndexOrThrow(COLUMNS[1]));
         String mime = cursor.getString(cursor.getColumnIndexOrThrow(COLUMNS[2]));
-        if (id == null || name == null || mime == null) throw new IOException("フォルダーの応答が不正です。");
+        if (id == null || name == null || mime == null) throw new IOException(message(R.string.vault_saf_invalid_folder_response));
         int modifiedColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
         Long lastModifiedMillis = modifiedColumn >= 0 && !cursor.isNull(modifiedColumn)
                 ? cursor.getLong(modifiedColumn) : null;
@@ -389,19 +395,24 @@ final class SafDocumentTree implements LocalStore.DocumentTree {
         Record(LocalStore.Document document, int flags) { this.document = document; this.flags = flags; }
     }
     private static void requireFlag(Record record, int flag) throws IOException {
-        if ((record.flags & flag) == 0) throw new IOException("このフォルダー提供元は必要な書き込み操作に対応していません。");
+        if ((record.flags & flag) == 0) throw new IOException(message(R.string.vault_saf_provider_write_unsupported));
     }
     private static IOException providerFailure(RuntimeException cause) {
-        return new IOException("フォルダーへのアクセス権または提供元の対応機能を確認してください。", cause);
+        return new IOException(message(R.string.vault_saf_provider_failure), cause);
     }
-    private void ensureOpen() throws IOException { if (closed) throw new IOException("保管庫はロックされています。"); }
+    private void ensureOpen() throws IOException { if (closed) throw new IOException(message(R.string.vault_saf_locked)); }
     private void track(Closeable stream) throws IOException {
         synchronized (gate) {
-            if (closed) { stream.close(); throw new IOException("保管庫はロックされています。"); }
+            if (closed) { stream.close(); throw new IOException(message(R.string.vault_saf_locked)); }
             streams.add(stream);
         }
     }
     private void untrack(Closeable stream) { synchronized (gate) { streams.remove(stream); } }
+
+    private static String message(@StringRes int resource) {
+        return ContextCompat.getString(AppProviderKt.getApplication(), resource);
+    }
+
     @Override public void close() {
         List<Closeable> owned;
         synchronized (gate) { closed = true; owned = new ArrayList<>(streams); streams.clear(); if (sourcePaths != null) sourcePaths.clear(); }

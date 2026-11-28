@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">الطرق المحفوظة لفتح قفل الخزائن</string>
+    <string name="vault_manage_summary">اشتراط التحقّق باستخدام المقاييس الحيوية أو إزالة طريقة فتح قفل محفوظة</string>
+    <string name="vault_unlock_biometric_action">فتح القفل باستخدام المقاييس الحيوية</string>
+    <string name="vault_unlock_until_restart">إبقاء القفل مفتوحًا حتى إعادة التشغيل</string>
+    <string name="solid_explorer_unlock_title">فتح قفل مجلد Solid Explorer</string>
+    <string name="solid_explorer_password">كلمة المرور</string>
+    <string name="solid_explorer_unlock_error">تعذّر فتح قفل هذا المجلد. تحقّق من كلمة المرور وتأكّد من اكتمال محتويات المجلد المشفّر.</string>
+    <string name="cryptomator_unlock_action">فتح القفل</string>
+    <string name="video_controls_rotate">تدوير الشاشة</string>
+    <string name="video_controls_brightness">السطوع %1$d%%</string>
+</resources>

@@ -91,6 +91,7 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
         passwordLayout = TextInputLayout(context).apply {
             hint = getString(R.string.solid_explorer_create_password)
             endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+            errorIconDrawable = null
             isSaveEnabled = false
         }
         passwordInput = TextInputEditText(passwordLayout.context).apply {
@@ -104,6 +105,7 @@ class SolidExplorerCreateDialogFragment : DialogFragment() {
         confirmationLayout = TextInputLayout(context).apply {
             hint = getString(R.string.solid_explorer_create_confirm_password)
             endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+            errorIconDrawable = null
             isSaveEnabled = false
         }
         confirmationInput = TextInputEditText(confirmationLayout.context).apply {

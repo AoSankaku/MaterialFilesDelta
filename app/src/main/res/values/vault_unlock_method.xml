@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_vaults_title">Encrypted vaults</string>
     <string name="vault_unlock_method">Vault unlock method</string>
     <string name="vault_unlock_method_current">Unlock method · %1$s</string>
     <string name="vault_unlock_password_only">Password only</string>

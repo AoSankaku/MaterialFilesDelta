@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Cofres encriptados</string>
+    <string name="vault_lock_on_screen_off_title">Bloquear os cofres ao desligar o ecrã</string>
+    <string name="vault_lock_on_screen_off_summary">Bloqueia de imediato todas as pastas do Cryptomator e do Solid Explorer. As operações com ficheiros nestas pastas podem ser interrompidas.</string>
+    <string name="vault_unlock_until_restart_warning">O cofre permanecerá desbloqueado mesmo se o ecrã entrar em suspensão ou a aplicação for fechada. Qualquer pessoa que possa utilizar este dispositivo desbloqueado poderá abrir o cofre sem introduzir a palavra-passe. Para revogar esta autorização, reinicie o dispositivo ou bloqueie o cofre manualmente.</string>
+    <string name="vault_manage_actions_delete">Ao remover o método de desbloqueio guardado, a chave correspondente é eliminada. Para voltar a abrir o cofre, terá de introduzir a palavra-passe.</string>
+    <string name="vault_manage_actions_biometric">Autentique-se agora através de biometria para que esta seja exigida nos próximos desbloqueios com o método guardado. Se remover o método, terá de introduzir a palavra-passe do cofre.</string>
+    <string name="vault_manage_actions_enroll">Exigir a autenticação biométrica desativa o desbloqueio automático. Da próxima vez que abrir o cofre, introduza a palavra-passe e confirme através de biometria para configurar o método. Se remover o método guardado, só poderá desbloquear o cofre com a palavra-passe.</string>
+    <string name="solid_explorer_write_warning">O formato Solid Explorer não deteta alterações indevidas no conteúdo encriptado dos ficheiros. Escrever com esta aplicação também pode provocar problemas de compatibilidade com o Solid Explorer. Faça uma cópia de segurança da pasta encriptada antes de efetuar alterações. Permitir a escrita nas pastas compatíveis do Solid Explorer neste dispositivo?</string>
+</resources>

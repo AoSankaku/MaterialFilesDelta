@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Bilik kebal yang disulitkan</string>
+    <string name="vault_lock_on_screen_off_title">Kunci bilik kebal apabila skrin dimatikan</string>
+    <string name="vault_lock_on_screen_off_summary">Mengunci semua folder Cryptomator dan Solid Explorer dengan serta-merta. Operasi fail dalam folder itu mungkin terganggu.</string>
+    <string name="vault_unlock_until_restart_warning">Bilik kebal ini akan kekal tidak berkunci walaupun skrin memasuki mod tidur atau apl ditutup. Sesiapa yang boleh menggunakan peranti yang telah dibuka kuncinya ini boleh membuka bilik kebal tanpa kata laluannya. Mulakan semula peranti atau kunci bilik kebal secara manual untuk menarik balik kebenaran ini.</string>
+    <string name="vault_manage_actions_delete">Mengalih keluar kaedah buka kunci yang disimpan akan memadamkan kunci yang berkaitan. Kata laluan bilik kebal diperlukan untuk membukanya semula.</string>
+    <string name="vault_manage_actions_biometric">Sahkan identiti dengan biometrik sekarang supaya pengesahan biometrik diperlukan setiap kali anda menggunakan kaedah buka kunci yang disimpan. Jika kaedah itu dialih keluar, anda perlu memasukkan kata laluan bilik kebal.</string>
+    <string name="vault_manage_actions_enroll">Apabila pengesahan biometrik diwajibkan, bilik kebal tidak lagi dibuka kuncinya secara automatik. Apabila membukanya lagi, masukkan kata laluan dan sahkan identiti dengan biometrik untuk menyediakan kaedah itu. Jika kaedah yang disimpan dialih keluar, bilik kebal hanya boleh dibuka dengan kata laluan.</string>
+    <string name="solid_explorer_write_warning">Format Solid Explorer tidak mengesan gangguan pada kandungan fail yang disulitkan. Menulis menggunakan apl ini juga boleh menyebabkan masalah keserasian dengan Solid Explorer. Sandarkan folder yang disulitkan sebelum membuat perubahan. Benarkan penulisan pada folder Solid Explorer yang disokong pada peranti ini?</string>
+</resources>

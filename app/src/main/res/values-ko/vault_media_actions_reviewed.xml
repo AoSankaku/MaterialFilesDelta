@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">저장된 보관함 잠금 해제 방법</string>
+    <string name="vault_manage_summary">생체 인증을 필수로 설정하거나 저장된 잠금 해제 방법을 삭제합니다.</string>
+    <string name="vault_unlock_biometric_action">생체 인증으로 잠금 해제</string>
+    <string name="vault_unlock_until_restart">기기를 다시 시작할 때까지 잠금 해제 상태 유지</string>
+    <string name="solid_explorer_unlock_title">Solid Explorer 폴더 잠금 해제</string>
+    <string name="solid_explorer_password">비밀번호</string>
+    <string name="solid_explorer_unlock_error">이 폴더의 잠금을 해제할 수 없습니다. 비밀번호를 확인하고 암호화 폴더에 필요한 파일이 모두 있는지 확인하세요.</string>
+    <string name="cryptomator_unlock_action">잠금 해제</string>
+    <string name="video_controls_rotate">화면 회전</string>
+    <string name="video_controls_brightness">밝기 %1$d%%</string>
+</resources>

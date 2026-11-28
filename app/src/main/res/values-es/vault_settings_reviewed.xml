@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Cajas fuertes cifradas</string>
+    <string name="vault_lock_on_screen_off_title">Bloquear las cajas fuertes al apagarse la pantalla</string>
+    <string name="vault_lock_on_screen_off_summary">Bloquea de inmediato todas las carpetas de Cryptomator y Solid Explorer. Las operaciones con archivos en esas carpetas podrían interrumpirse.</string>
+    <string name="vault_unlock_until_restart_warning">La caja fuerte seguirá desbloqueada aunque la pantalla entre en reposo o se cierre la aplicación. Cualquiera que pueda usar este dispositivo desbloqueado podrá abrirla sin su contraseña. Para revocar este permiso, reinicia el dispositivo o bloquea la caja fuerte manualmente.</string>
+    <string name="vault_manage_actions_delete">Al eliminar el método de desbloqueo guardado, se eliminará su clave. Para volver a abrir la caja fuerte, necesitarás su contraseña.</string>
+    <string name="vault_manage_actions_biometric">Autentícate ahora con datos biométricos para que sean necesarios cada vez que desbloquees la caja fuerte con el método guardado. Si eliminas ese método, necesitarás la contraseña de la caja fuerte.</string>
+    <string name="vault_manage_actions_enroll">Al exigir la autenticación biométrica, se desactiva el desbloqueo automático. La próxima vez que abras la caja fuerte, introduce su contraseña y autentícate con tus datos biométricos para configurar el método. Si eliminas el método guardado, solo podrás desbloquearla con su contraseña.</string>
+    <string name="solid_explorer_write_warning">El formato de Solid Explorer no detecta alteraciones en el contenido cifrado de los archivos. Escribir con esta aplicación también puede causar problemas de compatibilidad con Solid Explorer. Haz una copia de seguridad de la carpeta cifrada antes de hacer cambios. ¿Permitir la escritura en las carpetas de Solid Explorer compatibles de este dispositivo?</string>
+</resources>

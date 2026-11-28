@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Cofres criptografados</string>
+    <string name="vault_lock_on_screen_off_title">Bloquear cofres ao apagar a tela</string>
+    <string name="vault_lock_on_screen_off_summary">Bloqueia imediatamente todas as pastas do Cryptomator e do Solid Explorer. As operações com arquivos nessas pastas podem ser interrompidas.</string>
+    <string name="vault_unlock_until_restart_warning">O cofre continuará desbloqueado mesmo se a tela apagar ou o app for fechado. Qualquer pessoa que possa usar este dispositivo desbloqueado poderá abrir o cofre sem digitar a senha. Para revogar essa autorização, reinicie o dispositivo ou bloqueie o cofre manualmente.</string>
+    <string name="vault_manage_actions_delete">Remover o método de desbloqueio salvo exclui a chave correspondente. Para abrir o cofre novamente, será preciso digitar a senha dele.</string>
+    <string name="vault_manage_actions_biometric">Faça a autenticação biométrica agora para exigi-la nos próximos desbloqueios com o método salvo. Se você remover esse método, precisará digitar a senha do cofre.</string>
+    <string name="vault_manage_actions_enroll">Exigir autenticação biométrica desativa o desbloqueio automático. Na próxima vez que abrir o cofre, digite a senha e confirme com a biometria para configurar o método. Se você remover o método salvo, só será possível desbloquear o cofre com a senha.</string>
+    <string name="solid_explorer_write_warning">O formato do Solid Explorer não detecta adulterações no conteúdo criptografado dos arquivos. Gravar com este app também pode causar problemas de compatibilidade com o Solid Explorer. Faça backup da pasta criptografada antes de fazer alterações. Permitir a gravação nas pastas compatíveis do Solid Explorer neste dispositivo?</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Seifuri criptate</string>
+    <string name="vault_lock_on_screen_off_title">Blochează seifurile la stingerea ecranului</string>
+    <string name="vault_lock_on_screen_off_summary">Blochează imediat toate dosarele Cryptomator și Solid Explorer. Operațiunile cu fișierele din aceste dosare pot fi întrerupte.</string>
+    <string name="vault_unlock_until_restart_warning">Seiful va rămâne deblocat chiar dacă ecranul intră în repaus sau aplicația se închide. Oricine poate folosi acest dispozitiv deblocat va putea deschide seiful fără parola acestuia. Pentru a revoca această permisiune, repornește dispozitivul sau blochează manual seiful.</string>
+    <string name="vault_manage_actions_delete">Eliminarea metodei de deblocare salvate șterge cheia acesteia. Va trebui să introduci parola seifului pentru a-l deschide din nou.</string>
+    <string name="vault_manage_actions_biometric">Autentifică-te acum prin biometrie pentru ca aceasta să fie obligatorie la deblocările viitoare cu metoda salvată. Dacă elimini metoda salvată, vei avea nevoie de parola seifului.</string>
+    <string name="vault_manage_actions_enroll">Impunerea autentificării biometrice dezactivează deblocarea automată. Data viitoare când deschizi seiful, introdu parola și confirmă prin biometrie pentru a configura metoda. Dacă elimini metoda salvată, vei putea debloca seiful doar cu parola.</string>
+    <string name="solid_explorer_write_warning">Formatul Solid Explorer nu detectează modificările neautorizate ale conținutului criptat al fișierelor. Scrierea cu această aplicație poate provoca și probleme de compatibilitate cu Solid Explorer. Fă o copie de rezervă a dosarului criptat înainte să-l modifici. Permiți scrierea în dosarele Solid Explorer acceptate pe acest dispozitiv?</string>
+</resources>

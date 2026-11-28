@@ -4,10 +4,11 @@ package me.zhanghai.android.files.viewer.video
 
 import android.view.Window
 import androidx.annotation.MainThread
+import androidx.lifecycle.ViewModel
 
-/** Keeps the brightness adjustment across video pages, separately from their decoders. */
+/** Keeps the brightness adjustment across video pages and activity recreation. */
 @MainThread
-class VideoBrightnessSession {
+class VideoBrightnessSession : ViewModel() {
     internal var brightness: Float? = null
         private set
     private var activeOwner: Any? = null
@@ -37,10 +38,12 @@ class VideoBrightnessSession {
         applyBrightness(brightness ?: originalScreenBrightness)
     }
 
-    fun clear() {
+    internal fun clear() {
         activeOwner?.let(::deactivate)
         brightness = null
     }
+
+    override fun onCleared() = clear()
 
     private fun applyBrightness(brightness: Float) {
         val window = activeWindow ?: return

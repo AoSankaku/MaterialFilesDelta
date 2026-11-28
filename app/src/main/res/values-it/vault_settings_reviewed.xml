@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Casseforti cifrate</string>
+    <string name="vault_lock_on_screen_off_title">Blocca le casseforti quando lo schermo si spegne</string>
+    <string name="vault_lock_on_screen_off_summary">Blocca subito tutte le cartelle Cryptomator e Solid Explorer. Le operazioni sui file in corso in queste cartelle potrebbero interrompersi.</string>
+    <string name="vault_unlock_until_restart_warning">La cassaforte resterà sbloccata anche se lo schermo va in sospensione o se l’app si chiude. Chiunque possa utilizzare questo dispositivo sbloccato potrà aprirla senza la password. Per revocare questa autorizzazione, riavvia il dispositivo o blocca la cassaforte manualmente.</string>
+    <string name="vault_manage_actions_delete">Rimuovere il metodo di sblocco salvato elimina la chiave corrispondente. Per riaprire la cassaforte servirà la sua password.</string>
+    <string name="vault_manage_actions_biometric">Autenticati ora con i dati biometrici per renderli obbligatori quando sblocchi la cassaforte con il metodo salvato. Se rimuovi il metodo, dovrai inserire la password della cassaforte.</string>
+    <string name="vault_manage_actions_enroll">Rendere obbligatoria l’autenticazione biometrica disattiva lo sblocco automatico. La prossima volta che apri la cassaforte, inserisci la sua password e conferma con i dati biometrici per configurare il metodo. Se rimuovi il metodo salvato, potrai sbloccare la cassaforte solo con la sua password.</string>
+    <string name="solid_explorer_write_warning">Il formato Solid Explorer non rileva le manomissioni del contenuto cifrato dei file. La scrittura con questa app può inoltre causare problemi di compatibilità con Solid Explorer. Esegui un backup della cartella cifrata prima di modificarla. Consentire la scrittura nelle cartelle Solid Explorer supportate su questo dispositivo?</string>
+</resources>

@@ -17,8 +17,10 @@ import java8.nio.file.attribute.BasicFileAttributeView
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import java.io.IOException
-import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.CryptomatorFileAttributes
 import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.provider.linux.isLinuxPath
 
 private const val VAULT_COPY_BUFFER_BYTES = 64 * 1024L
 
@@ -54,11 +56,16 @@ internal object ForeignCopyMove {
                 }
                 source.newInputStream(*openOptions).use { inputStream ->
                     if (target.isCryptomatorPath) {
+                        val lastModifiedMillis = when (sourceAttributes) {
+                            is CryptomatorFileAttributes -> sourceAttributes.lastModifiedMillis
+                            else -> sourceAttributes.lastModifiedTime()
+                                .takeIf { source.isLinuxPath || it != FileTime::class.EPOCH }?.toMillis()
+                        }
                         CryptomatorFileSystemProvider.copyFrom(
                             target, inputStream, sourceAttributes.size(), copyOptions.replaceExisting,
-                            copyOptions.progressIntervalMillis, copyOptions.progressListener
+                            copyOptions.progressIntervalMillis, copyOptions.progressListener, lastModifiedMillis
                         )
-                        return@use
+                        return
                     }
                     val outputStream = target.newOutputStream(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
                     var successful = false

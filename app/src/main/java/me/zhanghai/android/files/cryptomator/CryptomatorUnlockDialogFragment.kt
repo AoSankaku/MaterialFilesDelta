@@ -199,6 +199,7 @@ class CryptomatorUnlockDialogFragment : DialogFragment() {
             setPadding(padding, 0, padding, 0)
             hint = getString(if (args.solid) R.string.solid_explorer_password else R.string.cryptomator_password)
             endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+            errorIconDrawable = null
             isSaveEnabled = false
         }
         password = TextInputEditText(input.context).apply {

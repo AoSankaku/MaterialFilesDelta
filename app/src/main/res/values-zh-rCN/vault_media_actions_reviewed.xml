@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">已保存的保管库解锁方式</string>
+    <string name="vault_manage_summary">要求使用生物识别验证，或移除已保存的解锁方式</string>
+    <string name="vault_unlock_biometric_action">使用生物识别解锁</string>
+    <string name="vault_unlock_until_restart">保持解锁，直到设备重启</string>
+    <string name="solid_explorer_unlock_title">解锁 Solid Explorer 文件夹</string>
+    <string name="solid_explorer_password">密码</string>
+    <string name="solid_explorer_unlock_error">无法解锁此文件夹。请检查密码，并确认加密文件夹中的文件完整无缺。</string>
+    <string name="cryptomator_unlock_action">解锁</string>
+    <string name="video_controls_rotate">旋转屏幕</string>
+    <string name="video_controls_brightness">亮度 %1$d%%</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Zaszyfrowane sejfy</string>
+    <string name="vault_lock_on_screen_off_title">Blokuj sejfy po wyłączeniu ekranu</string>
+    <string name="vault_lock_on_screen_off_summary">Natychmiast blokuje wszystkie foldery Cryptomator i Solid Explorer. Operacje na plikach w tych folderach mogą zostać przerwane.</string>
+    <string name="vault_unlock_until_restart_warning">Sejf pozostanie odblokowany również po wygaszeniu ekranu lub zamknięciu aplikacji. Każdy, kto może korzystać z tego odblokowanego urządzenia, będzie mógł otworzyć sejf bez podawania jego hasła. Aby cofnąć to zezwolenie, uruchom ponownie urządzenie lub ręcznie zablokuj sejf.</string>
+    <string name="vault_manage_actions_delete">Usunięcie zapisanej metody odblokowywania spowoduje usunięcie jej klucza. Do ponownego otwarcia sejfu będzie potrzebne jego hasło.</string>
+    <string name="vault_manage_actions_biometric">Uwierzytelnij się teraz biometrycznie, aby takie uwierzytelnianie było wymagane przy każdym użyciu zapisanej metody odblokowania. Jeśli usuniesz zapisaną metodę, do otwarcia sejfu będzie potrzebne hasło.</string>
+    <string name="vault_manage_actions_enroll">Wymaganie uwierzytelniania biometrycznego wyłącza automatyczne odblokowywanie. Przy następnym otwarciu sejfu wprowadź jego hasło i potwierdź swoją tożsamość biometrycznie, aby skonfigurować tę metodę. Po usunięciu zapisanej metody sejf będzie można odblokować tylko hasłem.</string>
+    <string name="solid_explorer_write_warning">Format Solid Explorer nie wykrywa manipulacji zaszyfrowaną zawartością plików. Zapisywanie w tej aplikacji może również spowodować problemy ze zgodnością z Solid Explorer. Przed wprowadzeniem zmian utwórz kopię zapasową zaszyfrowanego folderu. Zezwolić na zapis w obsługiwanych folderach Solid Explorer na tym urządzeniu?</string>
+</resources>

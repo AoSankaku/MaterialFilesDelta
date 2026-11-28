@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Gespeicherte Tresor-Entsperrmethoden</string>
+    <string name="vault_manage_summary">Biometrische Authentifizierung verlangen oder eine gespeicherte Entsperrmethode entfernen</string>
+    <string name="vault_unlock_biometric_action">Mit Biometrie entsperren</string>
+    <string name="vault_unlock_until_restart">Bis zum Neustart entsperrt lassen</string>
+    <string name="solid_explorer_unlock_title">Solid Explorer-Ordner entsperren</string>
+    <string name="solid_explorer_password">Passwort</string>
+    <string name="solid_explorer_unlock_error">Der Ordner konnte nicht entsperrt werden. Prüfen Sie das Passwort und stellen Sie sicher, dass der verschlüsselte Ordner vollständig ist.</string>
+    <string name="cryptomator_unlock_action">Entsperren</string>
+    <string name="video_controls_rotate">Bildschirm drehen</string>
+    <string name="video_controls_brightness">Helligkeit %1$d%%</string>
+</resources>

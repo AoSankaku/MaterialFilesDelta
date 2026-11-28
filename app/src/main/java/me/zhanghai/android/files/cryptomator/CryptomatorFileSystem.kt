@@ -38,6 +38,7 @@ import java8.nio.file.attribute.FileAttributeView
 import java8.nio.file.attribute.FileTime
 import java8.nio.file.attribute.UserPrincipalLookupService
 import java8.nio.file.spi.FileSystemProvider
+import kotlinx.parcelize.IgnoredOnParcel
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.compat.readBooleanCompat
@@ -193,7 +194,8 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         size: Long,
         replaceExisting: Boolean,
         progressIntervalMillis: Long,
-        progressListener: ((Long) -> Unit)?
+        progressListener: ((Long) -> Unit)?,
+        lastModifiedMillis: Long? = null
     ) {
         val path = file.requireCryptomatorPath()
         val fileSystem = path.fileSystem
@@ -210,7 +212,9 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
             if (existing == null) {
                 val absolute = path.toAbsolutePath().normalize()
                 val parent = absolute.parent ?: fileSystem.rootDirectory
-                fileSystem.writeNew(fileSystem.getDirectoryNode(parent), absolute.fileName.toString(), source)
+                fileSystem.writeNew(
+                    fileSystem.getDirectoryNode(parent), absolute.fileName.toString(), source, lastModifiedMillis
+                )
             } else {
                 fileSystem.overwrite(existing, source)
             }
@@ -413,7 +417,8 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
             sourcePath.fileSystem.register(input)
             input.use {
                 copyFrom(target, it, stream.size(), copyOptions.replaceExisting,
-                    copyOptions.progressIntervalMillis, copyOptions.progressListener)
+                    copyOptions.progressIntervalMillis, copyOptions.progressListener,
+                    sourceNode.solid?.document?.lastModifiedMillis)
             }
         } finally {
             input.close()
@@ -736,9 +741,11 @@ internal class CryptomatorFileSystem(
         }
     }
 
-    fun writeNew(parent: MountedVaultNode?, name: String, source: RemoteStore.Reader) {
+    fun writeNew(
+        parent: MountedVaultNode?, name: String, source: RemoteStore.Reader, lastModifiedMillis: Long? = null
+    ) {
         val solid = entry!!.solidFolder
-        if (solid != null) solid.writeNew(parent?.solid, name, source)
+        if (solid != null) solid.writeNew(parent?.solid, name, source, lastModifiedMillis)
         else entry.session.writeNew(parent?.cryptomator?.directoryId ?: "", name, source)
     }
 
@@ -788,9 +795,8 @@ internal class CryptomatorFileSystem(
 
     private fun toAttributes(node: MountedVaultNode?, size: Long): CryptomatorFileAttributes {
         val cipherPath = node?.encryptedId ?: "root"
-        val lastModifiedTime = FileTime.fromMillis(node?.solid?.document?.lastModifiedMillis ?: 0)
         return CryptomatorFileAttributes(
-            lastModifiedTime, FileTime.fromMillis(0), FileTime.fromMillis(0),
+            node?.solid?.document?.lastModifiedMillis, FileTime.fromMillis(0), FileTime.fromMillis(0),
             if (node == null || node.directory) BasicFileType.DIRECTORY else BasicFileType.REGULAR_FILE,
             size, CryptomatorFileKey(mountId, cipherPath)
         )
@@ -1256,13 +1262,16 @@ private data class CryptomatorFileKey(val mountId: String, val cipherPath: Strin
 
 @Parcelize
 internal class CryptomatorFileAttributes(
-    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime,
+    val lastModifiedMillis: Long?,
     override val lastAccessTime: @WriteWith<FileTimeParceler> FileTime,
     override val creationTime: @WriteWith<FileTimeParceler> FileTime,
     override val type: BasicFileType,
     override val size: Long,
     override val fileKey: Parcelable
-) : AbstractBasicFileAttributes()
+) : AbstractBasicFileAttributes() {
+    @IgnoredOnParcel
+    override val lastModifiedTime: FileTime = FileTime.fromMillis(lastModifiedMillis ?: 0)
+}
 
 private fun Path.requireCryptomatorPath(): CryptomatorPath =
     this as? CryptomatorPath ?: throw ProviderMismatchException(toString())

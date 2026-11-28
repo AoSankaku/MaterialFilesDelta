@@ -74,10 +74,10 @@ internal class ImageViewerAdapter(
     private val requestArchivePassword: suspend (Throwable) -> Boolean = { false },
     private val playbackSnapshots: MutableMap<Path, VideoPlaybackSnapshot> = mutableMapOf(),
     private val onOpenWith: (Path) -> Unit = {},
-    private val onMediaError: (Path) -> Unit = {}
+    private val onMediaError: (Path) -> Unit = {},
+    private val videoBrightnessSession: VideoBrightnessSession = VideoBrightnessSession()
 ) : SimpleAdapter<Path, ImageViewerAdapter.ViewHolder>() {
     private val boundHolders = linkedSetOf<ViewHolder>()
-    private val videoBrightnessSession = VideoBrightnessSession()
     private val secureImages = SecureGalleryImages(
         load = { activity, path, decoded, failed ->
             lifecycleOwner.lifecycleScope.loadSecureGalleryImage(activity, path, decoded, failed)
@@ -205,7 +205,6 @@ internal class ImageViewerAdapter(
             disposeNativeViews(holder)
         }
         boundHolders.clear()
-        videoBrightnessSession.clear()
     }
 
     private fun updateActivePages() {

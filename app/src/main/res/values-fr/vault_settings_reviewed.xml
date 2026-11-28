@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Coffres chiffrés</string>
+    <string name="vault_lock_on_screen_off_title">Verrouiller les coffres à l’extinction de l’écran</string>
+    <string name="vault_lock_on_screen_off_summary">Verrouille immédiatement tous les dossiers Cryptomator et Solid Explorer. Les opérations sur les fichiers dans ces dossiers risquent d’être interrompues.</string>
+    <string name="vault_unlock_until_restart_warning">Le coffre restera déverrouillé même si l’écran se met en veille ou si l’application se ferme. Toute personne pouvant utiliser cet appareil déverrouillé pourra ouvrir le coffre sans son mot de passe. Pour révoquer cette autorisation, redémarrez l’appareil ou verrouillez le coffre manuellement.</string>
+    <string name="vault_manage_actions_delete">La suppression de la méthode de déverrouillage enregistrée efface sa clé. Pour rouvrir le coffre, vous devrez saisir son mot de passe.</string>
+    <string name="vault_manage_actions_biometric">Authentifiez-vous maintenant par biométrie pour rendre cette authentification obligatoire lors des prochains déverrouillages avec la méthode enregistrée. Si vous supprimez cette méthode, le mot de passe du coffre sera nécessaire.</string>
+    <string name="vault_manage_actions_enroll">Rendre la biométrie obligatoire désactive le déverrouillage automatique. À la prochaine ouverture, saisissez le mot de passe du coffre et confirmez votre identité par biométrie pour configurer cette méthode. Si vous supprimez la méthode enregistrée, seul le mot de passe permettra de déverrouiller le coffre.</string>
+    <string name="solid_explorer_write_warning">Le format Solid Explorer ne détecte pas les modifications malveillantes du contenu chiffré des fichiers. Écrire avec cette application peut aussi entraîner des problèmes de compatibilité avec Solid Explorer. Sauvegardez votre dossier chiffré avant de le modifier. Autoriser l’écriture dans les dossiers Solid Explorer pris en charge sur cet appareil ?</string>
+</resources>

@@ -11,6 +11,8 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 
+import me.zhanghai.android.files.R;
+
 /** RAM-only, non-saveable image surface with pinch zoom, panning and double-tap reset. */
 final class ZoomImageView extends View {
     private final float maximumScale;
@@ -31,7 +33,7 @@ final class ZoomImageView extends View {
         setSaveEnabled(false);
         setFocusable(true);
         setClickable(true);
-        setContentDescription("画像を拡大・縮小して表示します");
+        setContentDescription(context.getString(R.string.secure_preview_zoom_description));
         setMinimumHeight(Math.round(320 * getResources().getDisplayMetrics().density));
         scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScaleBegin(ScaleGestureDetector detector) { pinching = true; return true; }

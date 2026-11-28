@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">Métodos guardados para desbloquear cajas fuertes</string>
+    <string name="vault_manage_summary">Exige la autenticación biométrica o elimina un método de desbloqueo guardado</string>
+    <string name="vault_unlock_biometric_action">Desbloquear con biometría</string>
+    <string name="vault_unlock_until_restart">Mantener desbloqueada hasta reiniciar</string>
+    <string name="solid_explorer_unlock_title">Desbloquear carpeta de Solid Explorer</string>
+    <string name="solid_explorer_password">Contraseña</string>
+    <string name="solid_explorer_unlock_error">No se pudo desbloquear la carpeta. Comprueba la contraseña y asegúrate de que no falte ningún archivo en la carpeta cifrada.</string>
+    <string name="cryptomator_unlock_action">Desbloquear</string>
+    <string name="video_controls_rotate">Girar pantalla</string>
+    <string name="video_controls_brightness">Brillo %1$d%%</string>
+</resources>

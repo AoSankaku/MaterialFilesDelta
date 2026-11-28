@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_vaults_title">Şifrelenmiş kasalar</string>
+    <string name="vault_lock_on_screen_off_title">Ekran kapandığında kasaları kilitle</string>
+    <string name="vault_lock_on_screen_off_summary">Tüm Cryptomator ve Solid Explorer klasörlerini hemen kilitler. Bu klasörlerde devam eden dosya işlemleri kesintiye uğrayabilir.</string>
+    <string name="vault_unlock_until_restart_warning">Ekran uykuya geçse veya uygulama kapatılsa bile bu kasanın kilidi açık kalır. Kilidi açık olan bu cihazı kullanabilen herkes parola girmeden kasayı açabilir. Bu izni kaldırmak için cihazı yeniden başlatın veya kasayı elle kilitleyin.</string>
+    <string name="vault_manage_actions_delete">Kayıtlı kilit açma yöntemini kaldırdığınızda ilgili anahtar silinir. Kasayı yeniden açmak için kasa parolasını girmeniz gerekir.</string>
+    <string name="vault_manage_actions_biometric">Kaydedilen yöntemle daha sonraki kilit açma işlemlerinde de biyometrik doğrulama gerektirmek için şimdi biyometrik kimliğinizi doğrulayın. Kayıtlı yöntemi kaldırdığınızda kasa parolasını girmeniz gerekir.</string>
+    <string name="vault_manage_actions_enroll">Biyometrik doğrulamayı zorunlu kılmak otomatik kilit açmayı kapatır. Kasayı bir sonraki açışınızda parolasını girin ve bu yöntemi ayarlamak için biyometrik kimliğinizi doğrulayın. Kayıtlı yöntemi kaldırırsanız kasanın kilidini yalnızca parolayla açabilirsiniz.</string>
+    <string name="solid_explorer_write_warning">Solid Explorer biçimi, şifrelenmiş dosya içeriğine yapılan müdahaleleri algılamaz. Bu uygulamayla yazmak ayrıca Solid Explorer ile uyumluluk sorunlarına yol açabilir. Değişiklik yapmadan önce şifrelenmiş klasörünüzü yedekleyin. Bu cihazdaki desteklenen Solid Explorer klasörlerine yazmaya izin verilsin mi?</string>
+</resources>

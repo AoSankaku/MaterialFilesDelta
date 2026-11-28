@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="vault_manage_title">वॉल्ट अनलॉक करने के सेव किए गए तरीके</string>
+    <string name="vault_manage_summary">बायोमेट्रिक पुष्टि ज़रूरी करें या अनलॉक करने का सेव किया गया तरीका हटाएँ</string>
+    <string name="vault_unlock_biometric_action">बायोमेट्रिक पुष्टि से अनलॉक करें</string>
+    <string name="vault_unlock_until_restart">डिवाइस रीस्टार्ट होने तक अनलॉक रखें</string>
+    <string name="solid_explorer_unlock_title">Solid Explorer फ़ोल्डर अनलॉक करें</string>
+    <string name="solid_explorer_password">पासवर्ड</string>
+    <string name="solid_explorer_unlock_error">यह फ़ोल्डर अनलॉक नहीं हो सका। पासवर्ड जाँचें और पक्का करें कि एन्क्रिप्टेड फ़ोल्डर में सभी ज़रूरी फ़ाइलें मौजूद हैं।</string>
+    <string name="cryptomator_unlock_action">अनलॉक करें</string>
+    <string name="video_controls_rotate">स्क्रीन घुमाएँ</string>
+    <string name="video_controls_brightness">चमक %1$d%%</string>
+    <string name="settings_title">सेटिंग</string>
+</resources>

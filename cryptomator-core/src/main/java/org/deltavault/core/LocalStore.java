@@ -74,6 +74,14 @@ public final class LocalStore implements RemoteStore {
         default void write(String id, ReadableByteChannel ciphertext, long size) throws IOException {
             throw new IOException("This folder provider does not support streamed writes");
         }
+        /** Writes a staged file, preserving its modification time when one is supplied. */
+        default void write(String id, ReadableByteChannel ciphertext, long size, Long lastModifiedMillis)
+                throws IOException {
+            if (lastModifiedMillis != null) {
+                throw new IOException("This folder provider cannot preserve modification times");
+            }
+            write(id, ciphertext, size);
+        }
         default Reader openReader(String id) throws IOException {
             throw new IOException("This folder provider does not support seekable files");
         }

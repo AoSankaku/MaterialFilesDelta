@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.viewModels
 import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
@@ -22,10 +23,12 @@ import java8.nio.file.Path
 /** Plays audio or video in-app so an unlocked vault stays foreground-owned. */
 class VideoPreviewActivity : AppActivity() {
     private var playerView: VideoPlaybackView? = null
+    private val brightnessSession by viewModels<VideoBrightnessSession>()
     private var lockListenerRegistered = false
     private val lockListener = Runnable {
         playerView?.clearSource()
         playerView = null
+        brightnessSession.clear()
         intent.extraPath = null
         if (!isFinishing) finish()
     }
@@ -54,7 +57,7 @@ class VideoPreviewActivity : AppActivity() {
         }
         val playbackSnapshot = savedInstanceState?.let(::readPlaybackSnapshot)
             ?: VideoPlaybackSnapshot.DEFAULT
-        playerView = VideoPlaybackView(this).also { view ->
+        playerView = VideoPlaybackView(this, brightnessSession = brightnessSession).also { view ->
             setContentView(view)
             view.open(path, mimeType, playbackSnapshot)
         }

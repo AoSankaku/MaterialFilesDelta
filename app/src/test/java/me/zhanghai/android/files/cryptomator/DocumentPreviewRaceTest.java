@@ -301,7 +301,8 @@ public class DocumentPreviewRaceTest {
     private static final class FakeRenderer extends IPreviewRenderer.Stub {
         final List<Integer> pages = new ArrayList<>();
         final List<Long> closedTokens = new ArrayList<>();
-        @Override public void open(long token, ParcelFileDescriptor source, String kind, IPreviewCallback callback) { }
+        @Override public void open(long token, ParcelFileDescriptor source, String kind, int initialPage,
+                                   IPreviewCallback callback) { }
         @Override public void renderPage(long token, int pageIndex) { pages.add(pageIndex); }
         @Override public void close(long token) { closedTokens.add(token); }
     }

@@ -33,13 +33,14 @@ public final class PreviewRendererService extends Service {
     private volatile boolean destroyed;
 
     private final IPreviewRenderer.Stub binder = new IPreviewRenderer.Stub() {
-        @Override public void open(long token, ParcelFileDescriptor source, String kind, IPreviewCallback callback) {
+        @Override public void open(long token, ParcelFileDescriptor source, String kind, int initialPage,
+                                   IPreviewCallback callback) {
             if (source == null || callback == null || token <= 0 || !("pdf".equals(kind) || PreviewImageDecoder.isKind(kind))) {
                 closeQuietly(source); fail(callback, token); return;
             }
             Handler target = worker;
             if (target == null || destroyed) { closeQuietly(source); fail(callback, token); return; }
-            if (!target.post(() -> openOnWorker(token, source, kind, callback))) closeQuietly(source);
+            if (!target.post(() -> openOnWorker(token, source, kind, initialPage, callback))) closeQuietly(source);
         }
 
         @Override public void renderPage(long token, int pageIndex) {
@@ -72,7 +73,8 @@ public final class PreviewRendererService extends Service {
         return false;
     }
 
-    private void openOnWorker(long token, ParcelFileDescriptor input, String kind, IPreviewCallback callback) {
+    private void openOnWorker(long token, ParcelFileDescriptor input, String kind, int initialPage,
+                              IPreviewCallback callback) {
         closeState(token);
         if (destroyed) { closeQuietly(input); fail(callback, token); return; }
         State state = new State(token, kind, callback);
@@ -84,7 +86,7 @@ public final class PreviewRendererService extends Service {
                 int pages = state.pdf.getPageCount();
                 if (pages <= 0 || pages > MAX_PDF_PAGES) throw new IOException("Unsupported PDF page count");
                 state.pageCount = pages;
-                render(state, 0);
+                render(state, initialPage >= 0 && initialPage < pages ? initialPage : 0);
             } else {
                 state.pageCount = 1;
                 state.image = PreviewImageDecoder.decode(input, kind);

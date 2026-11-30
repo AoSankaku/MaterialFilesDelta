@@ -89,6 +89,9 @@
             android:name=".viewer.video.VideoPreviewActivity"
             android:exported="false" />
         <activity
+            android:name=".cryptomator.PdfViewerActivity"
+            android:exported="false" />
+        <activity
             android:name=".storageanalysis.StorageAnalysisActivity"
             android:exported="false"
             android:label="@string/storage_analysis_title" />

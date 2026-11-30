@@ -10,6 +10,7 @@ import android.os.Bundle
 import java8.nio.file.Path
 import me.zhanghai.android.files.app.AppActivity
 import me.zhanghai.android.files.app.application
+import me.zhanghai.android.files.cryptomator.PdfViewerActivity
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.file.MimeType
@@ -36,7 +37,9 @@ class OpenFileActivity : AppActivity() {
     }
 
     private fun openFile(path: Path, mimeType: MimeType) {
-        if (path.isArchivePath) {
+        if (PdfViewerActivity.canPreview(path, mimeType)) {
+            startActivitySafe(PdfViewerActivity.createIntent(this, path))
+        } else if (path.isArchivePath) {
             FileJobService.open(path, mimeType, false, this)
         } else {
             val intent = path.fileProviderUri.createViewIntent(mimeType)

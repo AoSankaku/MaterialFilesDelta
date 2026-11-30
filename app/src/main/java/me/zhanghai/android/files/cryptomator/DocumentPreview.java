@@ -13,6 +13,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -46,6 +48,7 @@ final class DocumentPreview implements DocumentViewer {
     private final Activity activity;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final String kind;
+    private final int initialPage;
     private final Runnable failure;
     private final Consumer<Bitmap> decodedImage;
     private final AtomicBoolean acceptedGalleryFrame = new AtomicBoolean();
@@ -62,7 +65,7 @@ final class DocumentPreview implements DocumentViewer {
             renderer = IPreviewRenderer.Stub.asInterface(binder);
             if (renderer == null) { fail(); return; }
             try {
-                renderer.open(token, source.descriptor(), kind, callback);
+                renderer.open(token, source.descriptor(), kind, initialPage, callback);
             } catch (RemoteException | RuntimeException e) { fail(); }
         }
 
@@ -81,6 +84,11 @@ final class DocumentPreview implements DocumentViewer {
     private int currentPage;
     private int totalPages;
     private final Runnable timeout = this::onTimeout;
+
+    DocumentPreview(Activity activity, SecureViews views, PreviewSource source, int initialPage,
+                    Runnable failure) throws IOException {
+        this(activity, views, () -> source, "pdf", null, failure, null, initialPage);
+    }
 
     DocumentPreview(Activity activity, SecureViews views, VaultStream stream, String filename, Runnable failure) throws IOException {
         this(activity, views, () -> new PreviewSource(activity, stream), "pdf", filename, failure);
@@ -108,8 +116,15 @@ final class DocumentPreview implements DocumentViewer {
 
     private DocumentPreview(Activity activity, SecureViews views, SourceFactory sourceFactory, String kind,
                             String filename, Runnable failure, Consumer<Bitmap> decodedImage) throws IOException {
+        this(activity, views, sourceFactory, kind, filename, failure, decodedImage, 0);
+    }
+
+    private DocumentPreview(Activity activity, SecureViews views, SourceFactory sourceFactory, String kind,
+                            String filename, Runnable failure, Consumer<Bitmap> decodedImage, int initialPage) throws IOException {
         this.activity = activity;
         this.decodedImage = decodedImage;
+        this.initialPage = initialPage;
+        this.currentPage = initialPage;
         PreviewSource source = null;
         try {
             source = sourceFactory.open();
@@ -122,7 +137,6 @@ final class DocumentPreview implements DocumentViewer {
             view = views.column();
             view.setSaveEnabled(false);
             view.setFocusable(false);
-            TextView heading = views.text(filename, 16, views.INK);
             status = views.text(activity.getString(R.string.loading), 14, views.MUTED);
             image = new ZoomImageView(activity);
             previous = views.button(activity.getString(R.string.secure_preview_previous_page), () -> changePage(-1));
@@ -130,10 +144,22 @@ final class DocumentPreview implements DocumentViewer {
             pageCount = views.text("", 14, views.MUTED);
             LinearLayout pager = new LinearLayout(activity);
             pager.setOrientation(LinearLayout.HORIZONTAL);
-            pager.addView(previous, new LinearLayout.LayoutParams(0, views.dp(48), 1f));
-            pager.addView(pageCount, new LinearLayout.LayoutParams(0, views.dp(48), 1f));
-            pager.addView(next, new LinearLayout.LayoutParams(0, views.dp(48), 1f));
-            view.addView(heading);
+            pager.setGravity(Gravity.CENTER_VERTICAL);
+            pager.addView(previous, new LinearLayout.LayoutParams(0, -2, 1f));
+            pager.addView(pageCount, new LinearLayout.LayoutParams(-2, -2));
+            pager.addView(next, new LinearLayout.LayoutParams(0, -2, 1f));
+            pageCount.setGravity(Gravity.CENTER);
+            pageCount.setMinWidth(views.dp(64));
+            if (filename != null) {
+                view.addView(views.text(filename, 16, views.INK));
+            } else {
+                view.setPadding(views.dp(8), 0, views.dp(8), views.dp(8));
+                status.setGravity(Gravity.CENTER);
+                status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                pageCount.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                previous.setContentDescription(previous.getText());
+                next.setContentDescription(next.getText());
+            }
             view.addView(status);
             view.addView(image, new LinearLayout.LayoutParams(-1, 0, 1f));
             view.addView(pager);
@@ -167,6 +193,8 @@ final class DocumentPreview implements DocumentViewer {
 
     static boolean isImage(String filename) { return PreviewImageDecoder.expectedKind(filename) != null; }
     static boolean isPdf(String filename) { return filename != null && filename.toLowerCase(Locale.ROOT).endsWith(".pdf"); }
+
+    int currentPage() { return currentPage; }
 
     private void bind() throws IOException {
         Intent intent = new Intent(activity, PreviewRendererService.class);

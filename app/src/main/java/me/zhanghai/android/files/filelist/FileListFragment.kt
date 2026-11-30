@@ -99,6 +99,7 @@ import me.zhanghai.android.files.cryptomator.VaultBackupDialogFragment
 import me.zhanghai.android.files.cryptomator.VaultMigrationDialogFragment
 import me.zhanghai.android.files.cryptomator.VaultExitPrompt
 import me.zhanghai.android.files.cryptomator.LocalVaultAccess
+import me.zhanghai.android.files.cryptomator.PdfViewerActivity
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
 import me.zhanghai.android.files.cryptomator.supportsSolidExplorerWrites
@@ -2617,6 +2618,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val mimeType = file.mimeType
         if (path.isCryptomatorContentPath && !path.isCryptomatorPath) {
             showToast(R.string.cryptomator_operation_unsupported)
+            return
+        }
+        if ((!withChooser || path.isCryptomatorPath) && file.attributes.isRegularFile &&
+            PdfViewerActivity.canPreview(path, mimeType)) {
+            startActivitySafe(PdfViewerActivity.createIntent(requireContext(), path))
             return
         }
         if (shouldOpenAudioPreview(mimeType, withChooser, path.isCryptomatorPath)) {

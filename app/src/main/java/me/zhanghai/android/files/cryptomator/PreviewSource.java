@@ -21,9 +21,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
 final class PreviewSource implements AutoCloseable {
     static final int MAX_IMAGE_BYTES = 16 * 1024 * 1024;
     static final long MAX_PDF_BYTES = 256L * 1024 * 1024;
-    private final HandlerThread thread = new HandlerThread("vault-preview-read");
+    private HandlerThread thread;
     private final ReadCallback callback;
     private ParcelFileDescriptor descriptor;
+
+    /** Takes ownership of a read-only descriptor for an ordinary file. */
+    PreviewSource(ParcelFileDescriptor descriptor) {
+        callback = null;
+        this.descriptor = descriptor;
+    }
 
     PreviewSource(Context context, VaultStream stream) throws IOException {
         this(context, stream, MAX_PDF_BYTES, "PDF");
@@ -74,6 +80,7 @@ final class PreviewSource implements AutoCloseable {
 
     private void open(Context context) throws IOException {
         try {
+            thread = new HandlerThread("vault-preview-read");
             thread.start();
             StorageManager manager = context.getSystemService(StorageManager.class);
             if (manager == null) throw new IOException("Unable to create a private preview descriptor");
@@ -88,13 +95,13 @@ final class PreviewSource implements AutoCloseable {
     }
 
     @Override public void close() {
-        try { callback.close(); }
+        try { if (callback != null) callback.close(); }
         finally {
             ParcelFileDescriptor current = descriptor;
             descriptor = null;
             try { if (current != null) current.close(); }
             catch (IOException ignored) { }
-            finally { thread.quitSafely(); }
+            finally { if (thread != null) thread.quitSafely(); }
         }
     }
 

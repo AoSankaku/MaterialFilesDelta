@@ -424,7 +424,7 @@ object DocumentResolver {
         val displayName: String,
         val mimeType: String?,
         val size: Long,
-        val lastModifiedMillis: Long,
+        val lastModifiedMillis: Long?,
         val flags: Int
     )
 
@@ -825,7 +825,7 @@ object DocumentResolver {
             val size = getLong(DocumentsContract.Document.COLUMN_SIZE) ?: 0L
             val lastModifiedMillis = getLong(
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED
-            ) ?: 0L
+            )
             val flags = getInt(DocumentsContract.Document.COLUMN_FLAGS) ?: 0
             if (!cacheChildDocument(childPath, documentId, toRowCursor(), cacheEpoch)) {
                 throw ChildSnapshotInvalidatedException()

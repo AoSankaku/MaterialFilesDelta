@@ -796,7 +796,7 @@ internal class CryptomatorFileSystem(
     private fun toAttributes(node: MountedVaultNode?, size: Long): CryptomatorFileAttributes {
         val cipherPath = node?.encryptedId ?: "root"
         return CryptomatorFileAttributes(
-            node?.solid?.document?.lastModifiedMillis, FileTime.fromMillis(0), FileTime.fromMillis(0),
+            node?.solid?.document?.lastModifiedMillis, FileTime.fromMillis(0), null,
             if (node == null || node.directory) BasicFileType.DIRECTORY else BasicFileType.REGULAR_FILE,
             size, CryptomatorFileKey(mountId, cipherPath)
         )
@@ -1264,13 +1264,13 @@ private data class CryptomatorFileKey(val mountId: String, val cipherPath: Strin
 internal class CryptomatorFileAttributes(
     val lastModifiedMillis: Long?,
     override val lastAccessTime: @WriteWith<FileTimeParceler> FileTime,
-    override val creationTime: @WriteWith<FileTimeParceler> FileTime,
+    override val creationTime: @WriteWith<FileTimeParceler> FileTime?,
     override val type: BasicFileType,
     override val size: Long,
     override val fileKey: Parcelable
 ) : AbstractBasicFileAttributes() {
     @IgnoredOnParcel
-    override val lastModifiedTime: FileTime = FileTime.fromMillis(lastModifiedMillis ?: 0)
+    override val lastModifiedTime: FileTime? = lastModifiedMillis?.let(FileTime::fromMillis)
 }
 
 private fun Path.requireCryptomatorPath(): CryptomatorPath =

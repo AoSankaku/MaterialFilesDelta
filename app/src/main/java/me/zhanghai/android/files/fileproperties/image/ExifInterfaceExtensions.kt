@@ -28,7 +28,7 @@ val ExifInterface.gpsAltitude: Double?
 
 /* @see com.android.providers.media.scan.ModernMediaScanner.parseOptionalDateTaken */
 @SuppressLint("RestrictedApi")
-fun ExifInterface.inferDateTimeOriginal(lastModifiedTime: Instant): Instant? {
+fun ExifInterface.inferDateTimeOriginal(lastModifiedTime: Instant?): Instant? {
     val dateTimeOriginal = dateTimeOriginal?.let { Instant.ofEpochMilli(it) } ?: return null
     if (getAttributeNotBlank(ExifInterface.TAG_OFFSET_TIME_ORIGINAL) != null) {
         return dateTimeOriginal
@@ -37,7 +37,7 @@ fun ExifInterface.inferDateTimeOriginal(lastModifiedTime: Instant): Instant? {
     if (gpsDateTime != null) {
         dateTimeOriginal.withTimezoneInferredFrom(gpsDateTime)?.let { return it }
     }
-    dateTimeOriginal.withTimezoneInferredFrom(lastModifiedTime)?.let { return it }
+    lastModifiedTime?.let { dateTimeOriginal.withTimezoneInferredFrom(it) }?.let { return it }
     // We don't have any timezone information, pretend that it's in the current timezone which is
     // still better than in UTC.
     return dateTimeOriginal

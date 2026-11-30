@@ -27,6 +27,8 @@ import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.databinding.BatchRenameDialogBinding
 import me.zhanghai.android.files.databinding.BatchRenamePreviewItemBinding
 import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.provider.common.creationTimeOrNull
+import me.zhanghai.android.files.provider.common.lastModifiedTimeOrNull
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.args
 import me.zhanghai.android.files.util.putArgs
@@ -329,11 +331,9 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
         return false
     }
 
-    private fun fileDateMillis(file: FileItem): Long {
+    private fun fileDateMillis(file: FileItem): Long? {
         val attributes = file.attributes
-        val created = runCatching { attributes.creationTime().toMillis() }.getOrDefault(0L)
-        return created.takeIf { it > 0L }
-            ?: runCatching { attributes.lastModifiedTime().toMillis() }.getOrDefault(0L)
+        return (attributes.creationTimeOrNull ?: attributes.lastModifiedTimeOrNull)?.toMillis()
     }
 
     private fun BatchRenameError.toMessageRes(): Int = when (this) {
@@ -346,6 +346,7 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
         BatchRenameError.INVALID_NAME -> R.string.batch_rename_error_invalid_name
         BatchRenameError.DUPLICATE_NAME -> R.string.batch_rename_error_duplicate_name
         BatchRenameError.NAME_EXISTS -> R.string.batch_rename_error_name_exists
+        BatchRenameError.MISSING_FILE_DATE -> R.string.unknown
     }
 
     private data class Row(val file: FileItem, val preview: BatchRenamePreview)
@@ -379,7 +380,18 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
             holder.binding.originalName.text = row.file.name
             holder.binding.previewName.text = row.preview.name
             holder.binding.previewError.isVisible = row.preview.error != null
-            row.preview.error?.let { holder.binding.previewError.setText(it.toMessageRes()) }
+            row.preview.error?.let {
+                val errorText = holder.binding.previewError
+                if (it == BatchRenameError.MISSING_FILE_DATE) {
+                    val context = errorText.context
+                    errorText.text = listOf(
+                        context.getString(R.string.batch_rename_insert_date),
+                        context.getString(R.string.unknown)
+                    ).joinToString(context.getString(R.string.file_item_description_separator))
+                } else {
+                    errorText.setText(it.toMessageRes())
+                }
+            }
             holder.binding.moveUpButton.contentDescription = holder.binding.root.context.getString(
                 R.string.batch_rename_move_up, row.file.name
             )
@@ -404,6 +416,7 @@ class BatchRenameDialogFragment : AppCompatDialogFragment() {
             BatchRenameError.INVALID_NAME -> R.string.batch_rename_error_invalid_name
             BatchRenameError.DUPLICATE_NAME -> R.string.batch_rename_error_duplicate_name
             BatchRenameError.NAME_EXISTS -> R.string.batch_rename_error_name_exists
+            BatchRenameError.MISSING_FILE_DATE -> R.string.unknown
         }
     }
 

@@ -19,6 +19,7 @@ import me.zhanghai.android.files.provider.common.newDirectoryStream
 import me.zhanghai.android.files.provider.webdav.WebDavDirectorySnapshot
 import me.zhanghai.android.files.provider.webdav.WebDavPath
 import me.zhanghai.android.files.provider.webdav.strongEntityTag
+import me.zhanghai.android.files.storage.isNextcloudPath
 
 /**
  * Discovers and resolves interrupted sync transactions. Every comparison is a fresh, uncached

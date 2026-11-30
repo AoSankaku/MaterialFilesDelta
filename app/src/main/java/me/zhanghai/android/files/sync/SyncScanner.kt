@@ -36,6 +36,7 @@ import me.zhanghai.android.files.provider.webdav.isWebDavPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.NextcloudServer
 import me.zhanghai.android.files.storage.WebDavServer
+import me.zhanghai.android.files.storage.isNextcloudPath
 import me.zhanghai.android.files.util.toHexString
 import me.zhanghai.android.files.util.valueCompat
 

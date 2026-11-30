@@ -9,9 +9,9 @@ import android.os.Parcelable
 import java8.nio.file.attribute.FileTime
 
 abstract class AbstractPosixFileAttributes : Parcelable, PosixFileAttributes {
-    protected abstract val lastModifiedTime: FileTime
+    protected abstract val lastModifiedTime: FileTime?
     protected abstract val lastAccessTime: FileTime
-    protected abstract val creationTime: FileTime
+    protected abstract val creationTime: FileTime?
     protected abstract val type: PosixFileType
     protected abstract val size: Long
     protected abstract val fileKey: Parcelable
@@ -20,11 +20,14 @@ abstract class AbstractPosixFileAttributes : Parcelable, PosixFileAttributes {
     protected abstract val mode: Set<PosixFileModeBit>?
     protected abstract val seLinuxContext: ByteString?
 
-    override fun lastModifiedTime(): FileTime = lastModifiedTime
+    internal val knownLastModifiedTime: FileTime? get() = lastModifiedTime
+    internal val knownCreationTime: FileTime? get() = creationTime
+
+    override fun lastModifiedTime(): FileTime = lastModifiedTime ?: FileTime::class.EPOCH
 
     override fun lastAccessTime(): FileTime = lastAccessTime
 
-    override fun creationTime(): FileTime = creationTime
+    override fun creationTime(): FileTime = creationTime ?: lastModifiedTime()
 
     override fun type(): PosixFileType = type
 

@@ -35,6 +35,7 @@ import java8.nio.file.Path
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import java8.nio.file.Paths
 import java8.nio.file.StandardOpenOption
+import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.BuildConfig
 import me.zhanghai.android.files.app.storageManager
 import me.zhanghai.android.files.compat.ProxyFileDescriptorCallbackCompat
@@ -42,7 +43,8 @@ import me.zhanghai.android.files.compat.openProxyFileDescriptorCompat
 import me.zhanghai.android.files.provider.common.InvalidFileNameException
 import me.zhanghai.android.files.provider.common.IsDirectoryException
 import me.zhanghai.android.files.provider.common.force
-import me.zhanghai.android.files.provider.common.getLastModifiedTime
+import me.zhanghai.android.files.provider.common.lastModifiedTimeOrNull
+import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.provider.common.isForceable
 import me.zhanghai.android.files.provider.common.newByteChannel
 import me.zhanghai.android.files.provider.common.size
@@ -137,7 +139,8 @@ class FileProvider : ContentProvider() {
                 }
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED -> {
                     val lastModified = try {
-                        path.getLastModifiedTime().toMillis()
+                        path.readAttributes(BasicFileAttributes::class.java)
+                            .lastModifiedTimeOrNull?.toMillis()
                     } catch (e: IOException) {
                         e.printStackTrace()
                         null

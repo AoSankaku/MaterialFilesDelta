@@ -18,9 +18,9 @@ import me.zhanghai.android.files.provider.smb.client.ShareType
 
 @Parcelize
 internal class SmbShareFileAttributes(
-    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime,
+    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime?,
     override val lastAccessTime: @WriteWith<FileTimeParceler> FileTime,
-    override val creationTime: @WriteWith<FileTimeParceler> FileTime,
+    override val creationTime: @WriteWith<FileTimeParceler> FileTime?,
     override val type: BasicFileType,
     override val size: Long,
     override val fileKey: Parcelable,
@@ -36,9 +36,7 @@ internal class SmbShareFileAttributes(
 
     companion object {
         fun from(shareInformation: ShareInformation, path: SmbPath): SmbShareFileAttributes {
-            val lastModifiedTime = FileTime::class.EPOCH
-            val lastAccessTime = lastModifiedTime
-            val creationTime = lastModifiedTime
+            val lastAccessTime = FileTime::class.EPOCH
             val type = when (shareInformation.type) {
                 ShareType.DISK -> BasicFileType.DIRECTORY
                 else -> BasicFileType.OTHER
@@ -50,7 +48,7 @@ internal class SmbShareFileAttributes(
             val usableSpace = shareInfo?.callerFreeSpace
             val unallocatedSpace = shareInfo?.freeSpace
             return SmbShareFileAttributes(
-                lastModifiedTime, lastAccessTime, creationTime, type, size, fileKey, totalSpace,
+                null, lastAccessTime, null, type, size, fileKey, totalSpace,
                 usableSpace, unallocatedSpace
             )
         }

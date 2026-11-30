@@ -11,10 +11,12 @@ import android.util.Size
 import androidx.exifinterface.media.ExifInterface
 import com.caverock.androidsvg.SVG
 import java8.nio.file.Path
+import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.file.MimeType
+import me.zhanghai.android.files.file.lastModifiedInstantOrNull
 import me.zhanghai.android.files.fileproperties.PathObserverLiveData
-import me.zhanghai.android.files.provider.common.getLastModifiedTime
 import me.zhanghai.android.files.provider.common.newInputStream
+import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
 import me.zhanghai.android.files.util.Stateful
@@ -75,7 +77,8 @@ class ImageInfoLiveData(
                             null
                         }
                         val exifInfo = try {
-                            val lastModifiedTime = path.getLastModifiedTime().toInstant()
+                            val lastModifiedTime = path.readAttributes(BasicFileAttributes::class.java)
+                                .lastModifiedInstantOrNull
                             path.newInputStream().buffered().use {
                                 val exifInterface = ExifInterface(it)
                                 val dateTimeOriginal =

@@ -12,6 +12,7 @@ import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.provider.webdav.client.NoneAuthentication
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.WebDavServer
+import me.zhanghai.android.files.storage.isNextcloudPath
 import me.zhanghai.android.files.util.valueCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

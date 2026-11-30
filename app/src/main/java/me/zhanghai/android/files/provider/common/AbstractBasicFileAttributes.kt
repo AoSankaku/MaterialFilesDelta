@@ -10,18 +10,21 @@ import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 
 abstract class AbstractBasicFileAttributes : BasicFileAttributes, Parcelable {
-    protected abstract val lastModifiedTime: FileTime
+    protected abstract val lastModifiedTime: FileTime?
     protected abstract val lastAccessTime: FileTime
-    protected abstract val creationTime: FileTime
+    protected abstract val creationTime: FileTime?
     protected abstract val type: BasicFileType
     protected abstract val size: Long
     protected abstract val fileKey: Parcelable
 
-    override fun lastModifiedTime(): FileTime = lastModifiedTime
+    internal val knownLastModifiedTime: FileTime? get() = lastModifiedTime
+    internal val knownCreationTime: FileTime? get() = creationTime
+
+    override fun lastModifiedTime(): FileTime = lastModifiedTime ?: FileTime::class.EPOCH
 
     override fun lastAccessTime(): FileTime = lastAccessTime
 
-    override fun creationTime(): FileTime = creationTime
+    override fun creationTime(): FileTime = creationTime ?: lastModifiedTime()
 
     override fun isRegularFile(): Boolean = type == BasicFileType.REGULAR_FILE
 

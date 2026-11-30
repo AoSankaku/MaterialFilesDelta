@@ -16,7 +16,7 @@ import me.zhanghai.android.files.provider.common.FileTimeParceler
 
 @Parcelize
 internal class DocumentFileAttributes(
-    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime,
+    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime?,
     override val mimeType: String?,
     override val size: Long,
     override val fileKey: Parcelable,
@@ -26,13 +26,13 @@ internal class DocumentFileAttributes(
 
     companion object {
         fun from(
-            lastModifiedTimeMillis: Long,
+            lastModifiedTimeMillis: Long?,
             mimeType: String?,
             size: Long,
             flags: Int,
             uri: Uri
         ): DocumentFileAttributes {
-            val lastModifiedTime = FileTime.from(Instant.ofEpochMilli(lastModifiedTimeMillis))
+            val lastModifiedTime = lastModifiedTimeMillis?.let { FileTime.from(Instant.ofEpochMilli(it)) }
             val fileKey = uri
             return DocumentFileAttributes(lastModifiedTime, mimeType, size, fileKey, flags)
         }

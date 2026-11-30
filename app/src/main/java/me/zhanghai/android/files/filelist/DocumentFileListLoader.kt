@@ -170,7 +170,7 @@ internal class DocumentFileListLoader(private val sortOptions: FileSortOptions) 
         val displayName: String,
         val mimeType: String?,
         val size: Long,
-        val lastModifiedMillis: Long,
+        val lastModifiedMillis: Long?,
         val flags: Int
     )
 

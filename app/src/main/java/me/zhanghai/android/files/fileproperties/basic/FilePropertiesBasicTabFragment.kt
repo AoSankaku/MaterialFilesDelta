@@ -23,6 +23,7 @@ import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.asFileSize
 import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatLong
+import me.zhanghai.android.files.file.lastModifiedInstantOrNull
 import me.zhanghai.android.files.filelist.getMimeTypeName
 import me.zhanghai.android.files.filelist.name
 import me.zhanghai.android.files.filelist.toUserFriendlyString
@@ -90,7 +91,8 @@ class FilePropertiesBasicTabFragment : FilePropertiesTabFragment() {
             } else {
                 addItemView(R.string.file_properties_basic_size, getSizeText(file))
             }
-            val lastModificationTime = file.attributes.lastModifiedTime().toInstant().formatLong()
+            val lastModificationTime = file.attributes.lastModifiedInstantOrNull?.formatLong()
+                ?: getString(R.string.unknown)
             addItemView(R.string.file_properties_basic_last_modification_time, lastModificationTime)
         }
     }

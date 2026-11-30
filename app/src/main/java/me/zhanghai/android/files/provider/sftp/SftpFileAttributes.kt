@@ -23,9 +23,9 @@ import net.schmizz.sshj.sftp.FileAttributes
 
 @Parcelize
 internal data class SftpFileAttributes(
-    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime,
+    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime?,
     override val lastAccessTime: @WriteWith<FileTimeParceler> FileTime,
-    override val creationTime: @WriteWith<FileTimeParceler> FileTime,
+    override val creationTime: @WriteWith<FileTimeParceler> FileTime?,
     override val type: PosixFileType,
     override val size: Long,
     override val fileKey: Parcelable,
@@ -36,16 +36,15 @@ internal data class SftpFileAttributes(
 ) : AbstractPosixFileAttributes() {
     companion object {
         fun from(attributes: FileAttributes, path: SftpPath): SftpFileAttributes {
-            val lastModifiedTime: FileTime
+            val lastModifiedTime: FileTime?
             val lastAccessTime: FileTime
             if (attributes.has(FileAttributes.Flag.ACMODTIME)) {
                 lastModifiedTime = FileTime.from(Instant.ofEpochSecond(attributes.mtime))
                 lastAccessTime = FileTime.from(Instant.ofEpochSecond(attributes.atime))
             } else {
-                lastModifiedTime = FileTime::class.EPOCH
-                lastAccessTime = lastModifiedTime
+                lastModifiedTime = null
+                lastAccessTime = FileTime::class.EPOCH
             }
-            val creationTime = lastModifiedTime
             val type: PosixFileType
             val mode: Set<PosixFileModeBit>?
             if (attributes.has(FileAttributes.Flag.MODE)) {
@@ -69,7 +68,7 @@ internal data class SftpFileAttributes(
             }
             val seLinuxContext = null
             return SftpFileAttributes(
-                lastModifiedTime, lastAccessTime, creationTime, type, size, fileKey, owner, group,
+                lastModifiedTime, lastAccessTime, null, type, size, fileKey, owner, group,
                 mode, seLinuxContext
             )
         }

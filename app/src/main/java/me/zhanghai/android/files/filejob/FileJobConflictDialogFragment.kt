@@ -41,7 +41,7 @@ import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
 import me.zhanghai.android.files.file.iconRes
-import me.zhanghai.android.files.file.lastModifiedInstant
+import me.zhanghai.android.files.file.lastModifiedInstantOrNull
 import me.zhanghai.android.files.filelist.appDirectoryPackageName
 import me.zhanghai.android.files.filelist.supportsThumbnail
 import me.zhanghai.android.files.provider.common.isEncrypted
@@ -239,11 +239,11 @@ class FileJobConflictDialogFragment : AppCompatDialogFragment() {
                 setImageDrawable(null)
             }
         }
-        val lastModificationTime = attributes.lastModifiedInstant
-            .formatShort(descriptionText.context)
+        val lastModificationTime = attributes.lastModifiedInstantOrNull
+            ?.formatShort(descriptionText.context)
         val size = attributes.fileSize.formatHumanReadable(descriptionText.context)
         val descriptionSeparator = getString(R.string.file_item_description_separator)
-        descriptionText.text = listOf(lastModificationTime, size).joinToString(descriptionSeparator)
+        descriptionText.text = listOfNotNull(lastModificationTime, size).joinToString(descriptionSeparator)
     }
 
     private fun onDialogButtonClick(dialog: DialogInterface, which: Int) {

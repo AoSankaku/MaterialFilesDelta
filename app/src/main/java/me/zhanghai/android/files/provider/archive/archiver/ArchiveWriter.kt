@@ -17,6 +17,7 @@ import me.zhanghai.android.files.provider.common.PosixFileType
 import me.zhanghai.android.files.provider.common.copyTo
 import me.zhanghai.android.files.provider.common.newInputStream
 import me.zhanghai.android.files.provider.common.posixFileType
+import me.zhanghai.android.files.provider.common.lastModifiedTimeOrNull
 import me.zhanghai.android.files.provider.common.readAttributes
 import me.zhanghai.android.files.provider.common.readSymbolicLinkByteString
 import java.io.Closeable
@@ -69,7 +70,7 @@ class ArchiveWriter @Throws(IOException::class) constructor(
         val attributes = fileAttributes ?: file.readAttributes(
             BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
         )
-        val lastModifiedTime = attributes.lastModifiedTime()
+        val lastModifiedTime = attributes.lastModifiedTimeOrNull
         val type = attributes.posixFileType
         val size = attributes.size()
         val posixAttributes = attributes as? PosixFileAttributes

@@ -7,9 +7,13 @@ package me.zhanghai.android.files.file
 
 import java.time.Instant
 import java8.nio.file.attribute.BasicFileAttributes
+import me.zhanghai.android.files.provider.common.lastModifiedTimeOrNull
 
 val BasicFileAttributes.fileSize: FileSize
     get() = size().asFileSize()
 
 val BasicFileAttributes.lastModifiedInstant: Instant
     get() = lastModifiedTime().toInstant()
+
+internal val BasicFileAttributes.lastModifiedInstantOrNull: Instant?
+    get() = lastModifiedTimeOrNull?.toInstant()

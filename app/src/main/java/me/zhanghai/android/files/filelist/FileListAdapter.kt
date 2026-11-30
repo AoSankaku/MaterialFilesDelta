@@ -44,6 +44,7 @@ import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.asFileSize
 import me.zhanghai.android.files.file.fileSize
 import me.zhanghai.android.files.file.formatShort
+import me.zhanghai.android.files.file.lastModifiedInstantOrNull
 import me.zhanghai.android.files.file.iconRes
 import me.zhanghai.android.files.file.isApk
 import me.zhanghai.android.files.file.isImage
@@ -681,10 +682,10 @@ class FileListAdapter(
         }
         val context = holder.descriptionText.context
         val attributes = file.attributes
-        val lastModificationTime = attributes.lastModifiedTime().toInstant().formatShort(context)
+        val lastModificationTime = attributes.lastModifiedInstantOrNull?.formatShort(context)
         val separator = context.getString(R.string.file_item_description_separator)
         val description = if (attributes.isDirectory && file.path.isWebDavPath) {
-            lastModificationTime
+            lastModificationTime ?: context.getString(R.string.unknown)
         } else if (attributes.isDirectory) {
             val state = directoryContentsLoader.load(file.path)
             val contents = state.value
@@ -707,15 +708,15 @@ class FileListAdapter(
                     fileCount
                 }
                 val contentsSeparator = if (holder.directoryThumbnailImage != null) "\n" else separator
-                "$size$contentsSeparator$count\n$lastModificationTime"
+                listOfNotNull("$size$contentsSeparator$count", lastModificationTime).joinToString("\n")
             } else {
                 val status = context.getString(
                     if (state is Loading) R.string.loading else R.string.unknown
                 )
-                "$status\n$lastModificationTime"
+                listOfNotNull(status, lastModificationTime).joinToString("\n")
             }
         } else {
-            listOf(lastModificationTime, attributes.fileSize.formatHumanReadable(context))
+            listOfNotNull(lastModificationTime, attributes.fileSize.formatHumanReadable(context))
                 .joinToString(separator)
         }
         holder.descriptionText.text = description
@@ -749,7 +750,8 @@ class FileListAdapter(
             FileSortOptions.By.TYPE -> file.extension.uppercase(Locale.getDefault())
             FileSortOptions.By.SIZE -> file.attributes.fileSize.formatHumanReadable(view.context)
             FileSortOptions.By.LAST_MODIFIED ->
-                file.attributes.lastModifiedTime().toInstant().formatShort(view.context)
+                file.attributes.lastModifiedInstantOrNull?.formatShort(view.context)
+                    ?: view.context.getString(R.string.unknown)
         }
     }
 

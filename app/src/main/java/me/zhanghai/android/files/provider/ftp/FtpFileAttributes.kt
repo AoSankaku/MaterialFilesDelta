@@ -6,29 +6,28 @@
 package me.zhanghai.android.files.provider.ftp
 
 import android.os.Parcelable
-import java.time.Instant
 import java8.nio.file.attribute.FileTime
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.provider.common.AbstractBasicFileAttributes
 import me.zhanghai.android.files.provider.common.BasicFileType
+import me.zhanghai.android.files.provider.common.EPOCH
 import me.zhanghai.android.files.provider.common.FileTimeParceler
 import org.apache.commons.net.ftp.FTPFile
 
 @Parcelize
 internal data class FtpFileAttributes(
-    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime,
+    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime?,
     override val lastAccessTime: @WriteWith<FileTimeParceler> FileTime,
-    override val creationTime: @WriteWith<FileTimeParceler> FileTime,
+    override val creationTime: @WriteWith<FileTimeParceler> FileTime?,
     override val type: BasicFileType,
     override val size: Long,
     override val fileKey: Parcelable,
 ) : AbstractBasicFileAttributes() {
     companion object {
         fun from(file: FTPFile, path: FtpPath): FtpFileAttributes {
-            val lastModifiedTime = FileTime.from(file.timestamp?.toInstant() ?: Instant.EPOCH)
-            val lastAccessTime = lastModifiedTime
-            val creationTime = lastModifiedTime
+            val lastModifiedTime = file.timestamp?.let { FileTime.from(it.toInstant()) }
+            val lastAccessTime = lastModifiedTime ?: FileTime::class.EPOCH
             val type = when {
                 file.isDirectory -> BasicFileType.DIRECTORY
                 file.isFile -> BasicFileType.REGULAR_FILE
@@ -38,7 +37,7 @@ internal data class FtpFileAttributes(
             val size = file.size.let { if (it != -1L) it else 0 }
             val fileKey = path
             return FtpFileAttributes(
-                lastModifiedTime, lastAccessTime, creationTime, type, size, fileKey
+                lastModifiedTime, lastAccessTime, null, type, size, fileKey
             )
         }
     }

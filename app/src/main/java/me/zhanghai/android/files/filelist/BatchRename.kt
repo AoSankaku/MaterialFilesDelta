@@ -26,11 +26,12 @@ data class BatchRenameOptions(
     val counterPadding: String = "3"
 )
 
-data class BatchRenameItem(val name: String, val isDirectory: Boolean = false, val dateMillis: Long = 0)
+data class BatchRenameItem(val name: String, val isDirectory: Boolean = false, val dateMillis: Long? = null)
 
 enum class BatchRenameError {
     INVALID_REGEX, INVALID_REPLACEMENT, INVALID_COUNTER, INVALID_COUNTER_START,
-    INVALID_COUNTER_INCREMENT, INVALID_COUNTER_PADDING, INVALID_NAME, DUPLICATE_NAME, NAME_EXISTS
+    INVALID_COUNTER_INCREMENT, INVALID_COUNTER_PADDING, INVALID_NAME, DUPLICATE_NAME, NAME_EXISTS,
+    MISSING_FILE_DATE
 }
 
 class BatchRenameException(val error: BatchRenameError, val detail: String? = null) :
@@ -55,6 +56,7 @@ fun previewBatchRename(
     val groupCount = pattern?.matcher("")?.groupCount() ?: 0
     val tokens = parseRenameTemplate(options.replacement,
         options.mode == BatchRenameMode.REPLACE && options.useRegex, groupCount, options)
+    val usesDate = tokens.any { it is RenameToken.DateField }
     var counterIndex = 0
     val results = items.map { item ->
         val baseName = if (options.keepExtension && !item.isDirectory) {
@@ -63,6 +65,10 @@ fun previewBatchRename(
         val suffix = item.name.substring(baseName.length)
         val matcher = pattern?.matcher(baseName)
         val matches = matcher?.find() == true
+        if (usesDate && item.dateMillis == null && (options.mode == BatchRenameMode.TEMPLATE || matches)) {
+            ++counterIndex
+            return@map BatchRenamePreview(item.name, BatchRenameError.MISSING_FILE_DATE)
+        }
         val newBaseName = when {
             options.mode == BatchRenameMode.TEMPLATE ->
                 renderRenameTemplate(tokens, item, counterIndex, null, baseName)
@@ -267,7 +273,8 @@ private fun renderRenameTemplate(
                 append(number.abs().toString().padStart(token.padding, '0'))
             }
             is RenameToken.DateField -> {
-                val formatted = SimpleDateFormat(token.pattern, Locale.getDefault()).format(Date(item.dateMillis))
+                val date = Date(checkNotNull(item.dateMillis))
+                val formatted = SimpleDateFormat(token.pattern, Locale.getDefault()).format(date)
                 append(when (token.pattern) {
                     "y" -> formatted.takeLast(1)
                     "SS" -> formatted.padStart(3, '0').take(2)

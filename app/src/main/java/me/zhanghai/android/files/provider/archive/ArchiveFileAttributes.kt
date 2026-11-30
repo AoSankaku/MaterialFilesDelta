@@ -13,6 +13,7 @@ import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.provider.archive.archiver.ReadArchive
 import me.zhanghai.android.files.provider.common.AbstractPosixFileAttributes
 import me.zhanghai.android.files.provider.common.ByteString
+import me.zhanghai.android.files.provider.common.EPOCH
 import me.zhanghai.android.files.provider.common.EncryptedFileAttributes
 import me.zhanghai.android.files.provider.common.FileTimeParceler
 import me.zhanghai.android.files.provider.common.PosixFileModeBit
@@ -22,9 +23,9 @@ import me.zhanghai.android.files.provider.common.PosixUser
 
 @Parcelize
 internal class ArchiveFileAttributes(
-    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime,
+    override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime?,
     override val lastAccessTime: @WriteWith<FileTimeParceler> FileTime,
-    override val creationTime: @WriteWith<FileTimeParceler> FileTime,
+    override val creationTime: @WriteWith<FileTimeParceler> FileTime?,
     override val type: PosixFileType,
     override val size: Long,
     override val fileKey: Parcelable,
@@ -41,9 +42,9 @@ internal class ArchiveFileAttributes(
 
     companion object {
         fun from(archiveFile: Path, entry: ReadArchive.Entry): ArchiveFileAttributes {
-            val lastModifiedTime = entry.lastModifiedTime ?: FileTime.fromMillis(0)
-            val lastAccessTime = entry.lastAccessTime ?: lastModifiedTime
-            val creationTime = entry.creationTime ?: lastModifiedTime
+            val lastModifiedTime = entry.lastModifiedTime
+            val lastAccessTime = entry.lastAccessTime ?: lastModifiedTime ?: FileTime::class.EPOCH
+            val creationTime = entry.creationTime
             val type = entry.type
             val size = entry.size
             val fileKey = ArchiveFileKey(archiveFile, entry.name)

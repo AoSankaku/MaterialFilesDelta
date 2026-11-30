@@ -17,10 +17,8 @@ import java8.nio.file.attribute.BasicFileAttributeView
 import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import java.io.IOException
-import me.zhanghai.android.files.cryptomator.CryptomatorFileAttributes
 import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
-import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
 
 private const val VAULT_COPY_BUFFER_BYTES = 64 * 1024L
@@ -59,11 +57,7 @@ internal object ForeignCopyMove {
                 }
                 source.newInputStream(*openOptions).use { inputStream ->
                     if (target.isCryptomatorPath) {
-                        val lastModifiedMillis = when (sourceAttributes) {
-                            is CryptomatorFileAttributes -> sourceAttributes.lastModifiedMillis
-                            else -> sourceAttributes.lastModifiedTime()
-                                .takeIf { source.isLinuxPath || it != FileTime::class.EPOCH }?.toMillis()
-                        }
+                        val lastModifiedMillis = sourceAttributes.lastModifiedTimeOrNull?.toMillis()
                         CryptomatorFileSystemProvider.copyFrom(
                             target, inputStream, sourceAttributes.size(), copyOptions.replaceExisting,
                             copyOptions.progressIntervalMillis, copyOptions.progressListener, lastModifiedMillis
@@ -135,15 +129,14 @@ internal object ForeignCopyMove {
         // We don't take error when copying attribute fatal, so errors will only be logged from
         // now on.
         val targetAttributeView = target.getFileAttributeView(BasicFileAttributeView::class.java)!!
-        val lastModifiedTime = sourceAttributes.lastModifiedTime()
-            .takeIf { it != FileTime::class.EPOCH }
+        val lastModifiedTime = sourceAttributes.lastModifiedTimeOrNull
         val lastAccessTime = if (copyOptions.copyAttributes) {
             sourceAttributes.lastAccessTime().takeIf { it != FileTime::class.EPOCH }
         } else {
             null
         }
         val creationTime = if (copyOptions.copyAttributes) {
-            sourceAttributes.creationTime().takeIf { it != FileTime::class.EPOCH }
+            sourceAttributes.creationTimeOrNull
         } else {
             null
         }

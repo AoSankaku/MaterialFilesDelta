@@ -4,6 +4,7 @@ package me.zhanghai.android.files.sync
 
 import java.text.Normalizer
 import java8.nio.file.Path
+import me.zhanghai.android.files.storage.isNextcloudPath
 
 /** Chooses one stable comparison spelling when either endpoint uses Nextcloud's NFC names. */
 internal class SyncPathNames private constructor(

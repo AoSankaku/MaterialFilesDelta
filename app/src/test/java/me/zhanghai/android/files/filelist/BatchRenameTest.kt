@@ -2,7 +2,9 @@
 
 package me.zhanghai.android.files.filelist
 
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
@@ -12,6 +14,19 @@ import org.junit.Test
 
 class BatchRenameTest {
     private fun names(vararg names: String) = names.map { BatchRenameItem(it) }
+
+    @Test
+    fun missingDatesDoNotBecomeEpochNames() {
+        val options = BatchRenameOptions(mode = BatchRenameMode.TEMPLATE, replacement = "[date]_[name]")
+        val missing = BatchRenameItem("missing.txt")
+        val epoch = BatchRenameItem("epoch.txt", dateMillis = 0)
+        val results = previewBatchRename(listOf(missing, epoch), options)
+        assertEquals(BatchRenamePreview("missing.txt", BatchRenameError.MISSING_FILE_DATE), results[0])
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(0))
+        assertEquals(BatchRenamePreview("${date}_epoch.txt"), results[1])
+        assertEquals(BatchRenamePreview(missing.name), previewBatchRename(listOf(missing),
+            options.copy(mode = BatchRenameMode.REPLACE, search = "other")).single())
+    }
 
     @Test
     fun shortTokensUseOriginalNamesAndOneBasedPaddedCounters() {

@@ -9,6 +9,7 @@ import android.os.Parcelable
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.compat.reversedCompat
 import me.zhanghai.android.files.file.FileItem
+import me.zhanghai.android.files.provider.common.lastModifiedTimeOrNull
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.util.valueCompat
 
@@ -40,12 +41,16 @@ data class FileSortOptions(
                 }.then(comparator)
             By.SIZE -> comparator = compareBy<FileItem> { it.attributes.size() }.then(comparator)
             By.LAST_MODIFIED ->
-                comparator = compareBy<FileItem> { it.attributes.lastModifiedTime() }
+                comparator = compareBy<FileItem> { it.attributes.lastModifiedTimeOrNull }
                     .then(comparator)
         }
         when (order) {
             Order.ASCENDING -> {}
             Order.DESCENDING -> comparator = comparator.reversedCompat()
+        }
+        if (by == By.LAST_MODIFIED) {
+            comparator = compareBy<FileItem> { it.attributes.lastModifiedTimeOrNull == null }
+                .then(comparator)
         }
         if (prioritySymbols.isNotEmpty()) {
             // Apply this after reversing names so priority means "first" in either direction.

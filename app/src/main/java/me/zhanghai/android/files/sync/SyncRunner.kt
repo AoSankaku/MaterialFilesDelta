@@ -34,6 +34,7 @@ import me.zhanghai.android.files.provider.webdav.WebDavPath
 import me.zhanghai.android.files.provider.webdav.client.DavUploadReceipt
 import me.zhanghai.android.files.provider.webdav.strongEntityTag
 import me.zhanghai.android.files.provider.webdav.isWebDavPath
+import me.zhanghai.android.files.storage.isNextcloudPath
 import me.zhanghai.android.files.util.toHexString
 
 /** Indicates reserved sync staging data needs manual recovery before another run. */

@@ -11,6 +11,7 @@ import me.zhanghai.android.files.provider.webdav.client.Protocol
 import me.zhanghai.android.files.storage.NextcloudServer
 import me.zhanghai.android.files.storage.Storage
 import me.zhanghai.android.files.storage.WebDavServer
+import me.zhanghai.android.files.storage.isNextcloudPath
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before

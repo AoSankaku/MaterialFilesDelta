@@ -11,8 +11,11 @@ import android.database.CursorWrapper
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Looper
 import android.provider.DocumentsContract
+import java8.nio.file.Files
+import java8.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -23,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference
 import me.zhanghai.android.files.TestFileSystemProvider
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
+import me.zhanghai.android.files.provider.common.lastModifiedTimeOrNull
 import me.zhanghai.android.files.provider.document.createDocumentTreeRootPath
 import me.zhanghai.android.files.settings.PathSettings
 import me.zhanghai.android.files.settings.Settings
@@ -69,6 +73,33 @@ class DocumentFileListLoadingTest {
     fun tearDown() {
         Settings.FILE_LIST_REFRESH_ON_PANE_SWITCH.putValue(previousRefreshSetting)
         Settings.FILE_LIST_SORT_OPTIONS.putValue(previousSortOptions)
+    }
+
+    @Test
+    fun documentDetailsAndDirectoryListingDistinguishMissingDatesFromEpoch() {
+        val children = listOf(
+            Entry("unknown", ROOT_ID, "unknown.txt", lastModifiedMillis = null),
+            Entry("epoch", ROOT_ID, "epoch.txt", lastModifiedMillis = 0)
+        )
+        val expectedDates = children.associate { it.name to it.lastModifiedMillis }
+        val documentRows = children.map { it.copy(parentId = null) }
+        withProvider(DirectoryProvider(children + documentRows)) { directory ->
+            val directDates = children.associate { child ->
+                val attributes = Files.readAttributes(
+                    directory.resolve(child.name), BasicFileAttributes::class.java
+                )
+                child.name to attributes.lastModifiedTimeOrNull?.toMillis()
+            }
+            assertEquals(expectedDates, directDates)
+
+            val items = mutableListOf<FileItem>()
+            DocumentFileListLoader(Settings.FILE_LIST_SORT_OPTIONS.valueCompat).load(
+                directory, CancellationSignal(), items, {}, {}
+            )
+            assertEquals(expectedDates, items.associate {
+                it.path.fileName.toString() to it.attributes.lastModifiedTimeOrNull?.toMillis()
+            })
+        }
     }
 
     @Test
@@ -626,7 +657,8 @@ class DocumentFileListLoadingTest {
         val parentId: String?,
         val name: String,
         val size: Long = 0,
-        val isDirectory: Boolean = false
+        val isDirectory: Boolean = false,
+        val lastModifiedMillis: Long? = 0
     )
 
     private class DirectoryProvider(private val initialEntries: List<Entry>) : ContentProvider() {
@@ -816,7 +848,7 @@ class DocumentFileListLoadingTest {
                             "application/octet-stream"
                         }
                         DocumentsContract.Document.COLUMN_SIZE -> entry.size
-                        DocumentsContract.Document.COLUMN_LAST_MODIFIED -> 0L
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED -> entry.lastModifiedMillis
                         DocumentsContract.Document.COLUMN_FLAGS -> 0
                         else -> null
                     }

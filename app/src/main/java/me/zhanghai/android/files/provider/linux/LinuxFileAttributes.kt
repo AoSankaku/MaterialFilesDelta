@@ -24,7 +24,7 @@ import me.zhanghai.android.files.provider.linux.syscall.StructStat
 internal class LinuxFileAttributes(
     override val lastModifiedTime: @WriteWith<FileTimeParceler> FileTime,
     override val lastAccessTime: @WriteWith<FileTimeParceler> FileTime,
-    override val creationTime: @WriteWith<FileTimeParceler> FileTime,
+    override val creationTime: @WriteWith<FileTimeParceler> FileTime?,
     override val type: PosixFileType,
     override val size: Long,
     override val fileKey: Parcelable,
@@ -44,13 +44,12 @@ internal class LinuxFileAttributes(
                 FileTime.from(Instant.ofEpochSecond(stat.st_mtim.tv_sec, stat.st_mtim.tv_nsec))
             val lastAccessTime =
                 FileTime.from(Instant.ofEpochSecond(stat.st_atim.tv_sec, stat.st_atim.tv_nsec))
-            val creationTime = lastModifiedTime
             val type = PosixFileType.fromMode(stat.st_mode)
             val size = stat.st_size
             val fileKey = LinuxFileKey(stat.st_dev, stat.st_ino)
             val mode = PosixFileMode.fromInt(stat.st_mode)
             return LinuxFileAttributes(
-                lastModifiedTime, lastAccessTime, creationTime, type, size, fileKey, owner, group,
+                lastModifiedTime, lastAccessTime, null, type, size, fileKey, owner, group,
                 mode, seLinuxContext
             )
         }

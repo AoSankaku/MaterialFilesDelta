@@ -3,6 +3,7 @@ package me.zhanghai.android.files.cryptomator
 import android.content.Context
 import android.os.Build
 import java8.nio.file.LinkOption
+import java8.nio.file.NoSuchFileException
 import java8.nio.file.Path
 import java8.nio.file.attribute.BasicFileAttributes
 import me.zhanghai.android.files.R
@@ -23,8 +24,17 @@ object CryptomatorVault {
     internal fun isVaultRoot(path: Path, attributes: BasicFileAttributes): Boolean =
         isVaultRootWithAttributes(path, attributes)
 
+    /** A failed metadata request is inconclusive and must not become a cached negative result. */
+    internal fun probeVaultRoot(path: Path, attributes: BasicFileAttributes?): Boolean? {
+        var definitive = true
+        val isRoot = isVaultRootWithAttributes(path, attributes) { error ->
+            if (error !is NoSuchFileException) definitive = false
+        }
+        return if (isRoot || definitive) isRoot else null
+    }
+
     private fun isVaultRootWithAttributes(
-        path: Path, knownAttributes: BasicFileAttributes?
+        path: Path, knownAttributes: BasicFileAttributes?, onError: ((Exception) -> Unit)? = null
     ): Boolean {
         if (path.isCryptomatorPath && !path.isSolidExplorerPath) return false
         try {
@@ -33,22 +43,26 @@ object CryptomatorVault {
             )
             if (attributes.isSymbolicLink) {
                 val target = resolveRealPath(path)
-                return target != path && isVaultRoot(target)
+                return target != path && isVaultRootWithAttributes(target, null, onError)
             }
             if (!attributes.isDirectory) return false
             fun hasMarker(name: String): Boolean = try {
                 path.resolve(name).readAttributes(
                     BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS
                 ).isRegularFile
-            } catch (_: IOException) {
+            } catch (error: IOException) {
+                onError?.invoke(error)
                 false
             }
             return if (path.isSolidExplorerPath) markers.all(::hasMarker) else markers.any(::hasMarker)
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            onError?.invoke(error)
             return false
-        } catch (_: UnsupportedOperationException) {
+        } catch (error: UnsupportedOperationException) {
+            onError?.invoke(error)
             return false
-        } catch (_: SecurityException) {
+        } catch (error: SecurityException) {
+            onError?.invoke(error)
             return false
         }
     }

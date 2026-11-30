@@ -21,6 +21,7 @@ import me.zhanghai.android.files.cryptomator.CryptomatorFileAttributes
 import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.provider.webdav.isWebDavPath
 
 private const val VAULT_COPY_BUFFER_BYTES = 64 * 1024L
 
@@ -41,7 +42,9 @@ internal object ForeignCopyMove {
                 || sourceAttributes.isSymbolicLink)) {
             throw IOException("Cannot copy special file to foreign provider")
         }
-        if (!copyOptions.replaceExisting && target.exists(LinkOption.NOFOLLOW_LINKS)) {
+        // The WebDAV CREATE_NEW output stream checks the target before starting the upload.
+        val checksTargetOnOpen = sourceAttributes.isRegularFile && target.isWebDavPath
+        if (!copyOptions.replaceExisting && !checksTargetOnOpen && target.exists(LinkOption.NOFOLLOW_LINKS)) {
             throw FileAlreadyExistsException(source.toString(), target.toString(), null)
         }
         when {

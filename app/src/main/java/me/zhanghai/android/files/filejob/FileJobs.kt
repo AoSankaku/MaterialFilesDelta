@@ -260,7 +260,7 @@ private fun FileJob.throwIfInterrupted() {
 private fun FileJob.scan(
     sources: List<Path?>,
     @PluralsRes notificationTitleRes: Int,
-    onVisited: (Int, Path, Path) -> Unit = { _, _, _ -> }
+    onVisited: (Int, Path, Path, BasicFileAttributes) -> Unit = { _, _, _, _ -> }
 ): ScanInfo {
     val scanInfo = ScanInfo()
     for ((sourceIndex, nullableSource) in sources.withIndex()) {
@@ -271,7 +271,7 @@ private fun FileJob.scan(
                 directory: Path,
                 attributes: BasicFileAttributes
             ): FileVisitResult {
-                onVisited(sourceIndex, source, directory)
+                onVisited(sourceIndex, source, directory, attributes)
                 scanPath(attributes, scanInfo, notificationTitleRes)
                 throwIfInterrupted()
                 return FileVisitResult.CONTINUE
@@ -279,7 +279,7 @@ private fun FileJob.scan(
 
             @Throws(IOException::class)
             override fun visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult {
-                onVisited(sourceIndex, source, file)
+                onVisited(sourceIndex, source, file, attributes)
                 scanPath(attributes, scanInfo, notificationTitleRes)
                 throwIfInterrupted()
                 return FileVisitResult.CONTINUE
@@ -839,24 +839,28 @@ class CopyFileJob(private val sources: List<Path>, private val targetDirectory: 
         }
         val isExtract = sources.any { it.isArchivePath }
         val rawVaultTargets = mutableSetOf<Path>()
+        val vaultScan = RawVaultMutationScan()
         val scanInfo = prepareWithArchiveNameEncodingDecision(request = { showUserAction(it) }) {
             // A decision can change every descendant name; rebuild all scan-derived state.
             rawVaultTargets.clear()
+            vaultScan.clear()
             scan(
                 sources, if (isExtract) {
                     R.plurals.file_job_extract_scan_notification_title_format
                 } else {
                     R.plurals.file_job_copy_scan_notification_title_format
                 }
-            ) { sourceIndex, sourceRoot, sourcePath ->
+            ) { sourceIndex, sourceRoot, sourcePath, attributes ->
                 val targetPath = targets[sourceIndex].resolveForeign(sourceRoot.relativize(sourcePath))
                 if (rawVaultTargets.none { targetPath.startsWith(it) } &&
-                    targetPath.isRawVaultCiphertextPath) {
+                    vaultScan.isRawCiphertext(targetPath, isDirectory = attributes.isDirectory)) {
                     rawVaultTargets.add(targetPath)
                 }
             }
         } ?: return
-        if (!confirmRawVaultMutation(listOf(targetDirectory) + rawVaultTargets)) return
+        val warningPaths = listOf(targetDirectory) + rawVaultTargets +
+            listOfNotNull(vaultScan.findCurrentVaultRoot())
+        if (!confirmRawVaultMutation(warningPaths)) return
         val transferInfo = TransferInfo(scanInfo, targetDirectory)
         val actionAllInfo = ActionAllInfo()
         for ((sourceIndex, source) in sources.withIndex()) {
@@ -1064,16 +1068,19 @@ class DeleteFileJob(private val paths: List<Path>) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
         val rawVaultPaths = mutableSetOf<Path>()
+        val vaultScan = RawVaultMutationScan()
         val scanInfo = scan(
             paths, R.plurals.file_job_delete_scan_notification_title_format
-        ) { _, _, path ->
+        ) { _, _, path, attributes ->
             // Once a containing vault root is found, the tree walk does not follow symlinks and
             // every descendant mutation is covered by that authorization warning.
-            if (rawVaultPaths.none { path.startsWith(it) } && path.isRawVaultCiphertextPath) {
+            if (rawVaultPaths.none { path.startsWith(it) } &&
+                vaultScan.isRawCiphertext(path, attributes)) {
                 rawVaultPaths.add(path)
             }
         }
-        if (!confirmRawVaultMutation(rawVaultPaths + paths)) return
+        val warningPaths = rawVaultPaths + paths + listOfNotNull(vaultScan.findCurrentVaultRoot())
+        if (!confirmRawVaultMutation(warningPaths)) return
         val transferInfo = TransferInfo(scanInfo, null)
         val actionAllInfo = ActionAllInfo()
         for (path in paths) {
@@ -1242,21 +1249,23 @@ class MoveFileJob(
             throwIfInterrupted()
         }
         val rawVaultPaths = mutableSetOf<Path>()
+        val vaultScan = RawVaultMutationScan()
         val scanInfo = scan(
             sourcesToMove, R.plurals.file_job_move_scan_notification_title_format
-        ) { _, sourceRoot, sourcePath ->
+        ) { _, sourceRoot, sourcePath, attributes ->
             val targetRoot = targetDirectory.resolveForeign(sourceRoot.fileName)
             val targetPath = targetRoot.resolveForeign(sourceRoot.relativize(sourcePath))
             if (rawVaultPaths.none { sourcePath.startsWith(it) } &&
-                sourcePath.isRawVaultCiphertextPath) {
+                vaultScan.isRawCiphertext(sourcePath, attributes)) {
                 rawVaultPaths.add(sourcePath)
             }
             if (rawVaultPaths.none { targetPath.startsWith(it) } &&
-                targetPath.isRawVaultCiphertextPath) {
+                vaultScan.isRawCiphertext(targetPath, isDirectory = attributes.isDirectory)) {
                 rawVaultPaths.add(targetPath)
             }
         }
-        val recursiveMutationPaths = rawVaultPaths + sourcesToMove + sourcesToMove.map {
+        val recursiveMutationPaths = rawVaultPaths + listOfNotNull(vaultScan.findCurrentVaultRoot()) +
+            sourcesToMove + sourcesToMove.map {
             targetDirectory.resolveForeign(it.fileName)
         }
         if (rawSources.isEmpty() &&

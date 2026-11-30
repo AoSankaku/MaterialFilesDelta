@@ -35,7 +35,7 @@ import java.util.WeakHashMap
 import java8.nio.channels.SeekableByteChannel
 import me.zhanghai.android.files.app.okHttpClient
 import me.zhanghai.android.files.provider.common.LocalWatchService
-import me.zhanghai.android.files.provider.common.NotifyEntryModifiedOutputStream
+import me.zhanghai.android.files.provider.common.DelegateOutputStream
 import me.zhanghai.android.files.provider.common.NotifyEntryModifiedSeekableByteChannel
 import okhttp3.HttpUrl
 import okhttp3.Interceptor
@@ -248,10 +248,11 @@ object Client {
     }
 
     @Throws(DavException::class)
-    fun openByteChannel(path: Path, isAppend: Boolean): SeekableByteChannel {
+    fun openByteChannel(path: Path, isAppend: Boolean, isWrite: Boolean): SeekableByteChannel {
         try {
             val client = getClient(path.authority)
             val resource = DavResource(client, path.url)
+            if (!isWrite) return ReadFileByteChannel(resource, path.toString())
             val patchSupport = resource.getPatchSupport()
             return NotifyEntryModifiedSeekableByteChannel(
                 FileByteChannel(resource, patchSupport, isAppend), path as Java8Path
@@ -281,9 +282,7 @@ object Client {
     @Throws(DavException::class)
     fun put(path: Path): OutputStream =
         try {
-            NotifyEntryModifiedOutputStream(
-                DavResource(getClient(path.authority), path.url).putCompat(), path as Java8Path
-            )
+            notifyOnUpload(path, DavResource(getClient(path.authority), path.url).putCompat())
         } catch (e: IOException) {
             throw e.toDavException()
         }
@@ -295,13 +294,26 @@ object Client {
         onCompleted: (DavUploadReceipt) -> Unit
     ): OutputStream =
         try {
-            NotifyEntryModifiedOutputStream(
+            notifyOnUpload(
+                path,
                 DavResource(getClient(path.authority), path.url)
-                    .putCompatWithReceipt(requestSha256, onCompleted),
-                path as Java8Path
+                    .putCompatWithReceipt(requestSha256, onCompleted)
             )
         } catch (e: IOException) {
             throw e.toDavException()
+        }
+
+    private fun notifyOnUpload(path: Path, output: OutputStream): OutputStream =
+        object : DelegateOutputStream(output) {
+            private var closed = false
+
+            override fun close() {
+                if (closed) return
+                closed = true
+                super.close()
+                collectionMemberCache -= path
+                LocalWatchService.onEntryModified(path as Java8Path)
+            }
         }
 
     // @see DavResource.checkStatus

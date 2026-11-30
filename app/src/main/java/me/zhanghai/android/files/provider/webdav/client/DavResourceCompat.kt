@@ -91,7 +91,7 @@ private fun DavResource.putCompatInternal(
 ): OutputStream {
     val transferControl = NetworkTransferContext.current
     transferControl?.checkCancelled()
-    val pipe = Pipe(DEFAULT_BUFFER_SIZE.toLong())
+    val pipe = Pipe(256L * 1024)
     val uploadBodyCompleted = AtomicBoolean(false)
     val body = object : RequestBody() {
         override fun contentType(): MediaType? = null
@@ -105,7 +105,7 @@ private fun DavResource.putCompatInternal(
                     val buffer = Buffer()
                     while (true) {
                         transferControl.checkCancelled()
-                        val count = pipe.source.read(buffer, DEFAULT_BUFFER_SIZE.toLong())
+                        val count = pipe.source.read(buffer, 64L * 1024)
                         if (count == -1L) break
                         transferControl.acquire(count.toInt())
                         sink.write(buffer, count)

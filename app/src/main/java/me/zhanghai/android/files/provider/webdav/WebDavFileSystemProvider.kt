@@ -272,7 +272,7 @@ object WebDavFileSystemProvider : FileSystemProvider(), PathObservableProvider, 
             throw UnsupportedOperationException(attributes.contentToString())
         }
         try {
-            return Client.openByteChannel(file, openOptions.append)
+            return Client.openByteChannel(file, openOptions.append, openOptions.write)
         } catch (e: DavException) {
             throw e.toFileSystemException(file.toString())
         }

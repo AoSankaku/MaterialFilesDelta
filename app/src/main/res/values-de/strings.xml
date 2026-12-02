@@ -589,7 +589,8 @@
     <string name="text_editor_save_success">Gespeichert</string>
     <string name="text_editor_reload_message">Soll wirklich neu geladen werden? Alle nicht gespeicherten Änderungen gehen verloren.</string>
     <string name="text_editor_encoding">Kodierung</string>
-    <string name="text_editor_close_message">Sollen alle ungespeicherten Änderungen verworfen werden?</string>
+    <string name="text_editor_close_message">Dieses Dokument enthält ungespeicherte Änderungen.</string>
+    <string name="text_editor_save_and_close">Speichern und schließen</string>
 
     <string name="ftp_server_title">FTP-Server</string>
     <string name="ftp_server_state_title">Status</string>

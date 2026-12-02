@@ -588,7 +588,8 @@
     <string name="text_editor_save_success">Lagret</string>
     <string name="text_editor_reload_message">Er du sikker på at du vil laste inn på nytt? Ulagrede endringer i dette dokumentet vil gå tapt.</string>
     <string name="text_editor_encoding">Tegnkoding</string>
-    <string name="text_editor_close_message">Er du sikker på at du vil forkaste de ulagrede endringene i dette dokumentet?</string>
+    <string name="text_editor_close_message">Dette dokumentet har ulagrede endringer.</string>
+    <string name="text_editor_save_and_close">Lagre og lukk</string>
 
     <string name="ftp_server_title">FTP-tjener</string>
     <string name="ftp_server_state_title">Status</string>

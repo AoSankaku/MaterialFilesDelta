@@ -649,7 +649,8 @@
     <string name="text_editor_save_success">Zapisano</string>
     <string name="text_editor_reload_message">Czy na pewno chcesz załadować ponownie? Niezapisane zmiany w tym dokumencie zostaną utracone.</string>
     <string name="text_editor_encoding">Kodowanie</string>
-    <string name="text_editor_close_message">Czy na pewno chcesz porzucić niezapisane zmiany w tym dokumencie?</string>
+    <string name="text_editor_close_message">Ten dokument zawiera niezapisane zmiany.</string>
+    <string name="text_editor_save_and_close">Zapisz i zamknij</string>
 
     <string name="ftp_server_title">Serwer FTP</string>
     <string name="ftp_server_state_title">Status</string>

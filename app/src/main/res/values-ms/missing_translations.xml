@@ -1497,7 +1497,8 @@
     <string name="sync_unsupported_vault">Folder didalam peti Cryptomator yang tidak dikunci tidak boleh disimpan untuk disegerakkan. Pilih folder biasa sebagai gantinya.</string>
     <string name="system_default">Default Sistem</string>
     <string name="terminal_not_configured">Pilih aplikasi terminal dalam Tetapan dahulu</string>
-    <string name="text_editor_close_message">Adakah anda pasti ingin membuang perubahan yang tidak disimpan pada dokumen ini?</string>
+    <string name="text_editor_close_message">Dokumen ini mempunyai perubahan yang belum disimpan.</string>
+    <string name="text_editor_save_and_close">Simpan dan tutup</string>
     <string name="text_editor_encoding">Pengekodan</string>
     <string name="text_editor_reload_message">Adakah anda pasti ingin memuatkan semula? Perubahan yang tidak disimpan ke dokumen ini akan hilang.</string>
     <string name="text_editor_save_success">Simpan</string>

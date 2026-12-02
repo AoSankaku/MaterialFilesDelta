@@ -590,7 +590,8 @@
     <string name="text_editor_save_success">Vistað</string>
     <string name="text_editor_reload_message">Ertu viss um að þú viljir endurhlaða? Óvistaðar breytingar á þessu skjali munu tapast.</string>
     <string name="text_editor_encoding">Kóðun</string>
-    <string name="text_editor_close_message">Ertu viss um að þú viljir henda óvistuðum breytingum á þessu skjali?</string>
+    <string name="text_editor_close_message">Þetta skjal inniheldur óvistaðar breytingar.</string>
+    <string name="text_editor_save_and_close">Vista og loka</string>
 
     <string name="ftp_server_title">FTP-netþjónn</string>
     <string name="ftp_server_state_title">Staða</string>

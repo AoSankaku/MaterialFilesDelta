@@ -621,7 +621,8 @@
     <string name="text_editor_save_success">Sauvegarder</string>
     <string name="text_editor_reload_message">Êtes-vous sûr de vouloir recharger ? Les modifications non enregistrées apportées à ce document seront perdues.</string>
     <string name="text_editor_encoding">Encodage</string>
-    <string name="text_editor_close_message">Êtes-vous sûr de vouloir rejeter les modifications non enregistrées apportées à ce document ?</string>
+    <string name="text_editor_close_message">Ce document contient des modifications non enregistrées.</string>
+    <string name="text_editor_save_and_close">Enregistrer et fermer</string>
 
     <string name="ftp_server_title">Serveur FTP</string>
     <string name="ftp_server_state_title">Status</string>

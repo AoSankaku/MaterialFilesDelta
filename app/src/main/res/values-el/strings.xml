@@ -588,7 +588,8 @@
     <string name="text_editor_save_success">Αποθηκεύτηκε</string>
     <string name="text_editor_reload_message">Σίγουρα θέλετε να επαναλάβετε τη φόρτωση; Οι μη αποθηκευμένες αλλαγές σε αυτό το έγγραφο θα χαθούν.</string>
     <string name="text_editor_encoding">Κωδικοποίηση</string>
-    <string name="text_editor_close_message">Σίγουρα θέλετε να απορρίψετε τις μη αποθηκευμένες αλλαγές σε αυτό το έγγραφο;</string>
+    <string name="text_editor_close_message">Αυτό το έγγραφο έχει μη αποθηκευμένες αλλαγές.</string>
+    <string name="text_editor_save_and_close">Αποθήκευση και κλείσιμο</string>
 
     <string name="ftp_server_title">Διακομιστής FTP</string>
     <string name="ftp_server_state_title">Κατάσταση</string>

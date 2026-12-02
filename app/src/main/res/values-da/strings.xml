@@ -588,7 +588,8 @@
     <string name="text_editor_save_success">Gemt</string>
     <string name="text_editor_reload_message">Er du sikker på, at du vil genindlæse? Ikke-gemte ændringer i dette dokument går tabt.</string>
     <string name="text_editor_encoding">Kodning</string>
-    <string name="text_editor_close_message">Er du sikker på, at du vil kassere ikke-gemte ændringer i dette dokument?</string>
+    <string name="text_editor_close_message">Dette dokument har ikke-gemte ændringer.</string>
+    <string name="text_editor_save_and_close">Gem og luk</string>
 
     <string name="ftp_server_title">FTP-server</string>
     <string name="ftp_server_state_title">Status</string>

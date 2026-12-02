@@ -41,10 +41,8 @@ class TextEditorActivity : AppActivity() {
 
     override fun onSupportNavigateUp(): Boolean {
         if (isRecoveryRedirected) return super.onSupportNavigateUp()
-        if (fragment.onSupportNavigateUp()) {
-            return true
-        }
-        return super.onSupportNavigateUp()
+        fragment.requestClose()
+        return true
     }
 
     companion object {

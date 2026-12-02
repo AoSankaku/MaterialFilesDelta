@@ -162,7 +162,7 @@ class CryptomatorFileSystemTest {
                     activity.onBackPressedDispatcher.onBackPressed()
                     val backDialog = ShadowDialog.getLatestDialog() as AlertDialog
                     assertTrue(backDialog.isShowing)
-                    backDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                    backDialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
                     shadowOf(Looper.getMainLooper()).idle()
                     assertFalse(activity.isFinishing)
                     assertEquals("original draft", editor.text.toString())
@@ -176,6 +176,58 @@ class CryptomatorFileSystemTest {
                     await { activity.isFinishing }
                     assertEquals("original", read(file).toString(StandardCharsets.UTF_8))
                 }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun vaultEditorSaveAndCloseWaitsForSuccessfulWriteAndPreservesDraftOnConflict() {
+        TestFileSystemProvider.install()
+        val application = RuntimeEnvironment.getApplication()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }.set(null, application)
+        val fixture = Fixture()
+        try {
+            val root = fixture.mount(CryptomatorSessions.forApplication(application))
+            for (conflict in listOf(false, true)) {
+                val file = root.resolve(if (conflict) "conflict.txt" else "save-and-close.txt")
+                write(file, "original".toByteArray(StandardCharsets.UTF_8))
+                val intent = VaultTextEditorActivity.createIntent(application, file)
+                Robolectric.buildActivity(VaultTextEditorActivity::class.java, intent).setup()
+                    .use { controller ->
+                        val activity = controller.get()
+                        val editor = activity.findViewById<EditText>(R.id.textEdit)
+                        await { editor.isEnabled && editor.text.toString() == "original" }
+                        editor.append(" draft")
+                        if (conflict) {
+                            val current = CryptomatorFileSystemProvider.readVaultFile(file)
+                            current.use {
+                                CryptomatorFileSystemProvider.overwriteVaultFile(
+                                    file, "other edit".toByteArray(StandardCharsets.UTF_8), it.etag
+                                )
+                            }
+                        }
+
+                        activity.onBackPressedDispatcher.onBackPressed()
+                        val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+                        val saveAndClose = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                        assertEquals(activity.getString(R.string.text_editor_save_and_close), saveAndClose.text)
+                        saveAndClose.performClick()
+                        if (conflict) {
+                            shadowOf(Looper.getMainLooper()).idle()
+                            await { editor.isEnabled }
+                            assertFalse(activity.isFinishing)
+                            assertEquals("original draft", editor.text.toString())
+                            assertEquals("other edit", read(file).toString(StandardCharsets.UTF_8))
+                            activity.onBackPressedDispatcher.onBackPressed()
+                            assertTrue(ShadowDialog.getLatestDialog().isShowing)
+                        } else {
+                            await { activity.isFinishing }
+                            assertEquals("original draft", read(file).toString(StandardCharsets.UTF_8))
+                        }
+                    }
+            }
         } finally {
             fixture.close()
         }

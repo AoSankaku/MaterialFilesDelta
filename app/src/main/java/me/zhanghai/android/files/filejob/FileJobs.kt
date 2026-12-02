@@ -2501,17 +2501,25 @@ private fun FileJob.postSetSeLinuxContextNotification(
 class WriteFileJob(
     private val file: Path,
     private val content: ByteArray,
-    private val listener: ((Boolean) -> Unit)?,
+    private var listener: ((Boolean) -> Unit)?,
     private val confirmationOverride: (() -> Boolean)? = null
 ) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
-        if (!confirmRawVaultMutation(listOf(file), confirmationOverride)) {
-            listener?.let { mainExecutor.execute { it(false) } }
-            return
+        var successful = false
+        try {
+            if (confirmRawVaultMutation(listOf(file), confirmationOverride)) {
+                successful = write(file, content)
+            }
+        } finally {
+            notifyResult(successful)
         }
-        val successful = write(file, content)
-        listener?.let { mainExecutor.execute { it(successful) } }
+    }
+
+    internal fun notifyResult(successful: Boolean) {
+        val callback = listener ?: return
+        listener = null
+        mainExecutor.execute { callback(successful) }
     }
 }
 

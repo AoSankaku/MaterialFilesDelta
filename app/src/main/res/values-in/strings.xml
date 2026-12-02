@@ -557,7 +557,8 @@
     <string name="text_editor_save_success">Disimpan</string>
     <string name="text_editor_reload_message">Apakah Anda yakin ingin memuat ulang? Perubahan yang belum disimpan pada dokumen ini akan hilang.</string>
     <string name="text_editor_encoding">Enkode</string>
-    <string name="text_editor_close_message">Apakah Anda yakin ingin menghapus perubahan yang belum disimpan pada dokumen ini?</string>
+    <string name="text_editor_close_message">Dokumen ini memiliki perubahan yang belum disimpan.</string>
+    <string name="text_editor_save_and_close">Simpan dan tutup</string>
 
     <string name="ftp_server_title">Server FTP</string>
     <string name="ftp_server_state_title">Status</string>

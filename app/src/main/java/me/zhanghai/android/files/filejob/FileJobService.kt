@@ -75,6 +75,8 @@ class FileJobService : Service() {
                         }
                     } finally {
                         request.operation.close()
+                        // A canceled task may return without ever running the write job.
+                        (job as? WriteFileJob)?.notifyResult(false)
                     }
                 }
             )
@@ -294,6 +296,7 @@ class FileJobService : Service() {
             pendingJobs.removeFirst { it.job.id == id }?.let {
                 it.job.removeMoveProgress()
                 it.operation.close()
+                (it.job as? WriteFileJob)?.notifyResult(false)
             }
             instance?.cancelJob(id)
         }

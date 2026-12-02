@@ -469,7 +469,8 @@
     <string name="text_editor_save_success">Kaydedildi</string>
     <string name="text_editor_reload_message">Yeniden yüklemek istediğinizden emin misiniz? Bu belgedeki kaydedilmemiş değişiklikler kaybedilecek.</string>
     <string name="text_editor_encoding">Kodlama</string>
-    <string name="text_editor_close_message">Bu belgedeki kaydedilmemiş değişiklikleri atmak istediğinizden emin misiniz?</string>
+    <string name="text_editor_close_message">Bu belgede kaydedilmemiş değişiklikler var.</string>
+    <string name="text_editor_save_and_close">Kaydet ve kapat</string>
 
     <string name="ftp_server_title">FTP sunucusu</string>
     <string name="ftp_server_state_title">Durum</string>

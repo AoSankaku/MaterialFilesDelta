@@ -489,7 +489,8 @@
     <string name="text_editor_save_success">ذخیره شد</string>
     <string name="text_editor_reload_message">آیا مطمئن هستید که می‌خواهید دوباره بارگزاری کنید؟ تغییرات ذخیره نشده در این سند از بین خواهند رفت.</string>
     <string name="text_editor_encoding">رمزگذاری</string>
-    <string name="text_editor_close_message">آیا مطمئن هستید که می‌خواهید تغییرات ذخیره نشده در این سند را دور بریزید؟</string>
+    <string name="text_editor_close_message">این سند تغییرات ذخیره‌نشده دارد.</string>
+    <string name="text_editor_save_and_close">ذخیره و بستن</string>
 
     <string name="ftp_server_title">کارساز اف‌تی‌پی</string>
     <string name="ftp_server_state_title">وضعیت</string>

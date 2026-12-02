@@ -1467,7 +1467,8 @@
     <string name="sync_unsupported_vault">解鎖的 Cryptomator 庫內的資料夾不能儲存以進行同步。 請選擇普通資料夾。</string>
     <string name="system_default">系統預設</string>
     <string name="terminal_not_configured">首先在設定中選擇終端應用程式</string>
-    <string name="text_editor_close_message">您確定要捨棄對此文件未儲存的變更嗎？</string>
+    <string name="text_editor_close_message">此文件有未儲存的變更。</string>
+    <string name="text_editor_save_and_close">儲存並關閉</string>
     <string name="text_editor_encoding">編碼</string>
     <string name="text_editor_reload_message">您確定要重新載入嗎？對此文件未儲存的變更將丟失。</string>
     <string name="text_editor_save_success">已儲存</string>

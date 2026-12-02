@@ -709,7 +709,8 @@
     <string name="text_editor_save_success">حُفظ</string>
     <string name="text_editor_reload_message">أمتأكد أنك تريد إعادة التحميل؟ ستفقد التغييرات غير المحفوظة على هذا المستند.</string>
     <string name="text_editor_encoding">ترميز</string>
-    <string name="text_editor_close_message">أمتأكد أنك تريد تجاهل التغييرات غير المحفوظة في هذا المستند؟</string>
+    <string name="text_editor_close_message">يحتوي هذا المستند على تغييرات غير محفوظة.</string>
+    <string name="text_editor_save_and_close">حفظ وإغلاق</string>
 
     <string name="ftp_server_title">خادم FTP </string>
     <string name="ftp_server_state_title">الحالة</string>

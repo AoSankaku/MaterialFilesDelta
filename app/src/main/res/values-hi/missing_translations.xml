@@ -1497,7 +1497,8 @@
     <string name="sync_unsupported_vault">एक अनलॉक Cryptomator भंडार के अंदर फ़ोल्डर समक्रमण के लिए सहेजा नहीं जा सकता है. इसके बजाय एक नियमित फ़ोल्डर चुनें.</string>
     <string name="system_default">तंत्र डिफ़ॉल्ट</string>
     <string name="terminal_not_configured">विन्यास में पहले टर्मिनल अनुप्रयोग चुनें</string>
-    <string name="text_editor_close_message">क्या आप वाक़ई इस दस्तावेज़ में किए गए बिन सहेजे गए परिवर्तनों को छोड़ना चाहते हैं?</string>
+    <string name="text_editor_close_message">इस दस्तावेज़ में ऐसे बदलाव हैं जिन्हें सहेजा नहीं गया है।</string>
+    <string name="text_editor_save_and_close">सहेजें और बंद करें</string>
     <string name="text_editor_encoding">एनकोडिंग</string>
     <string name="text_editor_reload_message">क्या आप वाक़ई फिर से लोड करना चाहते हैं? इस दस्तावेज़ में किए गए सभी सहेजे नहीं गए परिवर्तन खो जाएँगे.</string>
     <string name="text_editor_save_success">सहेजा गया</string>

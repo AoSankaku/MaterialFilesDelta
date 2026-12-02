@@ -643,7 +643,8 @@
     <string name="text_editor_save_success">Uloženo</string>
     <string name="text_editor_reload_message">Jste si jisti, že chcete dokument znovu načíst? Neuložené změny budou ztraceny.</string>
     <string name="text_editor_encoding">Kódování</string>
-    <string name="text_editor_close_message">Jste si jisti, že chcete zahodit neuložené změny v tomto dokumentu?</string>
+    <string name="text_editor_close_message">Tento dokument obsahuje neuložené změny.</string>
+    <string name="text_editor_save_and_close">Uložit a zavřít</string>
 
     <string name="ftp_server_title">Server FTP</string>
     <string name="ftp_server_state_title">Stav</string>

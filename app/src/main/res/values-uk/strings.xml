@@ -650,7 +650,8 @@
     <string name="text_editor_save_success">Збережено</string>
     <string name="text_editor_reload_message">Ви впевнені, що хочете перезавантажити? Незбережені зміни в цьому документі буде втрачено.</string>
     <string name="text_editor_encoding">Кодування</string>
-    <string name="text_editor_close_message">Ви впевнені, що бажаєте скасувати незбережені зміни в цьому документі?</string>
+    <string name="text_editor_close_message">У цьому документі є незбережені зміни.</string>
+    <string name="text_editor_save_and_close">Зберегти й закрити</string>
 
     <string name="ftp_server_title">FTP-сервер</string>
     <string name="ftp_server_state_title">Стан</string>

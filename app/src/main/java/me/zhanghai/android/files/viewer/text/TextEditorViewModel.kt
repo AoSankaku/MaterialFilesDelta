@@ -23,6 +23,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filejob.FileJobService
 import me.zhanghai.android.files.provider.common.readAllBytes
 import me.zhanghai.android.files.provider.common.size
@@ -30,9 +31,11 @@ import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.DataState
 import me.zhanghai.android.files.util.isFinished
 import me.zhanghai.android.files.util.isReady
+import me.zhanghai.android.files.util.showToast
 import me.zhanghai.android.files.util.toError
 import me.zhanghai.android.files.util.toLoading
 import java.io.IOException
+import java.nio.CharBuffer
 import java.nio.charset.StandardCharsets
 
 class TextEditorViewModel(file: Path) : ViewModel() {
@@ -125,31 +128,43 @@ class TextEditorViewModel(file: Path) : ViewModel() {
 
     val isTextChanged = MutableStateFlow(false)
 
+    data class WriteRequest(val text: String, val closeAfterSave: Boolean)
+
     private val _writeFileState =
-        MutableStateFlow<ActionState<Pair<Path, String>, Unit>>(ActionState.Ready())
+        MutableStateFlow<ActionState<WriteRequest, Unit>>(ActionState.Ready())
     val writeFileState = _writeFileState.asStateFlow()
 
-    fun writeFile(path: Path, text: String, context: Context) {
+    fun writeFile(path: Path, text: String, closeAfterSave: Boolean, context: Context) {
+        check(_writeFileState.value.isReady)
+        val argument = WriteRequest(text, closeAfterSave)
+        val charset = encoding.value
+        _writeFileState.value = ActionState.Running(argument)
         viewModelScope.launch {
-            check(_writeFileState.value.isReady)
-            val argument = path to text
-            _writeFileState.value = ActionState.Running(argument)
-            val bytes = withContext(Dispatchers.Default) {
-                text.toByteArray(encoding.value)
-            }
-            FileJobService.write(path, bytes, context) { successful ->
-                if (successful) {
-                    loadJob?.cancel()?.also { loadJob = null }
-                    reloadJob?.cancel()?.also { reloadJob = null }
-                    _bytesState.value = DataState.Success(bytes)
+            try {
+                val bytes = withContext(Dispatchers.Default) {
+                    if (closeAfterSave) {
+                        // Reject text that cannot be represented before closing the only draft.
+                        val encoded = charset.newEncoder().encode(CharBuffer.wrap(text))
+                        ByteArray(encoded.remaining()).also { encoded.get(it) }
+                    } else {
+                        text.toByteArray(charset)
+                    }
                 }
-                _writeFileState.value = if (successful) {
-                    ActionState.Success(argument, Unit)
-                } else {
-                    // The error will be toasted by service so we should never show it in UI, but we
-                    // need a non-null value here.
-                    ActionState.Error(argument, Throwable())
+                FileJobService.write(path, bytes, context) { successful ->
+                    _writeFileState.value = if (successful) {
+                        loadJob?.cancel()?.also { loadJob = null }
+                        reloadJob?.cancel()?.also { reloadJob = null }
+                        _bytesState.value = DataState.Success(bytes)
+                        ActionState.Success(argument, Unit)
+                    } else {
+                        ActionState.Error(argument, IOException())
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                context.showToast(R.string.file_job_write_error_title)
+                _writeFileState.value = ActionState.Error(argument, e)
             }
         }
     }

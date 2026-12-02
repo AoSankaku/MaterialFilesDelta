@@ -610,7 +610,8 @@
     <string name="text_editor_save_success">保存しました</string>
     <string name="text_editor_reload_message">本当に再読み込みしますか？ このドキュメントの保存していない変更は破棄されます。</string>
     <string name="text_editor_encoding">エンコーディング</string>
-    <string name="text_editor_close_message">本当にこのドキュメントの保存していない変更は破棄しますか？</string>
+    <string name="text_editor_close_message">保存されていない変更があります。</string>
+    <string name="text_editor_save_and_close">保存して閉じる</string>
 
     <string name="ftp_server_title">FTP サーバー</string>
     <string name="ftp_server_state_title">状態</string>

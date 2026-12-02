@@ -619,7 +619,8 @@
     <string name="text_editor_save_success">Salvato</string>
     <string name="text_editor_reload_message">Sei sicuro di volere ricaricare? Le modifiche a questo documento non salvate verranno perse.</string>
     <string name="text_editor_encoding">Codifica</string>
-    <string name="text_editor_close_message">Sei sicuro di volere scartare le modifiche a questo documento non salvate?</string>
+    <string name="text_editor_close_message">Questo documento contiene modifiche non salvate.</string>
+    <string name="text_editor_save_and_close">Salva e chiudi</string>
 
     <string name="ftp_server_title">Server FTP</string>
     <string name="ftp_server_state_title">Stato</string>

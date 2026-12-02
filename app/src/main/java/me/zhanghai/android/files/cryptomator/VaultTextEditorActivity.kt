@@ -16,7 +16,6 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.nio.CharBuffer
 import java8.nio.file.Path
 import kotlinx.coroutines.flow.collect
@@ -30,6 +29,7 @@ import me.zhanghai.android.files.databinding.TextEditorFragmentBinding
 import me.zhanghai.android.files.filelist.name
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.showToast
+import me.zhanghai.android.files.viewer.text.createConfirmCloseDialog
 
 /** Full-screen editor for unlocked, mounted Cryptomator files. */
 class VaultTextEditorActivity : AppActivity() {
@@ -125,12 +125,7 @@ class VaultTextEditorActivity : AppActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean = when (item.itemId) {
         R.id.action_save -> {
-            if (currentPhase == Phase.READY && editorViewModel.state.value.dirty) {
-                binding.textEdit.text?.let {
-                    binding.textEdit.isEnabled = false
-                    editorViewModel.save(it)
-                }
-            }
+            save()
             true
         }
         else -> super.onOptionsItemSelected(item)
@@ -224,13 +219,28 @@ class VaultTextEditorActivity : AppActivity() {
     private fun showMessage(state: State) {
         if (state.message == null || state.messageId == handledMessageId) return
         handledMessageId = state.messageId
+        editorViewModel.acknowledgeMessage(state.messageId)
         when (state.message) {
-            Message.SAVED -> showToast(R.string.text_editor_save_success)
+            Message.SAVED, Message.SAVED_AND_CLOSE -> {
+                showToast(R.string.text_editor_save_success)
+                val text = binding.textEdit.text ?: ""
+                if (state.message == Message.SAVED_AND_CLOSE && !editorViewModel.isDirty(text)) {
+                    finish()
+                } else {
+                    editorViewModel.updateDirty(text)
+                }
+            }
             Message.SAVE_FAILED -> showToast(R.string.cryptomator_operation_failed)
             Message.TOO_LARGE -> showToast(R.string.cryptomator_text_too_large)
-            null -> Unit
         }
-        editorViewModel.acknowledgeMessage(state.messageId)
+    }
+
+    private fun save(closeAfterSave: Boolean = false) {
+        val state = editorViewModel.state.value
+        val text = binding.textEdit.text ?: return
+        if (state.phase != Phase.READY || !state.writable || !editorViewModel.isDirty(text)) return
+        binding.textEdit.isEnabled = false
+        editorViewModel.save(text, closeAfterSave)
     }
 
     private fun updateSaveAction() {
@@ -248,17 +258,14 @@ class VaultTextEditorActivity : AppActivity() {
             return
         }
         if (closePrompt?.isShowing == true) return
-        closePrompt = MaterialAlertDialogBuilder(this)
-            .setMessage(R.string.text_editor_close_message)
-            .setPositiveButton(R.string.keep_editing, null)
-            .setNegativeButton(R.string.discard) { _, _ -> finish() }
-            .create()
-            .also { dialog ->
-                dialog.setOnDismissListener { closePrompt = null }
-                dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                if (Build.VERSION.SDK_INT >= 31) dialog.window?.setHideOverlayWindows(true)
-                dialog.show()
-            }
+        closePrompt = createConfirmCloseDialog(
+            this, onSaveAndClose = { save(closeAfterSave = true) }, onDiscard = ::finish
+        ).also { dialog ->
+            dialog.setOnDismissListener { closePrompt = null }
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 31) dialog.window?.setHideOverlayWindows(true)
+            dialog.show()
+        }
     }
 
     private fun onVaultLocked() {

@@ -620,7 +620,8 @@
     <string name="text_editor_save_success">נשמר</string>
     <string name="text_editor_reload_message">האם בוודאות ברצונך לטעון מחדש? שינויים שלא נשמרו במסמך זה יאבדו.</string>
     <string name="text_editor_encoding">הצפנה</string>
-    <string name="text_editor_close_message">האם בוודאות ברצונך למחוק שינויים שלא נשמרו במסמך זה?</string>
+    <string name="text_editor_close_message">במסמך הזה יש שינויים שלא נשמרו.</string>
+    <string name="text_editor_save_and_close">שמירה וסגירה</string>
 
     <string name="ftp_server_title">שרת FTP</string>
     <string name="ftp_server_state_title">סטטוס</string>

@@ -26,7 +26,7 @@ internal class VaultTextEditorViewModel(
     private val sessions: CryptomatorSessions
 ) : ViewModel() {
     enum class Phase { LOADING, READY, SAVING, LOAD_FAILED, TOO_LARGE, LOCKED }
-    enum class Message { SAVED, SAVE_FAILED, TOO_LARGE }
+    enum class Message { SAVED, SAVED_AND_CLOSE, SAVE_FAILED, TOO_LARGE }
 
     data class State(
         val phase: Phase,
@@ -102,7 +102,7 @@ internal class VaultTextEditorViewModel(
         }
     }
 
-    fun save(text: CharSequence) {
+    fun save(text: CharSequence, closeAfterSave: Boolean) {
         val currentPath = path ?: return
         val current = mutableState.value
         val expectedEtag = etag ?: return
@@ -127,10 +127,10 @@ internal class VaultTextEditorViewModel(
                         currentPath, checkNotNull(encoded), expectedEtag
                     )
                 }
-                committedEtag?.let { keepSnapshot = completeSave(snapshot, it) }
+                committedEtag?.let { keepSnapshot = completeSave(snapshot, it, closeAfterSave) }
             } catch (error: CancellationException) {
                 // A dispatcher cancellation can arrive after the storage provider committed.
-                committedEtag?.let { keepSnapshot = completeSave(snapshot, it) }
+                committedEtag?.let { keepSnapshot = completeSave(snapshot, it, closeAfterSave) }
                 throw error
             } catch (_: TextTooLargeException) {
                 finishSave(Message.TOO_LARGE)
@@ -233,7 +233,11 @@ internal class VaultTextEditorViewModel(
         }
     }
 
-    private fun completeSave(snapshot: CharArray, committedEtag: String): Boolean {
+    private fun completeSave(
+        snapshot: CharArray,
+        committedEtag: String,
+        closeAfterSave: Boolean
+    ): Boolean {
         if (mutableState.value.phase == Phase.LOCKED || path == null) return false
         baseline?.fill('\u0000')
         baseline = snapshot
@@ -242,7 +246,7 @@ internal class VaultTextEditorViewModel(
         mutableState.value = mutableState.value.copy(
             phase = Phase.READY,
             dirty = dirty,
-            message = Message.SAVED,
+            message = if (closeAfterSave && !dirty) Message.SAVED_AND_CLOSE else Message.SAVED,
             messageId = ++nextMessageId
         )
         return true

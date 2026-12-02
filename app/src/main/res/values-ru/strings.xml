@@ -651,7 +651,8 @@
     <string name="text_editor_save_success">Сохранено</string>
     <string name="text_editor_reload_message">Вы уверены что хотите перезагрузить? Несохраненные изменения в  документе будут потеряны.</string>
     <string name="text_editor_encoding">Кодировка</string>
-    <string name="text_editor_close_message">Вы уверены что хотите отказаться от несохраненных изменений в документе?</string>
+    <string name="text_editor_close_message">В этом документе есть несохранённые изменения.</string>
+    <string name="text_editor_save_and_close">Сохранить и закрыть</string>
 
     <string name="ftp_server_title">FTP сервер</string>
     <string name="ftp_server_state_title">Статус</string>

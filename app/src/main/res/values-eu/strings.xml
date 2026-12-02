@@ -309,7 +309,8 @@
     <string name="text_editor_title_changed_format">*%1$s</string>
     <string name="text_editor_save_success">Gordeta</string>
     <string name="text_editor_reload_message">Ziur birkargatu nahi duzula? Dokumentu honi egindako gorde gabeko aldaketak galduko dira.</string>
-    <string name="text_editor_close_message">Ziur dokumentu honi egindako gorde gabeko aldaketak baztertu nahi dituzula?</string>
+    <string name="text_editor_close_message">Dokumentu honek gorde gabeko aldaketak ditu.</string>
+    <string name="text_editor_save_and_close">Gorde eta itxi</string>
 
     <string name="ftp_server_title">FTP zerbitzaria</string>
     <string name="ftp_server_state_title">Egoera</string>

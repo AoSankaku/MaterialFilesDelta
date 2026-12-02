@@ -469,7 +469,8 @@
     <string name="text_editor_save_success">Đã lưu</string>
     <string name="text_editor_reload_message">Bạn có chắc chắn muốn tải lại không? Những thay đổi chưa lưu sẽ bị mất.</string>
     <string name="text_editor_encoding">Bảng mã kí tự</string>
-    <string name="text_editor_close_message">Bạn có chắc chắn muốn huỷ bỏ những thay đổi chưa lưu đối với tài liệu này?</string>
+    <string name="text_editor_close_message">Tài liệu này có các thay đổi chưa được lưu.</string>
+    <string name="text_editor_save_and_close">Lưu và đóng</string>
 
     <string name="ftp_server_title">Máy chủ FTP</string>
     <string name="ftp_server_state_title">Trạng thái</string>

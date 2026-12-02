@@ -33,7 +33,6 @@ import me.zhanghai.android.files.ui.ThemedFastScroller
 import me.zhanghai.android.files.util.ActionState
 import me.zhanghai.android.files.util.DataState
 import me.zhanghai.android.files.util.ParcelableArgs
-import me.zhanghai.android.files.util.addOnBackPressedCallback
 import me.zhanghai.android.files.util.args
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.fadeInUnsafe
@@ -54,8 +53,6 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
 
     private val viewModel by viewModels { { TextEditorViewModel(argsFile) } }
 
-    private lateinit var onBackPressedCallback: OnBackPressedCallback
-
     private var isSettingText = false
 
     private val archivePasswordPrompt by lazy { ArchivePasswordPrompt(this) }
@@ -67,18 +64,6 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         setHasOptionsMenu(true)
 
         lifecycleScope.launchWhenStarted {
-            onBackPressedCallback = object : OnBackPressedCallback(false) {
-                override fun handleOnBackPressed() {
-                    ConfirmCloseDialogFragment.show(this@TextEditorFragment)
-                }
-            }
-            launch {
-                viewModel.isTextChanged.collect {
-                    onBackPressedCallback.isEnabled = viewModel.isTextChanged.value
-                }
-            }
-            addOnBackPressedCallback(onBackPressedCallback)
-
             launch { viewModel.encoding.collect { onEncodingChanged(it) } }
             launch { viewModel.textState.collect { onTextStateChanged(it) } }
             launch { viewModel.isTextChanged.collect { onIsTextChangedChanged(it) } }
@@ -111,6 +96,11 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         this.argsFile = argsFile
 
         val activity = requireActivity() as AppCompatActivity
+        activity.onBackPressedDispatcher.addCallback(
+            viewLifecycleOwner, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() = requestClose()
+            }
+        )
         activity.lifecycleScope.launchWhenCreated {
             activity.setSupportActionBar(binding.toolbar)
             activity.supportActionBar!!.setDisplayHomeAsUpEnabled(true)
@@ -166,27 +156,28 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
                 true
             }
             R.id.action_reload -> {
-                onReload()
+                if (!isSavingToClose) onReload()
                 true
             }
             Menu.FIRST -> {
-                viewModel.encoding.value = Charset.forName(item.titleCondensed!!.toString())
+                if (!isSavingToClose) {
+                    viewModel.encoding.value = Charset.forName(item.titleCondensed!!.toString())
+                }
                 true
             }
             else -> super.onOptionsItemSelected(item)
         }
 
-    fun onSupportNavigateUp(): Boolean {
-        if (onBackPressedCallback.isEnabled) {
-            onBackPressedCallback.handleOnBackPressed()
-            return true
-        }
-        return false
+    fun requestClose() {
+        if (!::argsFile.isInitialized || !viewModel.writeFileState.value.isReady) return
+        if (viewModel.isTextChanged.value) ConfirmCloseDialogFragment.show(this) else finish()
     }
 
     override fun finish() {
         requireActivity().finish()
     }
+
+    override fun saveAndClose() = save(closeAfterSave = true)
 
     private fun onEncodingChanged(encoding: Charset) {
         updateEncodingMenuItems()
@@ -207,7 +198,7 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         updateSaveMenuItem()
         // In particular, disable input synchronously while a successful save is re-decoded.
         // The editor fades out during loading, but remains touchable otherwise.
-        binding.textEdit.isEnabled = state is DataState.Success
+        updateEditorEnabled()
         when (state) {
             is DataState.Loading -> {
                 binding.progress.fadeInUnsafe()
@@ -288,28 +279,38 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         viewModel.reload()
     }
 
-    private fun save() {
-        if (viewModel.textState.value !is DataState.Success ||
-            !viewModel.isTextChanged.value || !viewModel.writeFileState.value.isReady) {
+    private fun save(closeAfterSave: Boolean = false) {
+        if (!viewModel.isTextChanged.value || !viewModel.writeFileState.value.isReady ||
+            (!closeAfterSave && viewModel.textState.value !is DataState.Success)) {
             return
         }
         val text = binding.textEdit.text.toString()
-        viewModel.writeFile(argsFile, text, requireContext())
+        viewModel.writeFile(argsFile, text, closeAfterSave, requireContext())
     }
 
-    private fun onWriteFileStateChanged(state: ActionState<Pair<Path, String>, Unit>) {
+    private fun onWriteFileStateChanged(state: ActionState<TextEditorViewModel.WriteRequest, Unit>) {
+        updateEditorEnabled()
         when (state) {
             is ActionState.Ready, is ActionState.Running -> updateSaveMenuItem()
             is ActionState.Success -> {
                 showToast(R.string.text_editor_save_success)
                 viewModel.finishWritingFile()
-                if (binding.textEdit.text.toString() == state.argument.second) {
+                if (binding.textEdit.text.toString() == state.argument.text) {
                     viewModel.isTextChanged.value = false
+                    if (state.argument.closeAfterSave) finish()
                 }
             }
-            // The error will be toasted by service so we should never show it in UI.
+            // The file job reports write errors.
             is ActionState.Error -> viewModel.finishWritingFile()
         }
+    }
+
+    private val isSavingToClose: Boolean
+        get() = (viewModel.writeFileState.value as? ActionState.Running)
+            ?.argument?.closeAfterSave == true
+
+    private fun updateEditorEnabled() {
+        binding.textEdit.isEnabled = viewModel.textState.value is DataState.Success && !isSavingToClose
     }
 
     private fun updateSaveMenuItem() {

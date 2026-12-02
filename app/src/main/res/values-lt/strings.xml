@@ -551,7 +551,8 @@
     <string name="text_editor_save_success">Išsaugota</string>
     <string name="text_editor_reload_message">Ar tikrai norite įkelti iš naujo? Neišsaugoti šio dokumento pakeitimai bus prarasti.</string>
     <string name="text_editor_encoding">Kodavimas</string>
-    <string name="text_editor_close_message">Ar tikrai norite atmesti neišsaugotus šio dokumento pakeitimus?</string>
+    <string name="text_editor_close_message">Šiame dokumente yra neišsaugotų pakeitimų.</string>
+    <string name="text_editor_save_and_close">Išsaugoti ir užverti</string>
 
     <string name="ftp_server_title">FTP serveris</string>
     <string name="ftp_server_state_title">Būsena</string>

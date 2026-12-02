@@ -476,7 +476,8 @@
     <string name="text_editor_save_success">Tallennettu</string>
     <string name="text_editor_reload_message">Haluatko varmasti ladata tiedoston uudelleen? Tallentamattomat muutokset häviävät.</string>
     <string name="text_editor_encoding">Merkistökoodaus</string>
-    <string name="text_editor_close_message">Haluatko varmasti hylätä tiedoston tallentamattomat muutokset?</string>
+    <string name="text_editor_close_message">Tiedostossa on tallentamattomia muutoksia.</string>
+    <string name="text_editor_save_and_close">Tallenna ja sulje</string>
 
     <string name="ftp_server_title">FTP-palvelin</string>
     <string name="ftp_server_state_title">Tila</string>

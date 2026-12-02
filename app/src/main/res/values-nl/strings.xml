@@ -588,7 +588,8 @@
     <string name="text_editor_save_success">Opgeslagen</string>
     <string name="text_editor_reload_message">Weet je zeker dat je wilt herladen? Niet-opgeslagen wijzigingen gaan verloren.</string>
     <string name="text_editor_encoding">Versleuteling</string>
-    <string name="text_editor_close_message">Weet je zeker dat je de niet-opgeslagen wijzigingen wilt verwerpen?</string>
+    <string name="text_editor_close_message">Dit document bevat niet-opgeslagen wijzigingen.</string>
+    <string name="text_editor_save_and_close">Opslaan en sluiten</string>
 
     <string name="ftp_server_title">FTP-server</string>
     <string name="ftp_server_state_title">Status</string>

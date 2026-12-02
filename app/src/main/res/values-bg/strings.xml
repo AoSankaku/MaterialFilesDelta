@@ -588,7 +588,8 @@
     <string name="text_editor_save_success">Запазен</string>
     <string name="text_editor_reload_message">Сигурни ли сте, че желаете да презаредите? Незапазените промени в документа ще бъдат загубени.</string>
     <string name="text_editor_encoding">Кодиране на знаците</string>
-    <string name="text_editor_close_message">Сигурни ли сте, че желаете да отхвърлите незапазените промени в документа?</string>
+    <string name="text_editor_close_message">Този документ съдържа незапазени промени.</string>
+    <string name="text_editor_save_and_close">Запази и затвори</string>
 
     <string name="ftp_server_title">Сървър за FTP</string>
     <string name="ftp_server_state_title">Състояние</string>

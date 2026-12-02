@@ -47,8 +47,8 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     }
 
     private static final long NO_BACKGROUND = -1L;
-    // A blocked main loop must not turn a deferred internal transition into unlimited retention.
-    private static final long MAX_UNCONFIRMED_TRANSITION_MILLIS = 1_000L;
+    // An in-app Activity handoff can span several main-loop turns.
+    private static final long BACKGROUND_CONFIRMATION_DELAY_MILLIS = 1_000L;
     private static volatile CryptomatorSessions instance;
 
     public static synchronized void initialize(Application application) {
@@ -177,8 +177,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
     private void scheduleBackgroundConfirmation() {
         pendingBackgroundAt = elapsedClock.getAsLong();
         handler.removeCallbacks(confirmBackground);
-        // Defer to the end of this main-loop turn so an in-app Activity transition can start.
-        handler.post(confirmBackground);
+        handler.postDelayed(confirmBackground, BACKGROUND_CONFIRMATION_DELAY_MILLIS);
     }
 
     /** Positive deadlines remain authoritative even if the end-of-loop callback has not run. */
@@ -188,9 +187,8 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         for (Entry entry : snapshot()) {
             if (entry.bootCredentialId != null) continue;
             long delay = entry.timeoutSeconds * 1000L;
-            // Zero seconds normally locks in confirmBackground() at the end of this turn.
-            // If that callback is stalled, only a bounded internal transition remains eligible.
-            long pendingLimit = delay == 0 ? MAX_UNCONFIRMED_TRANSITION_MILLIS : delay;
+            // Enforce the elapsed-time deadline even if the confirmation callback is stalled.
+            long pendingLimit = delay == 0 ? BACKGROUND_CONFIRMATION_DELAY_MILLIS : delay;
             if (now >= pendingBackgroundAt && now - pendingBackgroundAt >= pendingLimit) {
                 requestLock(entry, true, LockReason.BACKGROUND_TIMEOUT);
             }

@@ -210,8 +210,11 @@ public class CryptomatorSessionsTest {
         idleCurrentTurn();
         assertSame(entry, sessions.find(root));
 
-        // Some framework paths report stop then start in one main-loop turn.
+        // A viewer handoff can span several main-loop turns, such as when it rotates.
         sessions.onActivityStopped(second);
+        clock.now += 500;
+        idleFor(500);
+        assertSame(entry, sessions.find(root));
         sessions.onActivityStarted(first);
         idleCurrentTurn();
         assertSame(entry, sessions.find(root));
@@ -219,9 +222,9 @@ public class CryptomatorSessionsTest {
         verifyNoInteractions(store, session);
 
         // Only a confirmed last-Activity stop starts the zero-second deadline.
-        clock.now = 42_000;
         sessions.onActivityStopped(first);
-        idleCurrentTurn();
+        clock.now += 1_000;
+        idleFor(1_000);
         assertNull(sessions.find(root));
         assertEquals(1, revoked.get());
         verify(store).close();
@@ -242,7 +245,8 @@ public class CryptomatorSessionsTest {
 
         clock.now = 5_000;
         sessions.onActivityStopped(activity);
-        idleCurrentTurn(); // End-of-loop confirmation establishes deadline at 5,000 ms.
+        clock.now = 6_000;
+        idleFor(1_000); // Confirmation still establishes the deadline from the stop at 5,000 ms.
         clock.now = 19_999;
         assertSame(entry, sessions.find(root));
 
@@ -418,7 +422,11 @@ public class CryptomatorSessionsTest {
     }
 
     private static void idleCurrentTurn() {
-        ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idleFor(0, TimeUnit.MILLISECONDS);
+        idleFor(0);
+    }
+
+    private static void idleFor(long millis) {
+        ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idleFor(millis, TimeUnit.MILLISECONDS);
     }
 
     private static CryptomatorSessions sessions(FakeClock clock) {

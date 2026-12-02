@@ -797,14 +797,14 @@ class VideoPlaybackView @JvmOverloads constructor(
                             applyPlaybackRate(player)
                             applyPendingSeek(player)
                             if (!userWantsPlayback) player.pause()
-                            updatePlayPauseLabel()
+                            updatePlayPauseControls()
                             updateProgress(player)
                             main.removeCallbacks(updateProgress)
                             if (player.isPlaying && !playbackState.isCompleted) main.post(updateProgress)
                             scheduleControlsHide()
                         }
                         MediaPlayer.Event.Paused, MediaPlayer.Event.Stopped -> {
-                            updatePlayPauseLabel()
+                            updatePlayPauseControls()
                             showControls()
                         }
                         MediaPlayer.Event.EndReached -> {
@@ -816,7 +816,7 @@ class VideoPlaybackView @JvmOverloads constructor(
                             playbackState.markCompleted(player.length)
                             savedPositionMs = playbackState.durationMs
                             userWantsPlayback = false
-                            updatePlayPauseLabel()
+                            updatePlayPauseControls()
                             main.removeCallbacks(updateProgress)
                             renderProgress(playbackState.durationMs, playbackState.durationMs)
                             showControls()
@@ -853,7 +853,7 @@ class VideoPlaybackView @JvmOverloads constructor(
             media.release()
             applyPlaybackRate(player)
             player.play()
-            updatePlayPauseLabel()
+            updatePlayPauseControls()
         } catch (e: Exception) {
             source.close()
             e.printStackTrace()
@@ -876,14 +876,14 @@ class VideoPlaybackView @JvmOverloads constructor(
         if (playbackState.pendingSeekPositionMs != null && player != null) {
             userWantsPlayback = !userWantsPlayback
             if (userWantsPlayback) player.play() else if (player.isPlaying) player.pause()
-            updatePlayPauseLabel()
+            updatePlayPauseControls()
             showControls()
             return
         }
         if (player == null) {
             userWantsPlayback = !userWantsPlayback
             if (active && boundPath != null) startPlayback()
-            updatePlayPauseLabel()
+            updatePlayPauseControls()
             showControls()
             return
         }
@@ -897,7 +897,7 @@ class VideoPlaybackView @JvmOverloads constructor(
             player.play()
             scheduleControlsHide()
         }
-        updatePlayPauseLabel()
+        updatePlayPauseControls()
     }
 
     private fun seekTo(requestedPositionMs: Long): Boolean {
@@ -926,7 +926,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         renderProgress(target, playbackState.durationMs)
         showControls()
         if (active && boundPath != null) startPlayback()
-        updatePlayPauseLabel()
+        updatePlayPauseControls()
     }
 
     private fun releasePlayback(preservePosition: Boolean) {
@@ -971,7 +971,7 @@ class VideoPlaybackView @JvmOverloads constructor(
         } else {
             seekBar.progress = 0
         }
-        updatePlayPauseLabel()
+        updatePlayPauseControls()
     }
 
     private fun showPlaybackError(throwable: Throwable? = null) {
@@ -991,9 +991,12 @@ class VideoPlaybackView @JvmOverloads constructor(
         gestureSurface.isEnabled = true
     }
 
-    private fun updatePlayPauseLabel() {
+    private fun updatePlayPauseControls() {
+        val playing = isPlaying
+        keepScreenOn = active && playing && userWantsPlayback && !isAudioMode &&
+            !playbackState.isCompleted && boundPath?.isCryptomatorPath == true
         val label = context.getString(
-            if (mediaPlayer?.isPlaying == true || (mediaPlayer == null && userWantsPlayback)) {
+            if (playing || (mediaPlayer == null && userWantsPlayback)) {
                 R.string.video_preview_pause
             } else {
                 R.string.video_preview_play

@@ -6,6 +6,8 @@ import android.app.Application
 import android.content.Intent
 import android.os.SystemClock
 import android.test.InstrumentationTestCase
+import android.view.View
+import android.view.ViewGroup
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
@@ -14,7 +16,10 @@ import java8.nio.file.Paths
 import me.zhanghai.android.files.file.loadFileItem
 import me.zhanghai.android.files.filelist.FileListActivity
 import me.zhanghai.android.files.filelist.FileListFragment
+import me.zhanghai.android.files.settings.Settings
+import me.zhanghai.android.files.util.valueCompat
 import me.zhanghai.android.files.viewer.image.ImageViewerActivity
+import me.zhanghai.android.files.viewer.video.VideoPlaybackView
 import org.deltavault.core.LocalStore
 import org.deltavault.core.VaultCreator
 
@@ -24,6 +29,11 @@ class VaultMediaBackNavigationTest : InstrumentationTestCase() {
         val context = instrumentation.targetContext
         val directory = File(checkNotNull(context.externalCacheDir), "media-back-${UUID.randomUUID()}")
         assertTrue(directory.mkdir())
+        val autoLandscape = onMain {
+            Settings.VIDEO_AUTO_LANDSCAPE.valueCompat.also {
+                Settings.VIDEO_AUTO_LANDSCAPE.putValue(false)
+            }
+        }
         try {
             LocalStore(LocalDocumentTree(directory.path)).use { store ->
                 val password = "media-back-fixture-password".toCharArray()
@@ -46,7 +56,7 @@ class VaultMediaBackNavigationTest : InstrumentationTestCase() {
                     val physical = Paths.get(directory.path)
                     val owner = CryptomatorSessions.forApplication(context.applicationContext as Application)
                     val entry = checkNotNull(onMain {
-                        owner.create(physical, session, store, AutoLockSettings.DEFAULT_SECONDS, null)
+                        owner.create(physical, session, store, 0, null)
                     })
                     var listActivity: FileListActivity? = null
                     try {
@@ -63,12 +73,25 @@ class VaultMediaBackNavigationTest : InstrumentationTestCase() {
                                 pane.currentPath == folder
                         }
                         val pane = onMain { checkNotNull(list.filePane) }
-                        openAndClose(pane, folder.resolve(image)) {
-                            it.onBackPressedDispatcher.onBackPressed()
+                        repeat(2) {
+                            openAndClose(pane, folder.resolve(image)) {
+                                it.onBackPressedDispatcher.onBackPressed()
+                            }
+                            assertReturnedToVault(list, pane, folder, entry)
+                            openAndClose(pane, folder.resolve(video), checkPlayback = true) {
+                                assertTrue(it.onSupportNavigateUp())
+                            }
+                            assertReturnedToVault(list, pane, folder, entry)
                         }
-                        assertReturnedToVault(list, pane, folder, entry)
-                        openAndClose(pane, folder.resolve(video)) { assertTrue(it.onSupportNavigateUp()) }
-                        assertReturnedToVault(list, pane, folder, entry)
+                        onMain {
+                            context.startActivity(Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_HOME)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                        await("Leaving for Home did not lock the vault") {
+                            entry.revoked && folder.isLockedCryptomatorPath
+                        }
+                        assertEquals(CryptomatorSessions.LockReason.BACKGROUND_TIMEOUT, entry.lockReason)
                     } finally {
                         onMain {
                             listActivity?.finish()
@@ -79,6 +102,7 @@ class VaultMediaBackNavigationTest : InstrumentationTestCase() {
                 }
             }
         } finally {
+            onMain { Settings.VIDEO_AUTO_LANDSCAPE.putValue(autoLandscape) }
             directory.deleteRecursively()
         }
     }
@@ -89,6 +113,7 @@ class VaultMediaBackNavigationTest : InstrumentationTestCase() {
     private fun openAndClose(
         pane: FileListFragment,
         path: Path,
+        checkPlayback: Boolean = false,
         close: (ImageViewerActivity) -> Unit
     ) {
         val item = path.loadFileItem()
@@ -102,12 +127,34 @@ class VaultMediaBackNavigationTest : InstrumentationTestCase() {
             await("The viewer did not show the selected file") {
                 opened.hasWindowFocus() && opened.title.toString() == path.fileName.toString()
             }
+            var player: VideoPlaybackView? = null
+            if (checkPlayback) {
+                await("The playing vault video did not keep the screen awake") {
+                    player = findPlayingVideo(opened.window.decorView)
+                    player?.keepScreenOn == true
+                }
+            }
             onMain { close(opened) }
             await("The media viewer did not close") { opened.isFinishing || opened.isDestroyed }
+            player?.let { playingView ->
+                await("Closing the vault video did not release its screen-on flag") {
+                    !playingView.keepScreenOn
+                }
+            }
         } finally {
             instrumentation.removeMonitor(monitor)
             onMain { viewer?.takeUnless { it.isFinishing }?.finish() }
         }
+    }
+
+    private fun findPlayingVideo(view: View): VideoPlaybackView? {
+        if (view is VideoPlaybackView && view.isPlaying) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                findPlayingVideo(view.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun assertReturnedToVault(

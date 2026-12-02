@@ -90,11 +90,12 @@
     <string name="batch_rename_template">Vorlage:Name</string>
     <string name="batch_rename_title">Batch-Umbenennen</string>
     <string name="cryptomator_access_unavailable">Der sichere Tresorzugriff ist an diesem Standort nicht verfügbar.</string>
-    <string name="cryptomator_auto_lock_immediately">Sofort</string>
+    <string name="cryptomator_auto_lock_disabled">Aus</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Beim Wechsel zu einer anderen App bleiben Tresore entsperrt. Änderungen gelten ab der nächsten Entsperrung eines Tresors.</string>
     <string name="cryptomator_auto_lock_save_failed">Die Einstellung für die automatische Sperre konnte nicht gespeichert werden.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d Sekunden</string>
     <string name="cryptomator_auto_lock_summary">%1$s nach dem Beenden der App. Die Sperrung wartet auf den Abschluss von Dateivorgängen.Änderungen werden beim nächsten Entsperren eines Tresors wirksam.</string>
-    <string name="cryptomator_auto_lock_title">Vault Auto-Lock</string>
+    <string name="cryptomator_auto_lock_title">Wartezeit bis zur Tresorsperre im Hintergrund</string>
     <string name="cryptomator_backup_explanation">Nach der Verschlüsselung und Überprüfung wird der ursprüngliche unverschlüsselte Ordner als separate Wiederherstellungskopie außerhalb des Tresors aufbewahrt.Löschen Sie diese Kopie, wenn Sie sie nicht mehr benötigen.Vermeiden Sie es, den Quellordner während der Konvertierung zu ändern.</string>
     <string name="cryptomator_confirm_password_hint">Passwort bestätigen *</string>
     <string name="cryptomator_conflict_message">Öffnen Sie die App, um den Dateivorgang zu überprüfen.</string>

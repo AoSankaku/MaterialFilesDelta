@@ -229,11 +229,12 @@
     <string name="close">बंद करें</string>
     <string name="copy">नक़ल</string>
     <string name="cryptomator_access_unavailable">सुरक्षित भंडार पहुँच इस स्थान पर उपलब्ध नहीं है.</string>
-    <string name="cryptomator_auto_lock_immediately">तुरंत</string>
+    <string name="cryptomator_auto_lock_disabled">बंद</string>
+    <string name="cryptomator_auto_lock_disabled_summary">दूसरे ऐप पर जाने पर वॉल्ट अनलॉक रहते हैं। अगली बार वॉल्ट अनलॉक करने पर बदलाव लागू होंगे।</string>
     <string name="cryptomator_auto_lock_save_failed">स्वचालित ताला लगाने का विन्यास सहेज नहीं सका.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d सेकण्ड</string>
     <string name="cryptomator_auto_lock_summary">अनुप्रयोग छोड़ने के बाद %1$s. तालाबंद करने के लिए फाइल ऑपरेशन समाप्त होने का इंतज़ार करता है. परिवर्तन अगली बार लागू होता है जब एक भंडार तालाबंद नहीं किया जाता है.</string>
-    <string name="cryptomator_auto_lock_title">भंडार स्वचालित तालाबंद</string>
+    <string name="cryptomator_auto_lock_title">बैकग्राउंड में वॉल्ट लॉक होने की समय-सीमा</string>
     <string name="cryptomator_backup_explanation">गुप्तीकरण और सत्यापन के बाद, मूल अन-गुप्त फ़ोल्डर को भंडार के बाहर एक अलग पुनर्प्राप्ति प्रतिलिपि के रूप में रखा जाता है. जब आपको इसकी जरूरत नहीं होती है तो उस प्रतिलिपि को मिटाएँ. परिवर्तन के दौरान स्रोत फ़ोल्डर को बदलने से बचें.</string>
     <string name="cryptomator_confirm_password_hint">कूटशब्द की पुष्टि करें</string>
     <string name="cryptomator_conflict_message">फ़ाइल ऑपरेशन की समीक्षा करने के लिए अनुप्रयोग खोलें.</string>

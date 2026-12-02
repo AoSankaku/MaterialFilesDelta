@@ -8,6 +8,9 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.SystemClock;
 
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.LifecycleOwner;
+
 import java8.nio.file.Path;
 import java8.nio.file.Paths;
 import me.zhanghai.android.files.file.FileProviderKt;
@@ -37,7 +40,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class NativeSessionScenario {
     private static final long INTERNAL_TRANSITION_WAIT_MILLIS = 850;
     private static final long VIDEO_PREPARE_TIMEOUT_MILLIS = 12_000;
-    private static final long BACKGROUND_LOCK_TIMEOUT_MILLIS = 10_000;
+    private static final long ACTIVITY_STOP_TIMEOUT_MILLIS = 10_000;
     private static final String VIDEO_MIME_EXTRA = "me.zhanghai.android.files.extra.VIDEO_MIME_TYPE";
 
     private NativeSessionScenario() { }
@@ -108,7 +111,8 @@ public final class NativeSessionScenario {
                 setField(vaultActivity, "selectedTreeUri", parentGrant);
                 setField(vaultActivity, "selectedRootId", vaultDocumentId);
                 setField(vaultActivity, "busy", false);
-                CryptomatorSessions.Entry entry = sessions.create(vaultPath, session, store, 0, vaultActivity);
+                CryptomatorSessions.Entry entry = sessions.create(vaultPath, session, store,
+                        AutoLockSettings.NO_BACKGROUND_TIMEOUT, vaultActivity);
                 Assert.assertNotNull("A freshly unlocked fixture should have a unique session Entry", entry);
                 createdEntry.set(entry);
                 setField(vaultActivity, "sessionEntry", entry);
@@ -172,13 +176,18 @@ public final class NativeSessionScenario {
                     .addCategory(Intent.CATEGORY_HOME)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             runOnMain(instrumentation, () -> targetContext.startActivity(homeIntent));
-            instrumentation.waitForIdleSync();
-            awaitLocked(instrumentation, targetContext);
+            awaitStopped(instrumentation, (LifecycleOwner) baseActivity);
+            // Wait past the old immediate-lock threshold after the activity stopped.
+            SystemClock.sleep(1_500);
+            assertUnlocked(instrumentation, targetContext, "returning to Home");
+            assertSessionReadable(session, "returning to Home");
+            runOnMain(instrumentation, sessions::onTaskRemoved);
+            Assert.assertTrue("Task removal did not revoke the vault session", entryRef.get().revoked);
             try {
                 session.list("");
-                Assert.fail("A Home background with a zero-second timeout left the vault readable");
+                Assert.fail("Task removal left the vault readable");
             } catch (IOException expected) {
-                // The application Activity callback closed the retained LocalStore and key session.
+                // Task removal closed the retained LocalStore and key session.
             }
         } finally {
             Arrays.fill(unlockPassword, '\0');
@@ -252,17 +261,16 @@ public final class NativeSessionScenario {
         Assert.assertTrue("The vault session was lost during " + step, unlocked.get());
     }
 
-    private static void awaitLocked(Instrumentation instrumentation, Context context) throws Exception {
-        long deadline = SystemClock.elapsedRealtime() + BACKGROUND_LOCK_TIMEOUT_MILLIS;
+    private static void awaitStopped(Instrumentation instrumentation, LifecycleOwner activity) throws Exception {
+        long deadline = SystemClock.elapsedRealtime() + ACTIVITY_STOP_TIMEOUT_MILLIS;
+        AtomicBoolean stopped = new AtomicBoolean();
         while (SystemClock.elapsedRealtime() < deadline) {
-            AtomicBoolean unlocked = new AtomicBoolean(true);
-            runOnMain(instrumentation, () -> unlocked.set(CryptomatorSessions.hasUnlockedSessions(
-                    (android.app.Application) context.getApplicationContext())));
-            if (!unlocked.get()) return;
-            instrumentation.waitForIdleSync();
+            runOnMain(instrumentation, () -> stopped.set(
+                    !activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)));
+            if (stopped.get()) return;
             SystemClock.sleep(50);
         }
-        Assert.fail("The zero-second background timeout did not revoke the vault after Home");
+        Assert.fail("The file list did not stop after returning to Home");
     }
 
     private static void assertSessionReadable(VaultSession session, String step) throws IOException {

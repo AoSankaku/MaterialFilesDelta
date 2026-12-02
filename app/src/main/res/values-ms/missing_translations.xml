@@ -229,11 +229,12 @@
     <string name="close">Tutup</string>
     <string name="copy">Salin</string>
     <string name="cryptomator_access_unavailable">Akses peti selamat tidak tersedia pada lokasi ini.</string>
-    <string name="cryptomator_auto_lock_immediately">Segera</string>
+    <string name="cryptomator_auto_lock_disabled">Dimatikan</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Peti simpanan kekal tidak berkunci apabila anda bertukar aplikasi. Perubahan berkuat kuasa apabila peti simpanan dibuka kunci sekali lagi.</string>
     <string name="cryptomator_auto_lock_save_failed">Tidak dapat menyimpan tetapan auto-kunci.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d saat</string>
     <string name="cryptomator_auto_lock_summary">%1$s selepas keluar aplikasi. Mengunci menunggu operasi fail untuk selesai. Perubahan akan dilaksanakan bila peti dibuka.</string>
-    <string name="cryptomator_auto_lock_title">Autokunci peti simpanan</string>
+    <string name="cryptomator_auto_lock_title">Tempoh sebelum peti simpanan dikunci di latar belakang</string>
     <string name="cryptomator_backup_explanation">Selepas penyulitan dan pengesahan, folder asal tidak disulitkan disimpan sebagai salinan pemulihan terpisah di luar peti. Padam salinan itu bila anda tidak lagi memerlukannya. Hindari mengubah folder sumber semasa penukaran.</string>
     <string name="cryptomator_confirm_password_hint">Sahkan katalaluan</string>
     <string name="cryptomator_conflict_message">Buka aplikasi untuk melihat semula operasi fail.</string>

@@ -405,7 +405,7 @@ public class CryptomatorActivitySecurityTest {
         }
     }
 
-    @Test public void importReturnedAfterImmediateLockWaitsForFreshSessionAndKeepsDestination() throws Exception {
+    @Test public void importReturnedAfterScreenOffLockWaitsForFreshSessionAndKeepsDestination() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         File source = File.createTempFile("vault-import-", ".txt", context.getCacheDir());
         java.nio.file.Files.write(source.toPath(), "encrypted after unlock".getBytes(StandardCharsets.UTF_8));
@@ -428,18 +428,16 @@ public class CryptomatorActivitySecurityTest {
             try {
             sessions.onActivityStarted(activity);
             LocalStore retainedStore = mock(LocalStore.class);
-            AutoLockSettings settings = (AutoLockSettings) field(activity, "autoLockSettings");
-            settings.setSeconds(0);
             CryptomatorSessions.Entry entry = sessions.create(
-                    Paths.get(ROOT), old.vault, retainedStore, settings.seconds(), activity);
+                    Paths.get(ROOT), old.vault, retainedStore, AutoLockSettings.NO_BACKGROUND_TIMEOUT, activity);
             setField(activity, "sessionEntry", entry);
             setField(activity, "session", old.vault);
             setField(activity, "store", retainedStore);
             invoke(activity, "chooseImport", new Class<?>[0]);
             controller.pause().stop();
             sessions.onActivityStopped(activity);
-            ((ShadowLooper) Shadow.extract(Looper.getMainLooper())).idleFor(0, TimeUnit.MILLISECONDS);
-            assertNull("the real app background callback locks at zero seconds", field(activity, "session"));
+            sessions.onScreenOff();
+            assertNull("Screen off locks the vault while the picker is open", field(activity, "session"));
             assertTrue(old.key.isDestroyed());
             // Both the process owner and Activity cleanup may close the same idempotent store.
             verify(retainedStore, org.mockito.Mockito.atLeastOnce()).close();
@@ -504,10 +502,8 @@ public class CryptomatorActivitySecurityTest {
             try {
             sessions.onActivityStarted(activity);
             LocalStore retainedStore = mock(LocalStore.class);
-            AutoLockSettings settings = (AutoLockSettings) field(activity, "autoLockSettings");
-            settings.setSeconds(0);
             CryptomatorSessions.Entry entry = sessions.create(
-                    Paths.get(ROOT), fixture.vault, retainedStore, settings.seconds(), activity);
+                    Paths.get(ROOT), fixture.vault, retainedStore, AutoLockSettings.NO_BACKGROUND_TIMEOUT, activity);
             setField(activity, "sessionEntry", entry);
             setField(activity, "session", fixture.vault);
             setField(activity, "store", retainedStore);

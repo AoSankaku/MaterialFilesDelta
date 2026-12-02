@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
+import static me.zhanghai.android.files.cryptomator.AutoLockSettings.NO_BACKGROUND_TIMEOUT;
 import static org.junit.Assert.*;
 
 @RunWith(org.robolectric.RobolectricTestRunner.class)
@@ -39,12 +40,11 @@ public class AutoLockTimerTest {
 
     @Test public void defaultsToThirtySecondsAndPersistsOnlySupportedChoices() throws Exception {
         assertEquals(30, new AutoLockSettings(context).seconds());
-        assertEquals("すぐに", AutoLockSettings.label(0));
-        assertEquals("15秒", AutoLockSettings.label(15));
-        assertArrayEquals(new int[]{0, 15, 30, 60, 120, 300}, AutoLockSettings.choices());
+        int[] expected = {NO_BACKGROUND_TIMEOUT, 15, 30, 60, 120, 300};
+        assertArrayEquals(expected, AutoLockSettings.choices());
         int[] returned = AutoLockSettings.choices();
         returned[0] = 9;
-        assertArrayEquals(new int[]{0, 15, 30, 60, 120, 300}, AutoLockSettings.choices());
+        assertArrayEquals(expected, AutoLockSettings.choices());
 
         AutoLockSettings settings = new AutoLockSettings(context);
         for (int seconds : AutoLockSettings.choices()) {
@@ -56,6 +56,14 @@ public class AutoLockTimerTest {
         assertEquals("{\"timeout_seconds\":300}", contents);
         assertFalse(contents.contains("password"));
         assertThrows(IllegalArgumentException.class, () -> settings.setSeconds(45));
+        assertThrows(IllegalArgumentException.class, () -> settings.setSeconds(0));
+    }
+
+    @Test public void storedImmediateTimeoutBecomesOffAfterUpgrade() throws Exception {
+        Files.writeString(settingsFile.toPath(), "{\"timeout_seconds\":0}", StandardCharsets.UTF_8);
+        assertEquals(NO_BACKGROUND_TIMEOUT, new AutoLockSettings(context).seconds());
+        Files.writeString(settingsFile.toPath(), "{\"timeout_seconds\":30}", StandardCharsets.UTF_8);
+        assertEquals(30, new AutoLockSettings(context).seconds());
     }
 
     @Test public void corruptUnknownAndOversizedSettingsUseSafeDefault() throws Exception {

@@ -90,11 +90,12 @@
     <string name="batch_rename_template">이름 템플릿</string>
     <string name="batch_rename_title">일괄 이름 바꾸기</string>
     <string name="cryptomator_access_unavailable">이 위치에서 보안 볼트 액세스를 사용할 수 없습니다.</string>
-    <string name="cryptomator_auto_lock_immediately">즉시</string>
+    <string name="cryptomator_auto_lock_disabled">끔</string>
+    <string name="cryptomator_auto_lock_disabled_summary">다른 앱으로 전환해도 볼트 잠금은 해제된 상태로 유지됩니다. 변경 사항은 다음에 볼트의 잠금을 해제할 때 적용됩니다.</string>
     <string name="cryptomator_auto_lock_save_failed">자동 잠금 설정을 저장할 수 없습니다.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d 초</string>
     <string name="cryptomator_auto_lock_summary">앱을 종료한 후 %1$s. 잠금은 파일 작업이 완료될 때까지 기다립니다. 변경 사항은 다음에 볼트가 잠금 해제될 때 적용됩니다.</string>
-    <string name="cryptomator_auto_lock_title">볼트 자동 잠금</string>
+    <string name="cryptomator_auto_lock_title">백그라운드에서 볼트가 잠기기까지의 시간</string>
     <string name="cryptomator_backup_explanation">암호화 및 확인 후 원래의 암호화되지 않은 폴더는 볼트 외부에 별도의 복구 사본으로 보관됩니다. 더 이상 필요하지 않을 때 해당 사본을 삭제하십시오. 변환 중에 원본 폴더를 변경하지 마십시오.</string>
     <string name="cryptomator_confirm_password_hint">비밀번호 확인</string>
     <string name="cryptomator_conflict_message">앱을 열어 파일 작업을 검토합니다.</string>

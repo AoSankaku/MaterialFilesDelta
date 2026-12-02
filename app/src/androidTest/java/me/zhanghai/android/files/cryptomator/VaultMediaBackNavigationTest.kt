@@ -8,9 +8,11 @@ import android.os.SystemClock
 import android.test.InstrumentationTestCase
 import android.view.View
 import android.view.ViewGroup
+import androidx.lifecycle.Lifecycle
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
+import java8.nio.file.Files
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import me.zhanghai.android.files.file.loadFileItem
@@ -56,7 +58,7 @@ class VaultMediaBackNavigationTest : InstrumentationTestCase() {
                     val physical = Paths.get(directory.path)
                     val owner = CryptomatorSessions.forApplication(context.applicationContext as Application)
                     val entry = checkNotNull(onMain {
-                        owner.create(physical, session, store, 0, null)
+                        owner.create(physical, session, store, AutoLockSettings.DEFAULT_SECONDS, null)
                     })
                     var listActivity: FileListActivity? = null
                     try {
@@ -88,10 +90,23 @@ class VaultMediaBackNavigationTest : InstrumentationTestCase() {
                                 .addCategory(Intent.CATEGORY_HOME)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
-                        await("Leaving for Home did not lock the vault") {
+                        await("The file list did not stop after returning to Home") {
+                            !list.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                        }
+                        // Wait past the old immediate-lock threshold after the activity stopped.
+                        SystemClock.sleep(1_500L)
+                        onMain {
+                            assertTrue("Returning to Home locked the vault", entry.isUsable)
+                            assertFalse(folder.isLockedCryptomatorPath)
+                        }
+                        Files.newInputStream(folder.resolve(image)).use { input ->
+                            assertTrue("The vault file was unreadable on Home", input.read() >= 0)
+                        }
+                        onMain { owner.onTaskRemoved() }
+                        await("Removing the task did not lock the vault") {
                             entry.revoked && folder.isLockedCryptomatorPath
                         }
-                        assertEquals(CryptomatorSessions.LockReason.BACKGROUND_TIMEOUT, entry.lockReason)
+                        assertEquals(CryptomatorSessions.LockReason.MANUAL, entry.lockReason)
                     } finally {
                         onMain {
                             listActivity?.finish()

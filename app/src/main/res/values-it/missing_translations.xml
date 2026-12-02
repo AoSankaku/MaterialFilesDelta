@@ -90,11 +90,12 @@
     <string name="batch_rename_template">Template del nome</string>
     <string name="batch_rename_title">Rinomina batch</string>
     <string name="cryptomator_access_unavailable">L\'accesso al vault sicuro non è disponibile in questa posizione.</string>
-    <string name="cryptomator_auto_lock_immediately">Immediatamente</string>
+    <string name="cryptomator_auto_lock_disabled">Disattivato</string>
+    <string name="cryptomator_auto_lock_disabled_summary">I caveau restano sbloccati quando si passa a un\'altra app. Le modifiche si applicano al prossimo sblocco di un caveau.</string>
     <string name="cryptomator_auto_lock_save_failed">Impossibile salvare l\'impostazione di blocco automatico.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d secondi</string>
     <string name="cryptomator_auto_lock_summary">%1$s dopo aver chiuso l\'app. Il blocco attende il completamento delle operazioni sui file.Le modifiche verranno applicate alla successiva volta che un vault viene sbloccato.</string>
-    <string name="cryptomator_auto_lock_title">Blocco automatico del caveau</string>
+    <string name="cryptomator_auto_lock_title">Tempo di attesa per il blocco del caveau in background</string>
     <string name="cryptomator_backup_explanation">Dopo la crittografia e la verifica, la cartella originale non crittografata viene mantenuta come copia di ripristino separata al di fuori del vault. Eliminare tale copia quando non è più necessaria.</string>
     <string name="cryptomator_confirm_password_hint">Conferma la password</string>
     <string name="cryptomator_conflict_message">Apri l\'app per rivedere l\'operazione del file.</string>

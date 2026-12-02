@@ -61,12 +61,13 @@ public class CryptomatorOperationLockTest {
         assertEquals("unlock, lock pending, locked", 3, changes.get());
     }
 
-    @Test public void immediateBackgroundTimeoutAlsoWaitsForFileOperation() {
-        CryptomatorSessions.Entry entry = create("background", 0);
+    @Test public void elapsedBackgroundTimeoutAlsoWaitsForFileOperation() {
+        CryptomatorSessions.Entry entry = create("background", 15);
         CryptomatorSessions.FileOperation operation = owner.beginFileOperation();
         owner.onAppBackgrounded();
-        assertTrue(owner.isLockPending());
+        now = 15_000;
         assertTrue(owner.hasUnlockedSessions());
+        assertTrue(owner.isLockPending());
         verifyNoInteractions(entry.store, entry.session);
         operation.close();
         assertTrue(entry.revoked);

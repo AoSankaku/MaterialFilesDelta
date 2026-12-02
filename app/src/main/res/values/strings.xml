@@ -914,8 +914,9 @@
     <string name="cryptomator_grant_access">Allow folder access</string>
     <string name="cryptomator_grant_exact_root">Select the vault folder itself and allow read and write access.</string>
     <string name="cryptomator_access_unavailable">Secure vault access is unavailable at this location.</string>
-    <string name="cryptomator_auto_lock_title">Vault auto-lock</string>
-    <string name="cryptomator_auto_lock_immediately">Immediately</string>
+    <string name="cryptomator_auto_lock_title">Vault background timeout</string>
+    <string name="cryptomator_auto_lock_disabled">Off</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Switching apps keeps vaults unlocked. Changes apply the next time a vault is unlocked.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d seconds</string>
     <string name="cryptomator_auto_lock_summary">%1$s after leaving the app. Locking waits for file operations to finish. Changes apply the next time a vault is unlocked.</string>
     <string name="cryptomator_auto_lock_save_failed">Could not save the auto-lock setting.</string>

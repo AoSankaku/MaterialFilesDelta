@@ -106,11 +106,12 @@
     <string name="batch_rename_template">نموذج الاسم</string>
     <string name="batch_rename_title">إعادة تسمية دفعة</string>
     <string name="cryptomator_access_unavailable">لا تتوفر في هذا الموقع إمكانية الوصول إلى الخزانة الآمنة.</string>
-    <string name="cryptomator_auto_lock_immediately">فورا</string>
+    <string name="cryptomator_auto_lock_disabled">إيقاف</string>
+    <string name="cryptomator_auto_lock_disabled_summary">تبقى الخزائن غير مقفلة عند التبديل بين التطبيقات. تسري التغييرات عند فتح قفل الخزانة في المرة التالية.</string>
     <string name="cryptomator_auto_lock_save_failed">لم يكن من الممكن حفظ إعدادات الإقفال التلقائي.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d ثانية</string>
     <string name="cryptomator_auto_lock_summary">%1$s بعد مغادرة التطبيق. الانتظار لعمليات الملف لإتمام القفل. التغييرات تنطبق في المرة القادمة التي يتم فيها فتح الخزانة.</string>
-    <string name="cryptomator_auto_lock_title">قفل الخزانة آليا</string>
+    <string name="cryptomator_auto_lock_title">مهلة قفل الخزانة في الخلفية</string>
     <string name="cryptomator_backup_explanation">بعد التشفير والتحقق، يتم الاحتفاظ بالمجلد الأصلي غير المشفر كنسخة استعادة منفصلة خارج الخزانة. حذف تلك النسخة عندما لا تحتاج إليها بعد الآن. تجنب تغيير مجلد المصدر أثناء التحويل.</string>
     <string name="cryptomator_confirm_password_hint">كلمة المرور</string>
     <string name="cryptomator_conflict_message">افتح التطبيق لاستعراض عملية الملف.</string>

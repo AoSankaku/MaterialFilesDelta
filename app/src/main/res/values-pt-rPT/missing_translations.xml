@@ -90,11 +90,12 @@
     <string name="batch_rename_template">Modelo de nome</string>
     <string name="batch_rename_title">Renomear lote</string>
     <string name="cryptomator_access_unavailable">O acesso seguro ao cofre não está disponível neste local.</string>
-    <string name="cryptomator_auto_lock_immediately">Imediatamente.</string>
+    <string name="cryptomator_auto_lock_disabled">Desativado</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Os cofres mantêm-se desbloqueados ao mudar de aplicação. As alterações são aplicadas da próxima vez que um cofre for desbloqueado.</string>
     <string name="cryptomator_auto_lock_save_failed">Não foi possível salvar a configuração de bloqueio automático.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d segundos</string>
     <string name="cryptomator_auto_lock_summary">%1$s após sair do aplicativo. O bloqueio aguarda o término das operações de ficheiro.As alterações serão aplicadas na próxima vez que um vault for desbloqueado.</string>
-    <string name="cryptomator_auto_lock_title">Vault auto-lock (em inglês)</string>
+    <string name="cryptomator_auto_lock_title">Tempo para bloquear o cofre em segundo plano</string>
     <string name="cryptomator_backup_explanation">Após a criptografia e verificação, a pasta original não criptografada é mantida como uma cópia de recuperação separada fora do cofre. Exclua essa cópia quando você não precisar mais dela.Evite alterar a pasta de origem durante a conversão.</string>
     <string name="cryptomator_confirm_password_hint">Confirmar palavra-passe *</string>
     <string name="cryptomator_conflict_message">Abra o aplicativo para rever a operação do ficheiro.</string>

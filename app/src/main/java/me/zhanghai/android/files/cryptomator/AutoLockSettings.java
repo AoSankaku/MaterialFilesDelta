@@ -17,9 +17,11 @@ import java.nio.charset.StandardCharsets;
 
 /** Persists only the user's background auto-lock timeout in app-private, non-backed-up storage. */
 public final class AutoLockSettings {
+    public static final int NO_BACKGROUND_TIMEOUT = -1;
     static final int DEFAULT_SECONDS = 30;
+    private static final int LEGACY_IMMEDIATE_TIMEOUT = 0;
     private static final int MAX_FILE_BYTES = 1024;
-    private static final int[] ALLOWED_SECONDS = {0, 15, 30, 60, 120, 300};
+    private static final int[] ALLOWED_SECONDS = {NO_BACKGROUND_TIMEOUT, 15, 30, 60, 120, 300};
     private static final String KEY_TIMEOUT_SECONDS = "timeout_seconds";
 
     private final AtomicFile file;
@@ -32,16 +34,6 @@ public final class AutoLockSettings {
 
     public static int[] choices() {
         return ALLOWED_SECONDS.clone();
-    }
-
-    static String label(int seconds) {
-        if (seconds == 0) {
-            return "すぐに";
-        }
-        if (!isAllowed(seconds)) {
-            throw new IllegalArgumentException("Unsupported auto-lock timeout");
-        }
-        return seconds + "秒";
     }
 
     public int seconds() {
@@ -100,13 +92,14 @@ public final class AutoLockSettings {
                 return DEFAULT_SECONDS;
             }
             int parsed = (Integer) value;
+            if (parsed == LEGACY_IMMEDIATE_TIMEOUT) return NO_BACKGROUND_TIMEOUT;
             return isAllowed(parsed) ? parsed : DEFAULT_SECONDS;
         } catch (IOException | JSONException | RuntimeException ignored) {
             return DEFAULT_SECONDS;
         }
     }
 
-    private static boolean isAllowed(int seconds) {
+    static boolean isAllowed(int seconds) {
         for (int allowed : ALLOWED_SECONDS) {
             if (seconds == allowed) {
                 return true;

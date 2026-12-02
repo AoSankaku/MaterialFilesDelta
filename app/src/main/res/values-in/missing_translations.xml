@@ -90,11 +90,12 @@
     <string name="batch_rename_template">Nama template</string>
     <string name="batch_rename_title">Ganti nama batch</string>
     <string name="cryptomator_access_unavailable">Akses ke peti aman tidak tersedia di lokasi ini.</string>
-    <string name="cryptomator_auto_lock_immediately">Segera</string>
+    <string name="cryptomator_auto_lock_disabled">Nonaktif</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Brankas tetap tidak terkunci saat Anda beralih aplikasi. Perubahan berlaku saat kunci brankas dibuka lagi.</string>
     <string name="cryptomator_auto_lock_save_failed">Tak dapat menyimpan pengaturan kunci otomatis.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d detik</string>
     <string name="cryptomator_auto_lock_summary">%1$s setelah keluar dari aplikasi. Mengunci menunggu operasi berkas untuk selesai. Perubahan diterapkan saat vault dibuka berikutnya.</string>
-    <string name="cryptomator_auto_lock_title">Kunjungan otomatis ke lemari</string>
+    <string name="cryptomator_auto_lock_title">Jeda penguncian brankas di latar belakang</string>
     <string name="cryptomator_backup_explanation">Setelah enkripsi dan verifikasi, folder asli yang tidak dienkripsi disimpan sebagai salinan pemulihan terpisah di luar gudang. Hapuskan salinan itu ketika Anda tidak lagi membutuhkannya. Hindari mengubah folder sumber selama konversi.</string>
     <string name="cryptomator_confirm_password_hint">Konfirmasi sandi</string>
     <string name="cryptomator_conflict_message">Buka aplikasi untuk meninjau operasi berkas.</string>

@@ -98,11 +98,12 @@
     <string name="batch_rename_template">Tên mẫu</string>
     <string name="batch_rename_title">Đổi tên hàng loạt</string>
     <string name="cryptomator_access_unavailable">Truy cập kho an toàn không thể ở vị trí này.</string>
-    <string name="cryptomator_auto_lock_immediately">Ngay lập tức.</string>
+    <string name="cryptomator_auto_lock_disabled">Tắt</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Các kho vẫn mở khóa khi chuyển sang ứng dụng khác. Thay đổi có hiệu lực vào lần mở khóa kho tiếp theo.</string>
     <string name="cryptomator_auto_lock_save_failed">Không thể lưu thiết lập khóa tự động.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d giây</string>
     <string name="cryptomator_auto_lock_summary">%1$s sau khi rời ứng dụng. Chặn đợi cho đến khi các thao tác tập tin kết thúc. Sửa đổi sẽ áp dụng vào lần tiếp theo một kho được mở khóa.</string>
-    <string name="cryptomator_auto_lock_title">Khoá tự động kho</string>
+    <string name="cryptomator_auto_lock_title">Thời gian chờ khóa kho khi ứng dụng chạy nền</string>
     <string name="cryptomator_backup_explanation">Sau khi mã hóa và xác thực, thư mục không mã hóa ban đầu sẽ được giữ như một bản sao lưu khôi phục riêng biệt bên ngoài kho. Xoá bản sao đó khi bạn không cần nó nữa. Đừng thay đổi thư mục nguồn trong quá trình chuyển đổi.</string>
     <string name="cryptomator_confirm_password_hint">Kiểm tra mật khẩu</string>
     <string name="cryptomator_conflict_message">Mở ứng dụng để xem lại thao tác tập tin.</string>

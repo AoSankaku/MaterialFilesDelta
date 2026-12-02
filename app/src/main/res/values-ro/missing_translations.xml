@@ -102,11 +102,12 @@
     <string name="batch_rename_template">Șablon de nume</string>
     <string name="batch_rename_title">Redenumirea lotului</string>
     <string name="cryptomator_access_unavailable">Accesul securizat la seiful de date nu este disponibil în această locație.</string>
-    <string name="cryptomator_auto_lock_immediately">Imediat.</string>
+    <string name="cryptomator_auto_lock_disabled">Dezactivat</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Seifurile rămân deblocate la comutarea între aplicații. Modificările se aplică la următoarea deblocare a unui seif.</string>
     <string name="cryptomator_auto_lock_save_failed">Nu s-a putut salva setarea de blocare automată.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d secunde</string>
     <string name="cryptomator_auto_lock_summary">%1$s după ieșirea din aplicație. Blocarea așteaptă finalizarea operațiunilor de fișier. Modificările se aplică data viitoare când un seif este deblocat.</string>
-    <string name="cryptomator_auto_lock_title">Blocare automată a seifului</string>
+    <string name="cryptomator_auto_lock_title">Timp până la blocarea seifului în fundal</string>
     <string name="cryptomator_backup_explanation">După criptare și verificare, folderul original necriptat este păstrat ca o copie de recuperare separată în afara seifului. Ștergeți acea copie atunci când nu mai aveți nevoie de ea.</string>
     <string name="cryptomator_confirm_password_hint">Confirmați parola *</string>
     <string name="cryptomator_conflict_message">Deschideți aplicația pentru a revizui operațiunea de fișier.</string>

@@ -110,11 +110,12 @@
     <string name="batch_rename_template">Adı şablonu</string>
     <string name="batch_rename_title">Grup adı değiştir</string>
     <string name="cryptomator_access_unavailable">Bu yerde güvenli kasa erişimi mevcut değil.</string>
-    <string name="cryptomator_auto_lock_immediately">Hemen.</string>
+    <string name="cryptomator_auto_lock_disabled">Kapalı</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Başka bir uygulamaya geçtiğinizde kasaların kilidi açık kalır. Değişiklikler, bir kasanın kilidi yeniden açıldığında geçerli olur.</string>
     <string name="cryptomator_auto_lock_save_failed">Otomatik kilitleme ayarları kaydedilemedi.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d saniye</string>
     <string name="cryptomator_auto_lock_summary">Uygulamayı kapattıktan sonra %1$s. Kilitleme dosya işlemlerinin bitmesini bekler. Değişiklikler bir sonraki kapı kilidinin açılması sırasında uygulanır.</string>
-    <string name="cryptomator_auto_lock_title">Kasa otomatik kilitleniyor</string>
+    <string name="cryptomator_auto_lock_title">Arka planda kasa kilitleme süresi</string>
     <string name="cryptomator_backup_explanation">Şifreleme ve doğrulamadan sonra, orijinal şifrelenmemiş dizin kasanın dışında ayrı bir kurtarma kopyası olarak tutulur. Artık ihtiyacınız olmadığında bu kopyayı siliniz. Dönüştürüm sırasında kaynak dizinini değiştirmekten kaçının.</string>
     <string name="cryptomator_confirm_password_hint">Şifreyi doğrula</string>
     <string name="cryptomator_conflict_message">Dosya işlemini incelemek için uygulamayı açın.</string>

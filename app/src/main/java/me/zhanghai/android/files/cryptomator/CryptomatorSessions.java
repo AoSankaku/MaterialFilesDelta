@@ -180,16 +180,14 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         handler.postDelayed(confirmBackground, BACKGROUND_CONFIRMATION_DELAY_MILLIS);
     }
 
-    /** Positive deadlines remain authoritative even if the end-of-loop callback has not run. */
+    /** Deadlines remain authoritative even if the confirmation callback has not run. */
     private void expirePendingDeadlines() {
         if (pendingBackgroundAt == NO_BACKGROUND || !startedActivities.isEmpty()) return;
         long now = elapsedClock.getAsLong();
         for (Entry entry : snapshot()) {
-            if (entry.bootCredentialId != null) continue;
+            if (!entry.hasBackgroundTimeout()) continue;
             long delay = entry.timeoutSeconds * 1000L;
-            // Enforce the elapsed-time deadline even if the confirmation callback is stalled.
-            long pendingLimit = delay == 0 ? BACKGROUND_CONFIRMATION_DELAY_MILLIS : delay;
-            if (now >= pendingBackgroundAt && now - pendingBackgroundAt >= pendingLimit) {
+            if (now >= pendingBackgroundAt && now - pendingBackgroundAt >= delay) {
                 requestLock(entry, true, LockReason.BACKGROUND_TIMEOUT);
             }
         }
@@ -197,25 +195,21 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
     private void confirmBackground() {
         if (pendingBackgroundAt == NO_BACKGROUND || !startedActivities.isEmpty()) return;
-        long stoppedAt = pendingBackgroundAt;
-        pendingBackgroundAt = NO_BACKGROUND;
-        foreground = false;
-        for (Entry entry : snapshot()) {
-            if (entry.bootCredentialId == null) {
-                entry.autoLock.leaveAppAt(stoppedAt, entry.timeoutSeconds * 1000L);
-            }
-        }
+        onAppBackgrounded(pendingBackgroundAt);
     }
 
     /** Test hook modeling a confirmed app background event at the current elapsed time. */
     @MainThread
     void onAppBackgrounded() {
+        onAppBackgrounded(elapsedClock.getAsLong());
+    }
+
+    private void onAppBackgrounded(long stoppedAt) {
         pendingBackgroundAt = NO_BACKGROUND;
         handler.removeCallbacks(confirmBackground);
         foreground = false;
-        long stoppedAt = elapsedClock.getAsLong();
         for (Entry entry : snapshot()) {
-            if (entry.bootCredentialId == null) {
+            if (entry.hasBackgroundTimeout()) {
                 entry.autoLock.leaveAppAt(stoppedAt, entry.timeoutSeconds * 1000L);
             }
         }
@@ -259,7 +253,7 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
     private Entry create(Path root, VaultSession session, RemoteStore store,
                          SolidExplorerFolder folder, int timeoutSeconds, Listener listener) {
-        if (!isSupportedTimeout(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
+        if (!AutoLockSettings.isAllowed(timeoutSeconds)) throw new IllegalArgumentException("Unsupported timeout");
         if (blocksUnlock()) return null;
         Entry parent = CryptomatorFileSystemKt.mountedVaultEntry(root);
         if (CryptomatorFileSystemKt.isCryptomatorPath(root) && !canConfigureUnlock(parent)) return null;
@@ -530,13 +524,6 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
         }
     }
 
-    private static boolean isSupportedTimeout(int timeoutSeconds) {
-        for (int seconds : AutoLockSettings.choices()) {
-            if (seconds == timeoutSeconds) return true;
-        }
-        return false;
-    }
-
     private static String key(Path root) {
         if (root == null) throw new IllegalArgumentException("Vault root is required");
         URI uri = root.toAbsolutePath().normalize().toUri().normalize();
@@ -588,6 +575,10 @@ public final class CryptomatorSessions implements Application.ActivityLifecycleC
 
         boolean isUsable() {
             return !revoked && !storageChanged.get();
+        }
+
+        private boolean hasBackgroundTimeout() {
+            return timeoutSeconds > 0 && bootCredentialId == null;
         }
 
         LockReason getLockReason() {

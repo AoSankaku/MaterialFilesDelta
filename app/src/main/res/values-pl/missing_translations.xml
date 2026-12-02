@@ -98,11 +98,12 @@
     <string name="batch_rename_template">Szablon nazwy</string>
     <string name="batch_rename_title">Zbiorcza zmiana nazw</string>
     <string name="cryptomator_access_unavailable">Bezpieczny dostęp do przechowalni jest niedostępny w tej lokalizacji.</string>
-    <string name="cryptomator_auto_lock_immediately">Natychmiast</string>
+    <string name="cryptomator_auto_lock_disabled">Wyłączone</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Sejfy pozostają odblokowane po przełączeniu się na inną aplikację. Zmiany zostaną zastosowane przy następnym odblokowaniu sejfu.</string>
     <string name="cryptomator_auto_lock_save_failed">Nie można zapisać ustawienia automatycznej blokady.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d sekund</string>
     <string name="cryptomator_auto_lock_summary">%1$s po zamknięciu aplikacji. Blokowanie czeka na zakończenie operacji na plikach. Zmiany zostaną zastosowane przy następnym odblokowaniu przechowalni.</string>
-    <string name="cryptomator_auto_lock_title">Automatyczne blokowanie sejfu</string>
+    <string name="cryptomator_auto_lock_title">Czas do zablokowania sejfu w tle</string>
     <string name="cryptomator_backup_explanation">Po zaszyfrowaniu i weryfikacji oryginalny niezaszyfrowany folder jest przechowywany jako oddzielna kopia odzyskiwania poza przechowalnią.Usuń tę kopię, gdy nie będzie już potrzebna. Unikaj zmiany folderu źródłowego podczas konwersji.</string>
     <string name="cryptomator_confirm_password_hint">Potwierdź hasło *</string>
     <string name="cryptomator_conflict_message">Otwórz aplikację, aby przejrzeć operację na pliku.</string>

@@ -98,11 +98,12 @@
     <string name="batch_rename_template">Шаблоны:Имена</string>
     <string name="batch_rename_title">Пакетное переименование</string>
     <string name="cryptomator_access_unavailable">В этом расположении недоступен безопасный доступ к хранилищу.</string>
-    <string name="cryptomator_auto_lock_immediately">Немедленно</string>
+    <string name="cryptomator_auto_lock_disabled">Выключено</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Хранилища остаются разблокированными при переключении между приложениями. Изменения вступят в силу при следующей разблокировке хранилища.</string>
     <string name="cryptomator_auto_lock_save_failed">Не удалось сохранить параметры автоматической блокировки.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d секунд</string>
     <string name="cryptomator_auto_lock_summary">%1$s после выхода из приложения. Блокировка ожидает завершения операций с файлами. Изменения применяются при следующем разблокировании хранилища.</string>
-    <string name="cryptomator_auto_lock_title">Автоблокировка хранилища</string>
+    <string name="cryptomator_auto_lock_title">Время до блокировки хранилища в фоновом режиме</string>
     <string name="cryptomator_backup_explanation">После шифрования и проверки, оригинальная незашифрованная папка хранится как отдельная копия восстановления вне хранилища. Удалить эту копию, когда она больше не нужна. Избегайте изменения исходной папки во время преобразования.</string>
     <string name="cryptomator_confirm_password_hint">Подтвердить пароль</string>
     <string name="cryptomator_conflict_message">Откройте приложение, чтобы просмотреть операцию с файлом.</string>

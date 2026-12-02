@@ -749,8 +749,9 @@
     <string name="cryptomator_grant_access">フォルダーへのアクセスを許可</string>
     <string name="cryptomator_grant_exact_root">保管庫そのものを選択し、読み書きアクセスを許可してください。</string>
     <string name="cryptomator_access_unavailable">この場所では安全な保管庫アクセスを利用できません。</string>
-    <string name="cryptomator_auto_lock_title">保管庫の自動ロック</string>
-    <string name="cryptomator_auto_lock_immediately">すぐに</string>
+    <string name="cryptomator_auto_lock_title">保管庫のバックグラウンドロック</string>
+    <string name="cryptomator_auto_lock_disabled">オフ</string>
+    <string name="cryptomator_auto_lock_disabled_summary">アプリを切り替えても保管庫のロック解除状態を維持します。変更は次のロック解除から適用されます。</string>
     <string name="cryptomator_auto_lock_seconds">%1$d秒後</string>
     <string name="cryptomator_auto_lock_summary">アプリを離れた後のロック：%1$s。ファイル操作中は完了まで待機します。変更は次の解除から適用されます。</string>
     <string name="cryptomator_auto_lock_save_failed">自動ロック設定を保存できません。</string>

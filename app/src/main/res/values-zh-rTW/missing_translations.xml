@@ -90,11 +90,12 @@
     <string name="batch_rename_template">名字模板</string>
     <string name="batch_rename_title">批次重新命名</string>
     <string name="cryptomator_access_unavailable">此位置無法使用安全保管庫訪問。</string>
-    <string name="cryptomator_auto_lock_immediately">立即</string>
+    <string name="cryptomator_auto_lock_disabled">關閉</string>
+    <string name="cryptomator_auto_lock_disabled_summary">切換應用程式時，保管庫會維持解鎖狀態。變更會在下次解鎖保管庫時生效。</string>
     <string name="cryptomator_auto_lock_save_failed">無法儲存自動鎖定設定。</string>
     <string name="cryptomator_auto_lock_seconds">%1$d 秒</string>
     <string name="cryptomator_auto_lock_summary">%1$s 退出應用後。 鎖定等待檔案操作完成。 更改將在下次解鎖庫時應用。</string>
-    <string name="cryptomator_auto_lock_title">保管庫自動鎖定</string>
+    <string name="cryptomator_auto_lock_title">保管庫背景鎖定等待時間</string>
     <string name="cryptomator_backup_explanation">加密和驗證後,原始未加密資料夾將作為庫外的單獨恢復副本保留。 當您不再需要該副本時,請刪除該副本。</string>
     <string name="cryptomator_confirm_password_hint">確認密碼</string>
     <string name="cryptomator_conflict_message">開啟應用程式以檢視檔案操作。</string>

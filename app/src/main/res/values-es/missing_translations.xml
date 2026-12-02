@@ -90,11 +90,12 @@
     <string name="batch_rename_template">Plantilla de nombre</string>
     <string name="batch_rename_title">Renombrar por lotes</string>
     <string name="cryptomator_access_unavailable">El acceso seguro a la bóveda no está disponible en esta ubicación.</string>
-    <string name="cryptomator_auto_lock_immediately">Inmediatamente</string>
+    <string name="cryptomator_auto_lock_disabled">Desactivado</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Las bóvedas permanecen desbloqueadas al cambiar de aplicación. Los cambios se aplican la próxima vez que se desbloquee una bóveda.</string>
     <string name="cryptomator_auto_lock_save_failed">No se pudo guardar la configuración de bloqueo automático.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d segundos</string>
     <string name="cryptomator_auto_lock_summary">%1$s después de salir de la aplicación. El bloqueo espera a que finalicen las operaciones de archivo.Los cambios se aplicarán la próxima vez que se desbloquee un almacén.</string>
-    <string name="cryptomator_auto_lock_title">Bloqueo automático de Vault</string>
+    <string name="cryptomator_auto_lock_title">Tiempo de espera para bloquear la bóveda en segundo plano</string>
     <string name="cryptomator_backup_explanation">Después del cifrado y la verificación, la carpeta original sin cifrar se mantiene como una copia de recuperación independiente fuera del almacén.Elimine esa copia cuando ya no la necesite.Evite cambiar la carpeta de origen durante la conversión.</string>
     <string name="cryptomator_confirm_password_hint">Confirmar contraseña *</string>
     <string name="cryptomator_conflict_message">Abra la aplicación para revisar la operación del archivo.</string>

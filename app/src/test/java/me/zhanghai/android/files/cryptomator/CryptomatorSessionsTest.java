@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder;
+import me.zhanghai.android.files.viewer.image.ImageViewerActivity;
+import me.zhanghai.android.files.viewer.text.TextEditorActivity;
+import me.zhanghai.android.files.viewer.video.VideoPreviewActivity;
 
 import org.deltavault.core.LocalStore;
 import org.deltavault.core.VaultSession;
@@ -23,6 +26,7 @@ import org.robolectric.shadow.api.Shadow;
 
 import java8.nio.file.Path;
 
+import static me.zhanghai.android.files.cryptomator.AutoLockSettings.NO_BACKGROUND_TIMEOUT;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
@@ -35,9 +39,9 @@ public class CryptomatorSessionsTest {
         Path retainedRoot = root("/vault");
         Path normalRoot = root("/other.sec");
         CryptomatorSessions.Entry retained = sessions.create(retainedRoot,
-                mock(VaultSession.class), mock(LocalStore.class), 0, null);
+                mock(VaultSession.class), mock(LocalStore.class), 15, null);
         CryptomatorSessions.Entry normal = sessions.createSolid(normalRoot,
-                mock(SolidExplorerFolder.class), 0);
+                mock(SolidExplorerFolder.class), NO_BACKGROUND_TIMEOUT);
         sessions.setUnlockCredential(retained, "saved-device-session", true);
         sessions.onScreenOff();
         assertSame(retained, sessions.find(retainedRoot));
@@ -188,7 +192,7 @@ public class CryptomatorSessionsTest {
         verify(session).close();
     }
 
-    @Test public void appActivityTransitionsAtZeroSecondsDoNotStartBackgroundDeadline() {
+    @Test public void inAppMediaAndTextPreviewsDoNotCountTowardTheDefaultThirtySecondTimeout() {
         FakeClock clock = new FakeClock();
         CryptomatorSessions sessions = sessions(clock);
         Path root = root("/vault");
@@ -196,35 +200,39 @@ public class CryptomatorSessionsTest {
         LocalStore store = mock(LocalStore.class);
         AtomicInteger revoked = new AtomicInteger();
         CryptomatorSessions.Listener listener = ignored -> revoked.incrementAndGet();
-        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 0, listener);
-        Activity first = mock(Activity.class);
-        Activity second = mock(Activity.class);
-        Activity unknown = mock(Activity.class);
+        int timeoutSeconds = AutoLockSettings.DEFAULT_SECONDS;
+        assertEquals(30, timeoutSeconds);
+        CryptomatorSessions.Entry entry = sessions.create(root, session, store, timeoutSeconds, listener);
+        Activity fileList = mock(Activity.class);
 
-        sessions.onActivityStarted(first);
-        sessions.onActivityStarted(first); // Duplicate callbacks cannot inflate the started count.
-        sessions.onActivityStarted(second);
-        sessions.onActivityStopped(unknown); // Unknown stops cannot decrement it.
-        sessions.onActivityStopped(first);
-        clock.now = 60_000; // Exceed every configured timeout while the next in-app Activity is started.
-        idleCurrentTurn();
-        assertSame(entry, sessions.find(root));
-
-        // A viewer handoff can span several main-loop turns, such as when it rotates.
-        sessions.onActivityStopped(second);
-        clock.now += 500;
-        idleFor(500);
-        assertSame(entry, sessions.find(root));
-        sessions.onActivityStarted(first);
-        idleCurrentTurn();
-        assertSame(entry, sessions.find(root));
+        sessions.onActivityStarted(fileList);
+        sessions.onActivityStarted(fileList); // Duplicate callbacks cannot inflate the started count.
+        for (Activity preview : List.of(mock(ImageViewerActivity.class), mock(VideoPreviewActivity.class),
+                mock(TextEditorActivity.class), mock(VaultTextEditorActivity.class))) {
+            sessions.onActivityStopped(mock(Activity.class));
+            sessions.onActivityStopped(fileList);
+            clock.now += 500; // A viewer handoff can span several main-loop turns.
+            idleFor(500);
+            sessions.onActivityStarted(preview);
+            clock.now += 31_000;
+            idleFor(31_000);
+            assertTrue(sessions.hasUnlockedSessions());
+            sessions.onActivityStarted(fileList);
+            sessions.onActivityStopped(preview);
+            assertSame(entry, sessions.find(root));
+        }
         assertEquals(0, revoked.get());
         verifyNoInteractions(store, session);
 
-        // Only a confirmed last-Activity stop starts the zero-second deadline.
-        sessions.onActivityStopped(first);
+        // The deadline begins once the app is backgrounded.
+        sessions.onActivityStopped(fileList);
         clock.now += 1_000;
         idleFor(1_000);
+        clock.now += 28_999;
+        idleFor(28_999);
+        assertSame(entry, sessions.find(root));
+        clock.now++;
+        idleFor(1);
         assertNull(sessions.find(root));
         assertEquals(1, revoked.get());
         verify(store).close();
@@ -260,22 +268,14 @@ public class CryptomatorSessionsTest {
     }
 
     @Test public void pendingBackgroundTimeExpiresBeforeQueuedConfirmationAndActivityStart() {
-        assertPendingBackgroundExpiry(false, 15);
+        assertPendingBackgroundExpiry(false);
     }
 
     @Test public void pendingBackgroundTimeExpiresBeforeVaultAttachment() {
-        assertPendingBackgroundExpiry(true, 15);
+        assertPendingBackgroundExpiry(true);
     }
 
-    @Test public void zeroSecondsExpiresBeforeActivityStartWhenConfirmationIsStalled() {
-        assertPendingBackgroundExpiry(false, 0);
-    }
-
-    @Test public void zeroSecondsExpiresBeforeAttachmentWhenConfirmationIsStalled() {
-        assertPendingBackgroundExpiry(true, 0);
-    }
-
-    private void assertPendingBackgroundExpiry(boolean attachFirst, int timeoutSeconds) {
+    private void assertPendingBackgroundExpiry(boolean attachFirst) {
         FakeClock clock = new FakeClock();
         CryptomatorSessions sessions = sessions(clock);
         Path root = root("/pending-background");
@@ -283,13 +283,13 @@ public class CryptomatorSessionsTest {
         LocalStore store = mock(LocalStore.class);
         AtomicInteger revoked = new AtomicInteger();
         CryptomatorSessions.Listener listener = ignored -> revoked.incrementAndGet();
-        sessions.create(root, session, store, timeoutSeconds, listener);
+        sessions.create(root, session, store, 15, listener);
         Activity activity = mock(Activity.class);
         sessions.onActivityStarted(activity);
         clock.now = 1_000;
         sessions.onActivityStopped(activity);
         // Deliberately do not idle the Looper. Its confirmation callback is still queued.
-        clock.now = timeoutSeconds == 0 ? 2_000 : 16_000;
+        clock.now = 16_000;
         if (attachFirst) assertNull(sessions.attach(root, listener));
         else sessions.onActivityStarted(activity);
         assertNull(sessions.find(root));
@@ -341,32 +341,53 @@ public class CryptomatorSessionsTest {
         verify(session).close();
     }
 
-    @Test public void zeroSecondBackgroundLockRevokesImmediatelyAndManualLockRemovesEntry() {
-        CryptomatorSessions sessions = sessions(new FakeClock());
-        Path root = root("/immediate");
+    @Test public void noBackgroundTimerKeepsVaultUnlockedUntilScreenOff() {
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
+        Path root = root("/no-background-timeout");
         VaultSession session = mock(VaultSession.class);
         LocalStore store = mock(LocalStore.class);
         AtomicInteger revoked = new AtomicInteger();
         CryptomatorSessions.Listener listener = entry -> revoked.incrementAndGet();
-        CryptomatorSessions.Entry entry = sessions.create(root, session, store, 0, listener);
+        CryptomatorSessions.Entry entry = sessions.create(
+                root, session, store, NO_BACKGROUND_TIMEOUT, listener);
+        Activity activity = mock(Activity.class);
+        sessions.onActivityStarted(activity);
+        sessions.onActivityStopped(activity);
+        clock.now = 360_000;
+        assertSame(entry, sessions.attach(root, listener)); // Confirmation is still queued.
+        idleFor(1_000);
+        assertTrue(sessions.hasUnlockedSessions());
+        sessions.onActivityStarted(activity);
+        assertSame(entry, sessions.find(root));
+        assertEquals(0, revoked.get());
+        verifyNoInteractions(session, store);
 
-        sessions.onAppBackgrounded();
+        sessions.onScreenOff();
         assertFalse(sessions.hasUnlockedSessions());
         assertEquals(1, revoked.get());
+        assertEquals(CryptomatorSessions.LockReason.SCREEN_OFF, entry.getLockReason());
         verify(store).close();
         verify(session).close();
+    }
 
-        VaultSession secondSession = mock(VaultSession.class);
-        LocalStore secondStore = mock(LocalStore.class);
-        CryptomatorSessions.Entry second = sessions.create(root("/manual"), secondSession, secondStore, 60, listener);
-        sessions.revoke(second, false);
-        assertFalse(sessions.hasUnlockedSessions());
-        verify(secondStore).close();
-        verify(secondSession).close();
+    @Test public void noBackgroundTimerStillLocksOnTaskRemoval() {
+        CryptomatorSessions sessions = sessions(new FakeClock());
+        Path root = root("/task-removal");
+        VaultSession session = mock(VaultSession.class);
+        LocalStore store = mock(LocalStore.class);
+        sessions.create(root, session, store, NO_BACKGROUND_TIMEOUT, null);
+        sessions.onAppBackgrounded();
+        assertTrue(sessions.hasUnlockedSessions());
+        sessions.onTaskRemoved();
+        assertNull(sessions.find(root));
+        verify(session).close();
+        verify(store).close();
     }
 
     @Test public void changingAutoLockChoiceOnlyAppliesToNextUnlockedSession() throws Exception {
-        CryptomatorSessions sessions = sessions(new FakeClock());
+        FakeClock clock = new FakeClock();
+        CryptomatorSessions sessions = sessions(clock);
         Path root = root("/settings");
         VaultSession session = mock(VaultSession.class);
         LocalStore store = mock(LocalStore.class);
@@ -375,16 +396,20 @@ public class CryptomatorSessionsTest {
         sessions.detach(entry, listener);
 
         AutoLockSettings settings = new AutoLockSettings(org.robolectric.RuntimeEnvironment.getApplication());
-        settings.setSeconds(0);
+        settings.setSeconds(NO_BACKGROUND_TIMEOUT);
         assertEquals(300, entry.timeoutSeconds);
         sessions.onAppBackgrounded();
         assertTrue(sessions.hasUnlockedSessions());
-        sessions.revoke(entry, false);
+        clock.now += 300_000;
+        assertFalse(sessions.hasUnlockedSessions());
+        sessions.onAppForegrounded();
         CryptomatorSessions.Entry next = sessions.create(root, mock(VaultSession.class), mock(LocalStore.class),
                 new AutoLockSettings(org.robolectric.RuntimeEnvironment.getApplication()).seconds(), listener);
-        assertEquals(0, next.timeoutSeconds);
+        assertEquals(NO_BACKGROUND_TIMEOUT, next.timeoutSeconds);
         sessions.onAppBackgrounded();
-        assertFalse(sessions.hasUnlockedSessions());
+        clock.now += 360_000;
+        assertTrue(sessions.hasUnlockedSessions());
+        sessions.onTaskRemoved();
         verify(store).close();
         verify(session).close();
     }

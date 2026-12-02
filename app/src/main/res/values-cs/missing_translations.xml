@@ -94,11 +94,12 @@
     <string name="batch_rename_template">Šablona:Název</string>
     <string name="batch_rename_title">Hromadné přejmenování</string>
     <string name="cryptomator_access_unavailable">Zabezpečený přístup k úschovně není v tomto umístění k dispozici.</string>
-    <string name="cryptomator_auto_lock_immediately">Okamžitě</string>
+    <string name="cryptomator_auto_lock_disabled">Vypnuto</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Při přepnutí do jiné aplikace zůstanou trezory odemčené. Změny se projeví při příštím odemknutí trezoru.</string>
     <string name="cryptomator_auto_lock_save_failed">Nelze uložit nastavení automatického zamykání.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d sekund</string>
     <string name="cryptomator_auto_lock_summary">%1$s po ukončení aplikace. Zamykání čeká na dokončení operací se soubory.Změny se projeví při příštím odemknutí úschovny.Changes will apply when the vault is next unlocked.</string>
-    <string name="cryptomator_auto_lock_title">Automatické zamykání trezoru</string>
+    <string name="cryptomator_auto_lock_title">Prodleva zamknutí trezoru na pozadí</string>
     <string name="cryptomator_backup_explanation">Po zašifrování a ověření je původní nešifrovaná složka uložena jako samostatná kopie pro obnovení mimo úschovnu. Tuto kopii odstraňte, když ji již nebudete potřebovat.</string>
     <string name="cryptomator_confirm_password_hint">Potvrďte heslo *</string>
     <string name="cryptomator_conflict_message">Otevřete aplikaci a zkontrolujte operaci se souborem.</string>

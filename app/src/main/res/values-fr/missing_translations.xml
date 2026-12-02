@@ -90,11 +90,12 @@
     <string name="batch_rename_template">Modèle de nom</string>
     <string name="batch_rename_title">Renommer un lot</string>
     <string name="cryptomator_access_unavailable">L\'accès sécurisé au coffre-fort n\'est pas disponible à cet emplacement.</string>
-    <string name="cryptomator_auto_lock_immediately">Immédiatement</string>
+    <string name="cryptomator_auto_lock_disabled">Désactivé</string>
+    <string name="cryptomator_auto_lock_disabled_summary">Les coffres-forts restent déverrouillés lors du passage à une autre application. Les modifications s\'appliquent au prochain déverrouillage d\'un coffre-fort.</string>
     <string name="cryptomator_auto_lock_save_failed">Impossible d\'enregistrer le paramètre de verrouillage automatique.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d secondes</string>
     <string name="cryptomator_auto_lock_summary">%1$s après avoir quitté l\'application. Le verrouillage attend la fin des opérations sur les fichiers.Les modifications s\'appliquent la prochaine fois qu\'un coffre-fort est déverrouillé.</string>
-    <string name="cryptomator_auto_lock_title">Verrouillage automatique du coffre</string>
+    <string name="cryptomator_auto_lock_title">Délai de verrouillage du coffre-fort en arrière-plan</string>
     <string name="cryptomator_backup_explanation">Après le chiffrement et la vérification, le dossier d\'origine non chiffré est conservé en tant que copie de récupération distincte en dehors du coffre-fort. Supprimez cette copie lorsque vous n\'en avez plus besoin.</string>
     <string name="cryptomator_confirm_password_hint">Confirmer le mot de passe</string>
     <string name="cryptomator_conflict_message">Ouvrez l\'application pour examiner l\'opération de fichier.</string>

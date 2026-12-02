@@ -121,17 +121,21 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
 
     private val lockListener = Runnable {
         if (isAdded) {
+            val host = requireActivity()
+            host.finish()
             imageAutoScroll.stop()
             dismissVideoDetails()
             if (::adapter.isInitialized) adapter.close()
             playbackModel.clear()
             videoBrightnessSession.clear()
             paths.clear()
-            args.intent.extraPathList = emptyList()
-            requireActivity().intent.extraPathList = emptyList()
-            arguments?.clear()
+            mimeTypesByPath = emptyMap()
+            for (intent in listOf(args.intent, host.intent)) {
+                intent.extraPath = null
+                intent.extraPathList = emptyList()
+            }
+            host.setTitle(R.string.image_viewer_title)
             if (::binding.isInitialized) binding.toolbar.subtitle = null
-            requireActivity().finish()
         }
     }
 
@@ -150,18 +154,16 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
             e.printStackTrace()
             mutableListOf()
         }
+        if (paths.isEmpty() || paths.any { !it.isImageViewerFile }) {
+            paths.clear()
+            return
+        }
         mimeTypesByPath = MediaViewerPolicy.mimeTypes(
             paths,
             ImageViewerActivity.mimeTypesFrom(args.intent),
             args.position,
             args.intent.type
         )
-        if (paths.any { it.isCryptomatorContentPath && !it.isCryptomatorPath }) {
-            paths.clear()
-            mimeTypesByPath = emptyMap()
-            requireActivity().finish()
-        }
-
         setHasOptionsMenu(true)
     }
 
@@ -177,8 +179,8 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         super.onActivityCreated(savedInstanceState)
 
-        if (paths.isEmpty()) {
-            // TODO: Show a toast.
+        if (activity?.isFinishing == true) return
+        if (paths.isEmpty() || paths.any { !it.isImageViewerFile }) {
             finish()
             return
         }
@@ -245,8 +247,10 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
             setPageTransformer(DepthPageTransformer)
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
+                    if (activity.isFinishing) return
+                    val path = paths.getOrNull(position)?.takeIf { it.isImageViewerFile } ?: return
                     dismissVideoDetails()
-                    playbackModel.currentPath = paths.getOrNull(position)
+                    playbackModel.currentPath = path
                     this@ImageViewerFragment.adapter.setCurrentPosition(position)
                     updateTitle()
                     if (isCurrentVideo) {
@@ -287,12 +291,6 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     override fun onViewStateRestored(savedInstanceState: Bundle?) {
         super.onViewStateRestored(savedInstanceState)
 
-        if (paths.isEmpty()) {
-            // We did finish the activity in onActivityCreated(), however we will still be called
-            // here before the activity is actually finished.
-            return
-        }
-
         updateTitle()
     }
 
@@ -305,7 +303,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
 
     override fun onStart() {
         super.onStart()
-        if (::adapter.isInitialized) adapter.setForeground(true)
+        if (::adapter.isInitialized && activity?.isFinishing == false) adapter.setForeground(true)
     }
 
     override fun onPause() {
@@ -344,13 +342,14 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     override fun onPrepareOptionsMenu(menu: Menu) {
         super.onPrepareOptionsMenu(menu)
 
-        menu.findItem(R.id.action_delete)?.isVisible = paths.isNotEmpty()
-            && !readOnlyPreview && !isCurrentVideo && !currentPath.isArchivePath
-        menu.findItem(R.id.action_video_details)?.isVisible = paths.isNotEmpty() && isCurrentVideo
-        menu.findItem(R.id.action_share)?.isVisible = paths.isNotEmpty()
-            && !currentPath.isCryptomatorContentPath
+        val path = currentPath
+        val video = path != null && isCurrentVideo
+        menu.findItem(R.id.action_delete)?.isVisible =
+            path != null && !readOnlyPreview && !video && !path.isArchivePath
+        menu.findItem(R.id.action_video_details)?.isVisible = video
+        menu.findItem(R.id.action_share)?.isVisible = path != null && !path.isCryptomatorContentPath
         menu.findItem(R.id.action_image_auto_scroll)?.apply {
-            isVisible = paths.isNotEmpty() && !isCurrentVideo
+            isVisible = path != null && !video
             setTitle(if (imageAutoScroll.isRunning) {
                 R.string.image_auto_scroll_stop
             } else {
@@ -386,11 +385,12 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
         }
 
     private fun confirmDelete() {
-        if (readOnlyPreview || isCurrentVideo || currentPath.isArchivePath) {
+        val path = currentPath ?: return
+        if (readOnlyPreview || isCurrentVideo || path.isArchivePath) {
             return
         }
         imageAutoScroll.stop()
-        ConfirmDeleteDialogFragment.show(currentPath, this)
+        ConfirmDeleteDialogFragment.show(path, this)
     }
 
     override fun delete(path: Path, trash: Boolean) {
@@ -434,8 +434,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
             return
         }
         adapter.replace(paths)
-        // ViewPager only asynchronously sets current item to 0, which isn't a desirable behavior
-        // for us and will make updateTitle() crash for index out of bounds.
+        // ViewPager corrects its selection asynchronously after the adapter changes.
         if (binding.viewPager.currentItem > paths.lastIndex) {
             binding.viewPager.currentItem = paths.lastIndex
         }
@@ -447,12 +446,13 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     }
 
     private fun updateTitle() {
-        if (!isCurrentVideo) {
-            ViewModelProvider(requireActivity())[VideoOrientationSession::class.java]
-                .clearForNonVideo(requireActivity())
+        val host = activity?.takeUnless { it.isFinishing } ?: return
+        val title = currentPath?.fileName?.toString() ?: return
+        val video = isCurrentVideo
+        if (!video) {
+            ViewModelProvider(host)[VideoOrientationSession::class.java].clearForNonVideo(host)
         }
-        val path = currentPath
-        requireActivity().title = path.fileName.toString()
+        host.title = title
         val size = paths.size
         binding.toolbar.subtitle = if (size > 1) {
             getString(
@@ -461,7 +461,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
         } else {
             null
         }
-        binding.appBarLayout.background = if (isCurrentVideo) {
+        binding.appBarLayout.background = if (video) {
             requireContext().getDrawable(R.drawable.video_toolbar_gradient)
         } else {
             imageAppBarBackground
@@ -546,8 +546,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
         job.start()
     }
 
-    private fun isCurrentPath(path: Path): Boolean =
-        ::binding.isInitialized && paths.getOrNull(binding.viewPager.currentItem) == path
+    private fun isCurrentPath(path: Path): Boolean = currentPath == path
 
     private fun updateAppBarVisibility(visible: Boolean) {
         binding.appBarLayout.animate().cancel()
@@ -569,7 +568,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
 
     private fun showVideoDetails() {
         if (!isCurrentVideo || videoDetailsJob != null || videoDetailsDialog != null) return
-        val path = currentPath
+        val path = currentPath ?: return
         val mimeType = mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())
         val playbackInfo = adapter.currentVideoPlaybackInfo
         videoDetailsJob = viewLifecycleOwner.lifecycleScope.launch {
@@ -647,8 +646,9 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     }
 
     private fun share() {
+        val path = currentPath ?: return
+        if (path.isCryptomatorContentPath) return
         imageAutoScroll.stop()
-        val path = currentPath
         viewLifecycleOwner.lifecycleScope.launch {
             val resolvedPath = try {
                 fileCache.resolve(path)
@@ -672,8 +672,12 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
         }
     }
 
-    private val currentPath: Path
-        get() = paths[binding.viewPager.currentItem]
+    private val currentPath: Path?
+        get() = if (::binding.isInitialized) {
+            paths.getOrNull(binding.viewPager.currentItem)?.takeIf { it.isImageViewerFile }
+        } else {
+            null
+        }
 
     @Parcelize
     class Args(val intent: Intent, val position: Int) : ParcelableArgs

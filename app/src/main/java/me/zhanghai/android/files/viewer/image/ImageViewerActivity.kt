@@ -15,6 +15,7 @@ import me.zhanghai.android.files.app.StartupRecovery
 import me.zhanghai.android.files.BuildConfig
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.util.extraPathList
 import me.zhanghai.android.files.util.putArgs
 import java.net.URI
@@ -47,7 +48,7 @@ class ImageViewerActivity : AppActivity() {
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
             findViewById<View>(android.R.id.content).isSaveFromParentEnabled = false
         }
-        if (paths.any { it.isCryptomatorContentPath && !it.isCryptomatorPath }) {
+        if (paths.isEmpty() || paths.any { !it.isImageViewerFile }) {
             finish()
             return
         }
@@ -118,3 +119,7 @@ class ImageViewerActivity : AppActivity() {
             }
         }
 }
+
+internal val Path.isImageViewerFile: Boolean
+    get() = fileName != null && !isLockedCryptomatorPath &&
+        (!isCryptomatorContentPath || isCryptomatorPath)

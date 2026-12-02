@@ -6,10 +6,13 @@ import android.app.Application
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.ActionMenuView
 import androidx.appcompat.widget.Toolbar
 import androidx.lifecycle.Lifecycle
+import com.leinardi.android.speeddial.SpeedDialOverlayLayout
+import com.leinardi.android.speeddial.SpeedDialView
 import java.text.Collator
 import java8.nio.file.Path
 import java8.nio.file.Paths
@@ -61,6 +64,35 @@ class FileListSelectionBarTest {
         shadowOf(application).grantPermissions(
             "me.zhanghai.android.files.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
         )
+    }
+
+    @Test
+    fun creationMenuShowsOnlyItsOwnPaneOverlay() {
+        Robolectric.buildActivity(HostActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val host = FrameLayout(activity)
+            activity.setContentView(host)
+            val firstPane = FileListFragment().onCreateView(activity.layoutInflater, host, null)
+            val secondPane = FileListFragment().onCreateView(activity.layoutInflater, host, null)
+            host.addView(firstPane)
+            host.addView(secondPane)
+
+            val firstOverlay = firstPane.findViewById<SpeedDialOverlayLayout>(
+                R.id.speedDialOverlayLayout
+            )
+            val secondOverlay = secondPane.findViewById<SpeedDialOverlayLayout>(
+                R.id.speedDialOverlayLayout
+            )
+            val menu = secondPane.findViewById<SpeedDialView>(R.id.speedDialView)
+            menu.inflate(R.menu.file_list_speed_dial)
+            menu.toggle(false)
+
+            assertEquals(View.GONE, firstOverlay.visibility)
+            assertEquals(View.VISIBLE, secondOverlay.visibility)
+            assertNotNull(secondOverlay.background)
+            secondOverlay.performClick()
+            assertFalse(menu.isOpen)
+        }
     }
 
     @Test

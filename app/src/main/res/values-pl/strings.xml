@@ -489,7 +489,7 @@
     <string name="file_properties_checksum_compare_match_format">Pasuje do sumy kontrolnej %1$s</string>
     <string name="file_properties_checksum_compare_prefix_match_format">Pasuje do przedrostka sumy kontrolnej %1$s</string>
     <string name="file_properties_checksum_compare_no_match">Nie znaleziono pasującej sumy kontrolnej</string>
-    <string name="storage_file_system_root_title">Root</string>
+    <string name="storage_file_system_root_title">Katalog główny</string>
     <string name="storage_list_title">Pamięć</string>
     <string name="storage_list_empty">Brak nośników</string>
     <string name="storage_add_storage_title">Dodaj nośnik</string>

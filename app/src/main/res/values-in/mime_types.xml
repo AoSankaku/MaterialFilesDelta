@@ -16,9 +16,9 @@
     <string name="file_type_name_contact">Kartu bisnis elektronik</string>
     <string name="file_type_name_directory">Folder</string>
     <string name="file_type_name_document">%1$s dokumen</string>
-    <string name="file_type_name_ebook">%1$s e-book</string>
+    <string name="file_type_name_ebook">Buku elektronik %1$s</string>
     <string name="file_type_name_email">%1$s pesan email</string>
-    <string name="file_type_name_font">%1$s font</string>
+    <string name="file_type_name_font">Font %1$s</string>
     <string name="file_type_name_generic">%1$s berkas</string>
     <string name="file_type_name_image">%1$s gambar</string>
     <string name="file_type_name_pdf">Dokumen PDF</string>

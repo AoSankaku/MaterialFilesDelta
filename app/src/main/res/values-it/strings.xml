@@ -453,13 +453,13 @@
     <string name="file_properties_apk_signature_digests">Firme</string>
     <string name="file_properties_apk_signature_digests_empty">Nessuna firma valida</string>
     <string name="file_properties_apk_past_signature_digests">Vecchie firme</string>
-    <string name="file_properties_checksum">Checksums</string>
+    <string name="file_properties_checksum">Somme di controllo</string>
     <string name="file_properties_checksum_compare">Confronta</string>
     <string name="file_properties_checksum_compare_placeholder">Qualsiasi checksum</string>
     <string name="file_properties_checksum_compare_match_format">Corrisponde a %1$s checksum</string>
     <string name="file_properties_checksum_compare_prefix_match_format">Corrisponde al prefisso di %1$s checksum</string>
     <string name="file_properties_checksum_compare_no_match">Nessun checksum corrispondente trovato</string>
-    <string name="storage_file_system_root_title">Root</string>
+    <string name="storage_file_system_root_title">Radice</string>
     <string name="storage_list_title">Archiviazione</string>
     <string name="storage_list_empty">Nessuna archiviazione</string>
     <string name="storage_add_storage_title">Aggiungi archiviazione</string>
@@ -650,8 +650,8 @@
     <string name="settings_night_mode_title">Modalità notte</string>
     <string-array name="settings_night_mode_entries">
         <item>Segui il sistema</item>
-        <item>Off</item>
-        <item>On</item>
+        <item>Disattivato</item>
+        <item>Attivato</item>
         <item>A seconda dell\'ora</item>
         <item>A seconda del risparmio energetico</item>
     </string-array>

@@ -87,7 +87,7 @@
     <string name="batch_rename_match_all">Zastąp wszystkie mecze</string>
     <string name="batch_rename_match_case">Przypadek zapałki</string>
     <string name="batch_rename_mode_replace">Zastąpienie tekstu</string>
-    <string name="batch_rename_mode_template">Template</string>
+    <string name="batch_rename_mode_template">Szablon</string>
     <string name="batch_rename_move_down">Przenieś %1$s w dół</string>
     <string name="batch_rename_move_up">Przenieś %1$s w górę</string>
     <string name="batch_rename_preview">· przenieść pliki, aby zmienić kolejność numeracji</string>
@@ -96,18 +96,18 @@
     <string name="batch_rename_search">Szukaj</string>
     <string name="batch_rename_syntax_help">Wpisz [[n]] aby użyć [n] dosłownie. Daty i godziny używają czasu utworzenia lub ostatniej modyfikacji każdego pliku.</string>
     <string name="batch_rename_template">Szablon nazwy</string>
-    <string name="batch_rename_title">Batch rename</string>
+    <string name="batch_rename_title">Zbiorcza zmiana nazw</string>
     <string name="cryptomator_access_unavailable">Bezpieczny dostęp do przechowalni jest niedostępny w tej lokalizacji.</string>
     <string name="cryptomator_auto_lock_immediately">Natychmiast</string>
     <string name="cryptomator_auto_lock_save_failed">Nie można zapisać ustawienia automatycznej blokady.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d sekund</string>
     <string name="cryptomator_auto_lock_summary">%1$s po zamknięciu aplikacji. Blokowanie czeka na zakończenie operacji na plikach. Zmiany zostaną zastosowane przy następnym odblokowaniu przechowalni.</string>
-    <string name="cryptomator_auto_lock_title">Vault auto-lock</string>
+    <string name="cryptomator_auto_lock_title">Automatyczne blokowanie sejfu</string>
     <string name="cryptomator_backup_explanation">Po zaszyfrowaniu i weryfikacji oryginalny niezaszyfrowany folder jest przechowywany jako oddzielna kopia odzyskiwania poza przechowalnią.Usuń tę kopię, gdy nie będzie już potrzebna. Unikaj zmiany folderu źródłowego podczas konwersji.</string>
     <string name="cryptomator_confirm_password_hint">Potwierdź hasło *</string>
     <string name="cryptomator_conflict_message">Otwórz aplikację, aby przejrzeć operację na pliku.</string>
     <string name="cryptomator_conflict_title">Konflikt plików w przechowalni</string>
-    <string name="cryptomator_convert_button">Encrypt</string>
+    <string name="cryptomator_convert_button">Zaszyfruj</string>
     <string name="cryptomator_convert_title">Zaszyfruj folder jako skarbiec</string>
     <string name="cryptomator_create_button">Utwórz</string>
     <string name="cryptomator_create_title">Utwórz przechowalnię Cryptomator</string>
@@ -178,64 +178,13 @@
     <string name="image_auto_scroll_interval_range">Wprowadź liczbę całkowitą od 1 do 3600.</string>
     <string name="image_auto_scroll_invalid_interval">Wprowadź liczbę całkowitą od 1 do 3600 sekund.</string>
     <string name="image_auto_scroll_start">Start</string>
-    <string name="image_auto_scroll_stop">Stop auto-scroll</string>
-    <string name="image_auto_scroll_title">Auto-scroll images</string>
+    <string name="image_auto_scroll_stop">Zatrzymaj automatyczne przewijanie</string>
+    <string name="image_auto_scroll_title">Automatyczne przewijanie obrazów</string>
     <string name="media_open_with">Otwórz za pomocą</string>
     <string name="media_open_with_failed">Nie można przygotować tego pliku dla innej aplikacji</string>
     <string name="media_open_with_title">Otwórz w innej aplikacji</string>
     <string name="media_open_with_unavailable">Żadna aplikacja nie może otworzyć tego pliku</string>
     <string name="navigation_recent_files">Ostatnie pliki</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">admin</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">key_archive_file_name_encoding</string>
-    <string name="pref_key_black_night_mode">key_black_night_mode</string>
-    <string name="pref_key_bookmark_directories">Key_bookmark_directories</string>
-    <string name="pref_key_create_archive_type">key_create_archive_type</string>
-    <string name="pref_key_file_list_animation">animacja</string>
-    <string name="pref_key_file_list_default_directory">key_file_list_default_directory</string>
-    <string name="pref_key_file_list_name_priority_symbols">key_file_list_name_priority_symbols</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting</string>
-    <string name="pref_key_file_list_persistent_drawer_open">key_file_list_persistent_drawer_open</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">key_file_list_refresh_on_pane_switch</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">key_file_list_select_folders_on_icon_tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
-    <string name="pref_key_file_list_show_hidden_files">Pokaż ukryte pliki</string>
-    <string name="pref_key_file_list_sort_options">key_file_list_sort_options</string>
-    <string name="pref_key_file_list_use_storage_names">key_file_list_use_storage_names</string>
-    <string name="pref_key_file_list_view_type">Key</string>
-    <string name="pref_key_file_name_ellipsize">key_file_name_ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">Serwer FTP</string>
-    <string name="pref_key_ftp_server_home_directory">folder_home</string>
-    <string name="pref_key_ftp_server_password">hasło_serwera_ftp</string>
-    <string name="pref_key_ftp_server_port">key_ftp_server_port</string>
-    <string name="pref_key_ftp_server_state">key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">key_ftp_server_username</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">key_locale</string>
-    <string name="pref_key_material_design_3">Wybierz wersję key_material_design_3</string>
-    <string name="pref_key_media_viewer_include_videos">Media_viewer_include_videos</string>
-    <string name="pref_key_night_mode">key_night_mode</string>
-    <string name="pref_key_open_apk_default_action">Domyślna akcja</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">Key_root_storage_visibility_overridden</string>
-    <string name="pref_key_root_strategy">key_root_strategy</string>
-    <string name="pref_key_show_cryptomator_thumbnail">Key_show_cryptomator_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">28.01.2016 r. - Ogłoszenie o naborze na stanowisko:</string>
-    <string name="pref_key_standard_directory_settings">key_standard_directories</string>
-    <string name="pref_key_storages">key_storages</string>
-    <string name="pref_key_terminal_component">key_terminal_component</string>
-    <string name="pref_key_theme_color">Kolor motywu</string>
-    <string name="pref_key_webdav_directory_parallelism">key_webdav_directory_parallelism</string>
     <string name="raw_vault_continue">Kontynuuj</string>
     <string name="raw_vault_open_action">Otwórz jako zwykły folder</string>
     <string name="raw_vault_warning_message">Ten folder zawiera zaszyfrowane dane przechowalni i pozostanie zaszyfrowany.Edycja, przenoszenie lub usuwanie tych plików jako zwykłych plików może spowodować uszkodzenie przechowalni.</string>
@@ -245,7 +194,7 @@
     <string name="recovery_copy_error">Błąd kopiowania</string>
     <string name="recovery_copy_error_failed">Nie można skopiować błędu. Proszę spróbować ponownie.</string>
     <string name="recovery_diagnostic_title">Szczegóły techniczne</string>
-    <string name="recovery_error_copied">Error copied</string>
+    <string name="recovery_error_copied">Skopiowano komunikat o błędzie</string>
     <string name="recovery_notice_message">Wystąpił problem z załadowaniem zapisanych ustawień, stanu panelu lub funkcji. Material Files został odzyskany tam, gdzie to możliwe i kontynuował uruchamianie. Twoje pliki nie zostały zmienione.</string>
     <string name="recovery_notice_title">Odzyskane z problemu</string>
     <string name="recovery_reset_browsing_state">Zresetuj stan przeglądania i spróbuj ponownie</string>
@@ -254,7 +203,7 @@
     <string name="recovery_title">Odzyskiwanie po uruchomieniu</string>
     <string name="recovery_waiting">Zamykanie poprzedniej sesji aplikacji…</string>
     <string name="secure_preview_next_page">Następna strona »</string>
-    <string name="secure_preview_paused">Paused</string>
+    <string name="secure_preview_paused">Wstrzymano</string>
     <string name="secure_preview_previous_page">Poprzednia strona</string>
     <string name="secure_preview_zoom_description">Zobacz i powiększ ten obraz</string>
     <string name="settings_expand_error_details_summary">Otwórz szczegóły techniczne automatycznie, gdy pojawi się błąd. Nadal możesz je zwinąć.</string>
@@ -293,7 +242,7 @@
     <string name="solid_explorer_create_exists">Folder o tej nazwie już istnieje.</string>
     <string name="solid_explorer_create_failed">Nie można utworzyć zaszyfrowanego folderu.</string>
     <string name="solid_explorer_create_message">Tworzy tutaj pusty folder zaszyfrowany Solid Explorer. Rozszerzenie .sec jest dodawane automatycznie.</string>
-    <string name="solid_explorer_create_name">Folder name</string>
+    <string name="solid_explorer_create_name">Nazwa folderu</string>
     <string name="solid_explorer_create_name_invalid">Wprowadź prawidłową nazwę folderu.</string>
     <string name="solid_explorer_create_name_required">Wprowadź nazwę folderu.</string>
     <string name="solid_explorer_create_password">Hasło</string>
@@ -339,7 +288,7 @@
     <string name="storage_analysis_item">%1$s · %2$d bajty</string>
     <string name="storage_analysis_more_duplicate_files">Więcej plików w tej grupie (%1$d pozostałych)</string>
     <string name="storage_analysis_more_duplicate_groups">Więcej zduplikowanych grup (%1$d pozostałych)</string>
-    <string name="storage_analysis_navigate_up">Back</string>
+    <string name="storage_analysis_navigate_up">Wstecz</string>
     <string name="storage_analysis_open_all_files_settings">Otwórz wszystkie ustawienia dostępu do plików</string>
     <string name="storage_analysis_open_usage_settings">Otwórz Ustawienia dostępu do użycia</string>
     <string name="storage_analysis_partial">Niektóre wpisy były niedostępne (%1$d); pominięto dowiązania symboliczne (%2$d); zaszyfrowane katalogi główne przechowalni są nieprzezroczyste i wykluczone (%3$d).</string>
@@ -379,7 +328,7 @@
     <string name="storage_edit_nextcloud_url_error_invalid">Wprowadź adres serwera HTTPS Nextcloud, na przykład https://cloud.example.com/nextcloud</string>
     <string name="storage_edit_nextcloud_url_reauth_required">Zaloguj się ponownie po zmianie adresu URL serwera</string>
     <string name="storage_edit_nextcloud_waiting">Zakończ logowanie w przeglądarce, udziel dostępu, a następnie wróć do Material Files.</string>
-    <string name="storage_edit_sftp_server_connect">Connect</string>
+    <string name="storage_edit_sftp_server_connect">Połącz</string>
     <string name="storage_edit_sftp_server_connect_success">Połączono i zweryfikowano klucz hosta SSH.</string>
     <string name="storage_edit_sftp_server_host_key_trust">Zaufaj kluczowi i spróbuj ponownie</string>
     <string name="storage_edit_sftp_server_host_key_unknown_message">Serwer na %1$s:%2$d przedstawił ten odcisk palca klucza hosta SHA-256:\n\n%3$s\n\nUfaj mu tylko wtedy, gdy pasuje do odcisku palca uzyskanego przez osobny kanał zaufany.Ufaj mu tylko wtedy, gdy pasuje do odcisku palca uzyskanego przez osobny kanał zaufany.</string>
@@ -423,18 +372,18 @@
     <string name="sync_empty">Brak zadań synchronizacji jeszcze.</string>
     <string name="sync_error_help">Sprawdź, czy oba foldery są dostępne i zapisywalne oraz czy zdalna pamięć masowa jest podłączona.Pliki tymczasowe zaczynające się od .materialfiles-sync- mogą pozostać po przerwanym transferze.</string>
     <string name="sync_eta_collecting">%1$s czas pozostały: obliczanie całkowitej pracy…</string>
-    <string name="sync_eta_days">about %1$d d</string>
-    <string name="sync_eta_days_hours">about %1$d d %2$d h</string>
+    <string name="sync_eta_days">ok. %1$d d</string>
+    <string name="sync_eta_days_hours">ok. %1$d d %2$d godz.</string>
     <string name="sync_eta_estimating">%1$s czas pozostały: szacowanie…</string>
     <string name="sync_eta_final_check_follows">Po transferze następuje końcowa kontrola folderów.</string>
     <string name="sync_eta_final_phase">Weryfikacja końcowa</string>
     <string name="sync_eta_finished">%1$s kompletne</string>
     <string name="sync_eta_finishing">Wkrótce będziemy z powrotem</string>
-    <string name="sync_eta_hours">about %1$d h</string>
-    <string name="sync_eta_hours_minutes">about %1$d h %2$d min</string>
+    <string name="sync_eta_hours">ok. %1$d godz.</string>
+    <string name="sync_eta_hours_minutes">ok. %1$d godz. %2$d min</string>
     <string name="sync_eta_remaining">%1$s czasu pozostałego: %2$s</string>
     <string name="sync_eta_scan_phase">Skanowanie</string>
-    <string name="sync_eta_transfer_phase">Transfer</string>
+    <string name="sync_eta_transfer_phase">Przesyłanie</string>
     <string name="sync_eta_under_minute">około minuty lub mniej</string>
     <string name="sync_folder_not_selected">Folder nie wybrany</string>
     <string name="sync_folder_unavailable">Folder niedostępny</string>
@@ -453,7 +402,7 @@
     <string name="sync_interval_72_hours">72 godziny</string>
     <string name="sync_interval_72_hours_choice">Co 72 godziny</string>
     <string name="sync_interval_custom">Custom</string>
-    <string name="sync_interval_custom_title">Custom check interval</string>
+    <string name="sync_interval_custom_title">Własny odstęp między sprawdzeniami</string>
     <string name="sync_interval_duration_separator">" "</string>
     <string name="sync_interval_error_invalid_number">Wprowadź liczbę całkowitą.</string>
     <string name="sync_interval_error_minutes_range">Wprowadź od 0 do 59 minut.</string>
@@ -492,7 +441,7 @@
     <string name="sync_log_overwrite">nadpisane</string>
     <string name="sync_log_phase">Faza synchronizacji</string>
     <string name="sync_log_phase_complete">Zakończone</string>
-    <string name="sync_log_phase_started">Started</string>
+    <string name="sync_log_phase_started">Rozpoczęto</string>
     <string name="sync_log_plan">Plan: kopie %1$d · foldery %2$d · usuwanie %3$d · konflikty %4$d</string>
     <string name="sync_log_plan_title">Plan synchronizacji</string>
     <string name="sync_log_reason_ambiguous_unicode_name">Wiele nazw plików może wyglądać identycznie, ale używać różnych form Unicode, takich jak znaki dźwiękowe przechowywane osobno. Nextcloud traktuje je jako tę samą nazwę, więc synchronizacja jest zatrzymywana, aby zapobiec nadpisywaniu. Zachowaj oba pliki lub foldery i zmień nazwę jednego z nich (na przykład dodaj _copy), a następnie zsynchronizuj ponownie.</string>
@@ -534,16 +483,16 @@
     <string name="sync_log_run_complete">Synchronizacja zakończona</string>
     <string name="sync_log_run_conflict">Synchronizacja wstrzymana z powodu konfliktów</string>
     <string name="sync_log_run_error">Synchronizacja nie powiodła się</string>
-    <string name="sync_log_run_id">Run %1$s</string>
+    <string name="sync_log_run_id">Przebieg %1$s</string>
     <string name="sync_log_run_paused">Synchronizacja wstrzymana</string>
     <string name="sync_log_run_started">Synchronizacja rozpoczęta</string>
     <string name="sync_log_scheduled">Planowany bieg</string>
     <string name="sync_log_snapshot">%1$d foldery · %2$d pliki · %3$s</string>
-    <string name="sync_log_snapshot_title">Folder snapshot</string>
+    <string name="sync_log_snapshot_title">Migawka folderu</string>
     <string name="sync_log_stage_applying">Stosowanie zmian</string>
     <string name="sync_log_stage_planning">Zmiany w planowaniu</string>
     <string name="sync_log_stage_recheck">Sprawdzanie folderów</string>
-    <string name="sync_log_stage_recheck_left">Rechecking left folder</string>
+    <string name="sync_log_stage_recheck_left">Ponowne sprawdzanie lewego folderu</string>
     <string name="sync_log_stage_recheck_right">Sprawdzanie właściwego folderu</string>
     <string name="sync_log_stage_scan_left">Skanowanie lewej strony</string>
     <string name="sync_log_stage_scan_right">Skanowanie prawego folderu</string>
@@ -573,7 +522,7 @@
     <string name="sync_logs_partial_note">Pokazane są tylko zarejestrowane zdarzenia; ten bieg może być niekompletny.</string>
     <string name="sync_logs_refresh">Odśwież</string>
     <string name="sync_logs_retention_note">Dostępna jest tylko zachowywana historia; starsze zdarzenia mogą wygasnąć.</string>
-    <string name="sync_logs_run_choice_named">Run %1$s · %2$s · %3$s\n%4$s</string>
+    <string name="sync_logs_run_choice_named">Przebieg %1$s · %2$s · %3$s\n%4$s</string>
     <string name="sync_logs_run_choice_other">Inna działalność · %1$s · %2$s\n%3$s</string>
     <string name="sync_logs_severity_dialog_title">Wybierz synchronizację</string>
     <string name="sync_logs_severity_error">Błąd</string>
@@ -611,7 +560,7 @@
     <string name="sync_override_use_global">Użyj globalnego ustawienia (obecnie %1$s)</string>
     <string name="sync_override_value_off">Wyłączony</string>
     <string name="sync_override_value_on">Włączony</string>
-    <string name="sync_pause">Pause</string>
+    <string name="sync_pause">Wstrzymaj</string>
     <string name="sync_plan_changed_help">Zawartość folderu zmieniła się podczas synchronizacji, więc przed kontynuowaniem została wstrzymana. Przejrzyj oba foldery i wszelkie częściowe zmiany, rozwiąż je ręcznie, a następnie spróbuj ponownie.Jeśli pliki mają zostać usunięte, przejrzyj nową listę usuwania przed zatwierdzeniem.</string>
     <string name="sync_preview_changes">Podgląd zmian</string>
     <string name="sync_preview_conflict">Konflikt · %1$s</string>
@@ -686,15 +635,15 @@
     <string name="sync_recovery_filename_hint">Nazwa pliku w tym samym folderze</string>
     <string name="sync_recovery_filename_invalid">Wprowadź jedną nazwę pliku bez separatorów folderów.</string>
     <string name="sync_recovery_filename_title">Oryginalna nazwa pliku</string>
-    <string name="sync_recovery_finish_cleanup">Finish cleanup</string>
+    <string name="sync_recovery_finish_cleanup">Dokończ porządkowanie</string>
     <string name="sync_recovery_finish_copy">Kopia końcowa</string>
     <string name="sync_recovery_finish_copy_description">Opublikuj zweryfikowaną kopię tymczasową pod oryginalną nazwą pliku, zastępując bieżący plik, jeśli jest obecny.</string>
-    <string name="sync_recovery_finish_deletion">Finish deletion</string>
+    <string name="sync_recovery_finish_deletion">Dokończ usuwanie</string>
     <string name="sync_recovery_finish_deletion_cleanup">Zakończ usuwanie oczyszczania</string>
     <string name="sync_recovery_finish_deletion_cleanup_description">Oryginalny jest już nieobecny. Zakończ oczyszczanie bez odtwarzania go.</string>
     <string name="sync_recovery_finish_deletion_description">Usuń obecny oryginalny plik i zakończ nagrane usuwanie.</string>
     <string name="sync_recovery_help">Synchronizacja wstrzymana w celu ochrony plików po przerwanym transferze. Przejrzyj oryginalną, tymczasową i zapisaną kopię zapasową na ekranie odzyskiwania.Porównaj ich wersje przed przywróceniem, kontynuowaniem lub oczyszczeniem.</string>
-    <string name="sync_recovery_hidden_server_address">[server address hidden]</string>
+    <string name="sync_recovery_hidden_server_address">[adres serwera ukryty]</string>
     <string name="sync_recovery_hide_details">Ukryj szczegóły »</string>
     <string name="sync_recovery_intro">Porównaj każdy zapisany lub przerwany plik przed przywróceniem, kontynuowaniem lub oczyszczeniem. Synchronizacja pozostaje wstrzymana. Użyj opcji Synchronizuj teraz po rozwiązaniu każdego elementu odzyskiwania.</string>
     <string name="sync_recovery_inventory_incomplete">Lista odzyskiwania jest niekompletna. Możesz sprawdzić znalezione do tej pory pliki. Przeładuj, aby zakończyć sprawdzanie.</string>
@@ -748,7 +697,7 @@
     <string name="sync_recovery_restore_backup">Przywróć kopię zapasową</string>
     <string name="sync_recovery_restore_cleanup_capture">Przywróć przechwyconą kopię</string>
     <string name="sync_recovery_restore_description">Przywróć przejrzany %1$s (%2$s) pod oryginalną nazwą pliku, zastępując bieżący plik, jeśli jest obecny, a następnie usuń inne przejrzane tymczasowe wersje.</string>
-    <string name="sync_recovery_restore_stage">Restore stage</string>
+    <string name="sync_recovery_restore_stage">Przywróć etap</string>
     <string name="sync_recovery_resume_cleanup">Wznowienie nagranego czyszczenia</string>
     <string name="sync_recovery_resume_cleanup_description">Sprawdź, czy wersja tymczasowa pasuje do rekordu przerwania, pozostaw bieżący plik bez zmian i zakończ czyszczenie wersji tymczasowej.</string>
     <string name="sync_recovery_resume_cleanup_remaining_description">Sprawdź rekord przerw, zachowaj bieżący plik w niezmienionej postaci i usuń pozostałe sprawdzone wersje tymczasowe.</string>
@@ -788,13 +737,13 @@
     <string name="sync_resolution_content_differs">Zawartość się różni</string>
     <string name="sync_resolution_copy_operation">%1$s → %2$s · %3$s</string>
     <string name="sync_resolution_create_operation">Utwórz folder na %1$s · %2$s</string>
-    <string name="sync_resolution_current_sha256">Current SHA-256:\n%1$s</string>
+    <string name="sync_resolution_current_sha256">Bieżąca suma SHA-256:\n%1$s</string>
     <string name="sync_resolution_delete_operation">Usuń z %1$s · %2$s</string>
     <string name="sync_resolution_delete_result">Usuń z %1$s</string>
     <string name="sync_resolution_deleted">Usunięte od ostatniej synchronizacji</string>
     <string name="sync_resolution_difference_count">%1$d różnic · %2$s → %3$s</string>
     <string name="sync_resolution_file">Plik · %1$s</string>
-    <string name="sync_resolution_folder">Folder · %1$d files · %2$s</string>
+    <string name="sync_resolution_folder">Folder · pliki: %1$d · %2$s</string>
     <string name="sync_resolution_folder_differs">Zawartość folderu różni się</string>
     <string name="sync_resolution_group_left">Konflikty folderów: left</string>
     <string name="sync_resolution_group_right">Konflikty folderów: prawo</string>
@@ -803,13 +752,13 @@
     <string name="sync_resolution_hide_children">Ukryj różnice folderów</string>
     <string name="sync_resolution_individual">Wybieranie według pliku lub folderu</string>
     <string name="sync_resolution_individual_help">Przyciski folderów wybierają wszystkie konflikty w tym folderze. Pozostałe pliki są synchronizowane zgodnie ze standardowymi regułami.</string>
-    <string name="sync_resolution_inspect">Inspect media</string>
+    <string name="sync_resolution_inspect">Sprawdź multimedia</string>
     <string name="sync_resolution_inspect_cancel">Anuluj inspekcję</string>
     <string name="sync_resolution_inspect_changed">Plik zmienił się od czasu porównania. Odśwież porównanie przed wybraniem wersji.</string>
     <string name="sync_resolution_inspect_corrupt">Dekoder zgłosił uszkodzone dane w badanej próbce.</string>
     <string name="sync_resolution_inspect_decode_failed">Nie można odkodować próbki. Plik może być uszkodzony lub jego format nie jest obsługiwany.</string>
     <string name="sync_resolution_inspect_decoding">Dekodowanie próbki mediów…</string>
-    <string name="sync_resolution_inspect_description">Inspect %1$s: %2$s</string>
+    <string name="sync_resolution_inspect_description">Sprawdź %1$s: %2$s</string>
     <string name="sync_resolution_inspect_not_checked">Media: nie sprawdzane</string>
     <string name="sync_resolution_inspect_reading">Sprawdzanie prądu SHA-256: %1$s / %2$s</string>
     <string name="sync_resolution_inspect_sample_ok">Próbka została pomyślnie odszyfrowana. Cała zawartość multimedialna nie została zweryfikowana.</string>
@@ -848,7 +797,7 @@
     <string name="sync_resolution_use_right">Trzymaj się prawej</string>
     <string name="sync_resolution_view_content">Zobacz zawartość strony</string>
     <string name="sync_resolution_working">Przygotowywanie zmian…</string>
-    <string name="sync_resume">Resume</string>
+    <string name="sync_resume">Wznów</string>
     <string name="sync_retry_after_conflicts">Ponowna próba synchronizacji</string>
     <string name="sync_review_conflicts">Konflikty recenzji</string>
     <string name="sync_review_deletions">Przegląd usunięć</string>
@@ -877,8 +826,8 @@
     <string name="sync_schedule_on">Zaplanowana synchronizacja jest włączona</string>
     <string name="sync_select_both_folders">Wybierz oba foldery przed zapisaniem.</string>
     <string name="sync_settings_summary">Jednokierunkowa lub dwukierunkowa synchronizacja folderów z harmonogramowaniem w tle i przeglądem usuwania</string>
-    <string name="sync_show_logs">Logs</string>
-    <string name="sync_side_left">Left folder</string>
+    <string name="sync_show_logs">Dzienniki</string>
+    <string name="sync_side_left">Lewy folder</string>
     <string name="sync_side_right">Prawy folder</string>
     <string name="sync_stale_conflicts">Lista konfliktów uległa zmianie. Przejrzyj bieżącą listę przed ponowną próbą.</string>
     <string name="sync_stale_plan">Zawartość folderu uległa zmianie. Przed synchronizacją przejrzyj zaktualizowaną listę usunięć.</string>
@@ -890,10 +839,10 @@
     <string name="sync_status_filename_collision">Zderzenie nazw plików</string>
     <string name="sync_status_idle">Gotowe</string>
     <string name="sync_status_mobile_data">Oczekiwanie na połączenie niekomórkowe</string>
-    <string name="sync_status_paused">Paused</string>
+    <string name="sync_status_paused">Wstrzymano</string>
     <string name="sync_status_plan_changed">Zmiany folderów wymagają przeglądu</string>
     <string name="sync_status_previous_result_unavailable">Poprzedni wynik niedostępny</string>
-    <string name="sync_status_recovery_required">Recovery needed</string>
+    <string name="sync_status_recovery_required">Wymagane odzyskiwanie</string>
     <string name="sync_status_scanning">Skanowanie folderów…</string>
     <string name="sync_status_schedule_off">Zaplanowana synchronizacja jest wyłączona</string>
     <string name="sync_status_syncing">Synchronizuję...</string>
@@ -915,7 +864,7 @@
     <string name="sync_task_background_override_title">Synchronizacja w tle dla tego zadania</string>
     <string name="sync_task_detail_missing">To zadanie synchronizacji nie jest już dostępne.</string>
     <string name="sync_task_enabled">Uruchom to zadanie według harmonogramu</string>
-    <string name="sync_task_folders_heading">Folders</string>
+    <string name="sync_task_folders_heading">Foldery</string>
     <string name="sync_task_interval_help">Możesz zmienić ten interwał podczas skanowania lub synchronizacji. Nowy interwał będzie stosowany do przyszłych zaplanowanych uruchomień.</string>
     <string name="sync_task_interval_row_summary">Interwał sprawdzania\n%1$s</string>
     <string name="sync_task_interval_row_summary_default">Interwał sprawdzania \n 15 minut</string>
@@ -934,7 +883,7 @@
     <string name="sync_task_remove_message">Tylko to zadanie i jego historia synchronizacji zostaną usunięte, a pliki w obu folderach pozostaną bez zmian.</string>
     <string name="sync_task_remove_title">Usuń zadanie synchronizacji?</string>
     <string name="sync_task_result_and_schedule">%1$s. Harmonogram: %2$s</string>
-    <string name="sync_task_result_schedule_progress">%1$s. Schedule: %2$s. %3$s</string>
+    <string name="sync_task_result_schedule_progress">%1$s. Harmonogram: %2$s. %3$s</string>
     <string name="sync_task_save_failed">Nie można zapisać tego zadania synchronizacji. Sprawdź dostęp do folderu i spróbuj ponownie.</string>
     <string name="sync_task_schedule_content_description">Zaplanowana synchronizacja dla %1$s</string>
     <string name="sync_task_schedule_heading">Harmonogram i status</string>
@@ -943,7 +892,7 @@
     <string name="sync_task_status_content_description">Aktualny status: %1$s</string>
     <string name="sync_task_toggle_failed">Nie można zapisać ustawienia ON/OFF tego zadania.</string>
     <string name="sync_tasks_heading">Synchronizacja zadań</string>
-    <string name="sync_title">Folder sync</string>
+    <string name="sync_title">Synchronizacja folderów</string>
     <string name="sync_unavailable">Synchronizacja jest niedostępna.</string>
     <string name="sync_unsupported_vault">Foldery wewnątrz odblokowanego przechowalni Cryptomator nie mogą być zapisywane do synchronizacji. Wybierz zamiast tego zwykły folder.</string>
     <string name="terminal_not_configured">Wybierz aplikację terminala w Ustawieniach najpierw</string>
@@ -966,7 +915,7 @@
     <string name="trash_safe_move_unavailable">Bezpieczne operacje kosza są niedostępne w tym magazynie. Oryginalny lub przeniesiony do kosza element został zachowany.</string>
     <string name="trash_select_all">Wybierz wszystko</string>
     <string name="trash_selected_format">%1$d wybrano</string>
-    <string name="trash_title">Trash</string>
+    <string name="trash_title">Kosz</string>
     <string name="trash_unreadable_records_format">Nie można było odczytać elementów kosza %1$d. Ich metadane zostały zachowane.</string>
     <string name="trash_working">Trwa przetwarzanie...</string>
     <string name="user_error_already_exists">Plik o tej nazwie już istnieje. Wybierz inną nazwę lub sprawdź istniejący plik przed jego zastąpieniem.</string>
@@ -1023,7 +972,7 @@
     <string name="vault_backup_select_generation_message">Wybierz kopię zapasową do przywrócenia.</string>
     <string name="vault_backup_verification_failed">Nie można zweryfikować zaszyfrowanego folderu. Może być niekompletny lub mógł zostać zmieniony podczas kopiowania.</string>
     <string name="vault_exit_all_folders">Wszystkie zaszyfrowane foldery</string>
-    <string name="vault_exit_keep">Leave unlocked</string>
+    <string name="vault_exit_keep">Pozostaw odblokowane</string>
     <string name="vault_exit_lock">Zamknij i wyjdź</string>
     <string name="vault_exit_message">Zablokować ten zaszyfrowany folder po wyjściu?</string>
     <string name="vault_exit_named">Zablokować „%1$s” po wyjściu?</string>
@@ -1100,7 +1049,7 @@
     <string name="vault_status_screen_off_locked">Zablokowany, gdy ekran się wyłączył. Odblokuj, aby kontynuować.</string>
     <string name="vault_status_storage_changed">Magazyn zmienił się, gdy ten folder był otwarty, więc został zablokowany. Odblokuj, aby kontynuować.</string>
     <string name="vault_status_writable">Zaszyfrowany folder · Zapisywalny</string>
-    <string name="vault_unlock_allow">Allow</string>
+    <string name="vault_unlock_allow">Zezwól</string>
     <string name="vault_unlock_backup_running">Trwa tworzenie kopii zapasowej. Odblokuj folder po jej zakończeniu.</string>
     <string name="vault_unlock_biometric">Biometria</string>
     <string name="vault_unlock_biometric_unavailable">Aby użyć tej metody, skonfiguruj obsługiwany odcisk palca lub inną silną biometryczną na Android 11 lub nowszej.</string>
@@ -1128,11 +1077,11 @@
     <string name="video_controls_seek_forward">Przesuń o 10 sekund do przodu</string>
     <string name="video_controls_seek_position">Pozycja odtwarzania</string>
     <string name="video_controls_speed_value">x%1$.2f</string>
-    <string name="video_controls_volume">Volume %1$d%%</string>
+    <string name="video_controls_volume">Głośność: %1$d%%</string>
     <string name="video_details_title">Szczegóły wideo</string>
     <string name="video_preview_failed">Ten film nie może być odtworzony.</string>
-    <string name="video_preview_pause">Pause</string>
-    <string name="video_preview_play">Play</string>
+    <string name="video_preview_pause">Wstrzymaj</string>
+    <string name="video_preview_play">Odtwórz</string>
     <string-array name="archive_name_encoding_options">
         <item>Wykryj automatycznie ponownie</item>
         <item>UTF-8</item>
@@ -1150,29 +1099,6 @@
         <item>7</item>
         <item>8</item>
         <item>9 — Najwyższy</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Język domyślny</item>

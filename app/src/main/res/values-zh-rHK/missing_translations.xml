@@ -603,57 +603,6 @@
     <string name="open_navigation_drawer">開啟導覽匣</string>
     <string name="open_settings">開啟設定</string>
     <string name="paste">貼上</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">管理員</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">檔名稱</string>
-    <string name="pref_key_black_night_mode">黑夜</string>
-    <string name="pref_key_bookmark_directories">關鍵字_書籤_目錄</string>
-    <string name="pref_key_create_archive_type">建立一個新的檔案</string>
-    <string name="pref_key_file_list_animation">動畫</string>
-    <string name="pref_key_file_list_default_directory">預設目錄</string>
-    <string name="pref_key_file_list_name_priority_symbols">關鍵字_檔案列表名稱_優先順序符號</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">關鍵字_檔案列表_開啟_長按_選擇時</string>
-    <string name="pref_key_file_list_persistent_drawer_open">關鍵字_檔案列表_持久的抽屜開啟</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">關鍵字_檔案列表_重新整理_面板_開關</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">關鍵字_檔案列表_選擇資料夾_圖示_點選</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片_圖片</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">2016年04月28日_大連市政府新聞網</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">關鍵字_檔案列表_選擇影片_圖示_點選</string>
-    <string name="pref_key_file_list_show_hidden_files">顯示隱藏檔案</string>
-    <string name="pref_key_file_list_sort_options">關鍵字_檔案_列表_排序選項</string>
-    <string name="pref_key_file_list_use_storage_names">使用儲存名稱</string>
-    <string name="pref_key_file_list_view_type">檔案列表</string>
-    <string name="pref_key_file_name_ellipsize">關鍵字</string>
-    <string name="pref_key_ftp_server_anonymous_login">伺服器_伺服器_伺服器</string>
-    <string name="pref_key_ftp_server_home_directory">伺服器_伺服器_伺服器</string>
-    <string name="pref_key_ftp_server_password">伺服器密碼:</string>
-    <string name="pref_key_ftp_server_port">伺服器埠</string>
-    <string name="pref_key_ftp_server_state">伺服器狀態</string>
-    <string name="pref_key_ftp_server_username">伺服器_使用者名稱</string>
-    <string name="pref_key_ftp_server_writable">伺服器_伺服器_伺服器</string>
-    <string name="pref_key_locale">地域</string>
-    <string name="pref_key_material_design_3">3_3 關於我們</string>
-    <string name="pref_key_media_viewer_include_videos">媒體_瀏覽器_包括影片</string>
-    <string name="pref_key_night_mode">夜間模式</string>
-    <string name="pref_key_open_apk_default_action">開啟應用程式的預設行動</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">關於_小説_網路</string>
-    <string name="pref_key_root_storage_visibility_overridden">關鍵字: 儲存_可見性_覆蓋</string>
-    <string name="pref_key_root_strategy">關鍵_根_策略</string>
-    <string name="pref_key_show_cryptomator_thumbnail">關鍵字: 顯示_所有</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">28_28 關於我們</string>
-    <string name="pref_key_standard_directory_settings">標準目錄</string>
-    <string name="pref_key_storages">金鑰儲存</string>
-    <string name="pref_key_terminal_component">終端元件</string>
-    <string name="pref_key_theme_color">主題</string>
-    <string name="pref_key_webdav_directory_parallelism">關鍵字: 平行性</string>
     <string name="raw_vault_continue">繼續</string>
     <string name="raw_vault_open_action">作為普通資料夾開啟</string>
     <string name="raw_vault_warning_message">此資料夾包含加密的庫資料,並且將保持加密狀態。 將這些檔案作為普通檔案進行編輯、移動或刪除可能會損壞庫。</string>
@@ -991,18 +940,18 @@
     <string name="sync_empty">尚無同步任務。</string>
     <string name="sync_error_help">檢查兩個資料夾是否可用且可寫,並且遠端儲存是否已連線。 傳輸中斷後,可能會保留以 .materialfiles-sync- 開頭的臨時檔案。</string>
     <string name="sync_eta_collecting">%1$s 剩餘時間:計算總工作量 . . .</string>
-    <string name="sync_eta_days">關於 %1$d d</string>
-    <string name="sync_eta_days_hours">關於 %1$d d %2$d h</string>
+    <string name="sync_eta_days">約 %1$d 日</string>
+    <string name="sync_eta_days_hours">約 %1$d 日 %2$d 小時</string>
     <string name="sync_eta_estimating">%1$s 時間留下:估計 . . .</string>
     <string name="sync_eta_final_check_follows">傳輸後進行最後的資料夾檢查。</string>
     <string name="sync_eta_final_phase">最後核查</string>
     <string name="sync_eta_finished">%1$s 完成</string>
     <string name="sync_eta_finishing">很快就會結束</string>
-    <string name="sync_eta_hours">%1$d 關於 h</string>
-    <string name="sync_eta_hours_minutes">關於 %1$d h %2$d 分鐘</string>
+    <string name="sync_eta_hours">約 %1$d 小時</string>
+    <string name="sync_eta_hours_minutes">約 %1$d 小時 %2$d 分鐘</string>
     <string name="sync_eta_remaining">%1$s 剩餘時間: %2$s</string>
     <string name="sync_eta_scan_phase">掃描</string>
-    <string name="sync_eta_transfer_phase">轉讓</string>
+    <string name="sync_eta_transfer_phase">傳輸</string>
     <string name="sync_eta_under_minute">約一分鐘或更短</string>
     <string name="sync_folder_not_selected">未選擇資料夾</string>
     <string name="sync_folder_unavailable">資料夾不可用</string>
@@ -1708,8 +1657,8 @@
     <string name="video_controls_volume">數量 %1$d%%</string>
     <string name="video_details_title">影片詳情</string>
     <string name="video_preview_failed">無法找到該頁面</string>
-    <string name="video_preview_pause">休息</string>
-    <string name="video_preview_play">玩</string>
+    <string name="video_preview_pause">暫停</string>
+    <string name="video_preview_play">播放</string>
     <string name="view">查看</string>
     <string-array name="archive_name_encoding_options">
         <item>再次自動檢測</item>
@@ -1743,29 +1692,6 @@
         <item>設定 UID</item>
         <item>設定 GID</item>
         <item>粘滯位</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>預設語言</item>

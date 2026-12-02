@@ -146,7 +146,7 @@
     <string name="error_details_copy">Copiar los detalles</string>
     <string name="error_details_hide">Ocultar detalles</string>
     <string name="error_details_show">Detalles</string>
-    <string name="error_details_state_collapsed">Collapsed</string>
+    <string name="error_details_state_collapsed">Contraído</string>
     <string name="error_details_state_expanded">Ampliado</string>
     <string name="error_details_unavailable">No hay detalles técnicos disponibles para este error.</string>
     <string name="file_action_archive_password_error_incorrect">Esa contraseña no desbloqueó el archivo. Inténtelo de nuevo.</string>
@@ -177,57 +177,6 @@
     <string name="media_open_with_title">Abrir con otra aplicación</string>
     <string name="media_open_with_unavailable">Ninguna aplicación puede abrir este archivo</string>
     <string name="navigation_recent_files">Archivos recientes</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">admin</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">key_archive_file_name_encoding</string>
-    <string name="pref_key_black_night_mode">key_black_night_mode</string>
-    <string name="pref_key_bookmark_directories">key_bookmark_directories</string>
-    <string name="pref_key_create_archive_type">key_create_archive_type</string>
-    <string name="pref_key_file_list_animation">key_file_list_animation</string>
-    <string name="pref_key_file_list_default_directory">key_file_list_default_directory</string>
-    <string name="pref_key_file_list_name_priority_symbols">key_file_list_name_priority_symbols</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting</string>
-    <string name="pref_key_file_list_persistent_drawer_open">key_file_list_persistent_drawer_open</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">key_file_list_refresh_on_pane_switch</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">key_file_list_select_folders_on_icon_tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
-    <string name="pref_key_file_list_show_hidden_files">Lista de archivos ocultos</string>
-    <string name="pref_key_file_list_sort_options">key_file_list_sort_options</string>
-    <string name="pref_key_file_list_use_storage_names">key_file_list_use_storage_names</string>
-    <string name="pref_key_file_list_view_type">key_file_list_view_type</string>
-    <string name="pref_key_file_name_ellipsize">key_file_name_ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">key_ftp_server_anonymous_login</string>
-    <string name="pref_key_ftp_server_home_directory">key_ftp_server_home_directory</string>
-    <string name="pref_key_ftp_server_password">Contraseña del servidor ftp</string>
-    <string name="pref_key_ftp_server_port">key_ftp_server_port</string>
-    <string name="pref_key_ftp_server_state">key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">key_ftp_server_username</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">key_locale</string>
-    <string name="pref_key_material_design_3">Diseño de materiales_3</string>
-    <string name="pref_key_media_viewer_include_videos">Media Viewer - Visor de medios</string>
-    <string name="pref_key_night_mode">key_night_mode</string>
-    <string name="pref_key_open_apk_default_action">key_open_apk_default_action</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">Nombre de archivo: key_root_storage_visibility_overridden</string>
-    <string name="pref_key_root_strategy">key_root_strategy</string>
-    <string name="pref_key_show_cryptomator_thumbnail">Key_show_cryptomator_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
-    <string name="pref_key_standard_directory_settings">key_standard_directories</string>
-    <string name="pref_key_storages">key_storages</string>
-    <string name="pref_key_terminal_component">Componente de terminal</string>
-    <string name="pref_key_theme_color">Color del tema</string>
-    <string name="pref_key_webdav_directory_parallelism">key_webdav_directory_parallelism</string>
     <string name="raw_vault_continue">Continuar</string>
     <string name="raw_vault_open_action">Abrir como carpeta ordinaria</string>
     <string name="raw_vault_warning_message">Esta carpeta contiene datos cifrados del almacén y permanecerá cifrada.Editar, mover o eliminar estos archivos como archivos ordinarios puede dañar el almacén.</string>
@@ -340,7 +289,7 @@
     <string name="storage_analysis_progress_files">Analizando archivos: archivos %1$d, carpetas %2$d</string>
     <string name="storage_analysis_running">Escaneando %1$s…</string>
     <string name="storage_analysis_showing_limit">Mostrando las entradas %1$d más grandes.</string>
-    <string name="storage_analysis_start">Analyze</string>
+    <string name="storage_analysis_start">Analizar</string>
     <string name="storage_analysis_tab_apps">Las aplicaciones más grandes</string>
     <string name="storage_analysis_tab_duplicates">Duplicados</string>
     <string name="storage_analysis_tab_files">Los archivos más grandes</string>
@@ -415,14 +364,14 @@
     <string name="sync_empty">No hay tareas de sincronización todavía.</string>
     <string name="sync_error_help">Compruebe que ambas carpetas estén disponibles y se pueda escribir en ellas, y que el almacenamiento remoto esté conectado.Los archivos temporales que comienzan con .materialfiles-sync- pueden permanecer después de una transferencia interrumpida.</string>
     <string name="sync_eta_collecting">%1$s tiempo restante: calculando el trabajo total…</string>
-    <string name="sync_eta_days">about %1$d d</string>
-    <string name="sync_eta_days_hours">about %1$d d %2$d h</string>
+    <string name="sync_eta_days">aprox. %1$d d</string>
+    <string name="sync_eta_days_hours">aprox. %1$d d %2$d h</string>
     <string name="sync_eta_estimating">%1$s tiempo restante: estimando…</string>
     <string name="sync_eta_final_check_follows">Una comprobación final de la carpeta sigue a la transferencia.</string>
     <string name="sync_eta_final_phase">Verificación final</string>
     <string name="sync_eta_finished">%1$s completado</string>
     <string name="sync_eta_finishing">Terminando en breve</string>
-    <string name="sync_eta_hours">about %1$d h</string>
+    <string name="sync_eta_hours">aprox. %1$d h</string>
     <string name="sync_eta_hours_minutes">aproximadamente %1$d h %2$d min</string>
     <string name="sync_eta_remaining">%1$s tiempo restante: %2$s</string>
     <string name="sync_eta_scan_phase">Escaneo</string>
@@ -555,7 +504,7 @@
     <string name="sync_logs_copy_run">Copiar esta carrera</string>
     <string name="sync_logs_copy_truncated">El registro era largo, por lo que solo se copió la parte más reciente.</string>
     <string name="sync_logs_empty">No hay entradas de registro.</string>
-    <string name="sync_logs_events_collapsed">Collapsed</string>
+    <string name="sync_logs_events_collapsed">Contraído</string>
     <string name="sync_logs_events_expanded">Ampliado</string>
     <string name="sync_logs_hide_events">Ocultar eventos de rutina</string>
     <string name="sync_logs_no_additional_issues">No se registran entradas de error o advertencia adicionales. Mostrar todos los eventos para ver el progreso.</string>
@@ -617,7 +566,7 @@
     <string name="sync_preview_no_changes">No se prevén cambios.</string>
     <string name="sync_preview_title">Cambios a sincronizar</string>
     <string name="sync_preview_update">Actualización sobre %1$s · %2$s</string>
-    <string name="sync_progress_bytes">%1$s of %2$s</string>
+    <string name="sync_progress_bytes">%1$s de %2$s</string>
     <string name="sync_progress_channel">Progreso de sincronización de carpetas</string>
     <string name="sync_progress_counts">%1$d de %2$d elementos</string>
     <string name="sync_progress_operations_percent">Sincronizando… %1$d%% · %2$d de las operaciones %3$d completadas</string>
@@ -763,7 +712,7 @@
     <string name="sync_recovery_unknown_path">Ruta desconocida</string>
     <string name="sync_recovery_unknown_side">Lado desconocido</string>
     <string name="sync_recovery_version">%1$s · %2$s</string>
-    <string name="sync_recovery_version_directory">Folder · SHA-256 %1$s</string>
+    <string name="sync_recovery_version_directory">Carpeta · SHA-256 %1$s</string>
     <string name="sync_recovery_version_file">%1$d bytes · SHA-256 %2$s</string>
     <string name="sync_recovery_version_missing">Desaparecidos</string>
     <string name="sync_recovery_version_unavailable">No registrado</string>
@@ -780,7 +729,7 @@
     <string name="sync_resolution_content_differs">Los contenidos difieren</string>
     <string name="sync_resolution_copy_operation">%1$s → %2$s · %3$s</string>
     <string name="sync_resolution_create_operation">Crear carpeta en %1$s · %2$s</string>
-    <string name="sync_resolution_current_sha256">Current SHA-256:\n%1$s</string>
+    <string name="sync_resolution_current_sha256">SHA-256 actual:\n%1$s</string>
     <string name="sync_resolution_delete_operation">Eliminar de %1$s · %2$s</string>
     <string name="sync_resolution_delete_result">Eliminar de %1$s</string>
     <string name="sync_resolution_deleted">Eliminado desde la última sincronización</string>
@@ -840,7 +789,7 @@
     <string name="sync_resolution_use_right">Manténgase a la derecha</string>
     <string name="sync_resolution_view_content">Ver contenido de</string>
     <string name="sync_resolution_working">Preparando los cambios…</string>
-    <string name="sync_resume">Resume</string>
+    <string name="sync_resume">Reanudar</string>
     <string name="sync_retry_after_conflicts">Vuelve a intentar la sincronización</string>
     <string name="sync_review_conflicts">Revisar los conflictos</string>
     <string name="sync_review_deletions">Revisar las eliminaciones</string>
@@ -869,7 +818,7 @@
     <string name="sync_schedule_on">La sincronización programada está activada</string>
     <string name="sync_select_both_folders">Elija ambas carpetas antes de guardar.</string>
     <string name="sync_settings_summary">Sincronización de carpetas unidireccional o bidireccional con programación en segundo plano y revisión de eliminaciones</string>
-    <string name="sync_show_logs">Logs</string>
+    <string name="sync_show_logs">Registros</string>
     <string name="sync_side_left">Carpeta de la izquierda</string>
     <string name="sync_side_right">Carpeta de la derecha</string>
     <string name="sync_stale_conflicts">La lista de conflictos cambió. Revise la lista actual antes de volver a intentarlo.</string>
@@ -897,7 +846,7 @@
     <string name="sync_summary_running">Sincronización en progreso</string>
     <string name="sync_summary_success">Última sincronización completada</string>
     <string name="sync_task_added">Tarea de sincronización guardada</string>
-    <string name="sync_task_advanced_collapsed">Collapsed</string>
+    <string name="sync_task_advanced_collapsed">Contraído</string>
     <string name="sync_task_advanced_expanded">Ampliado</string>
     <string name="sync_task_advanced_hide">Ocultar configuración avanzada</string>
     <string name="sync_task_advanced_show">Mostrar configuración avanzada</string>
@@ -1123,8 +1072,8 @@
     <string name="video_controls_volume">Volumen %1$d%%</string>
     <string name="video_details_title">Detalles del vídeo</string>
     <string name="video_preview_failed">Este vídeo no se pudo reproducir.</string>
-    <string name="video_preview_pause">Pausa</string>
-    <string name="video_preview_play">Jugar</string>
+    <string name="video_preview_pause">Pausar</string>
+    <string name="video_preview_play">Reproducir</string>
     <string-array name="archive_name_encoding_options">
         <item>Detectar automáticamente de nuevo</item>
         <item>UTF-8</item>
@@ -1142,29 +1091,6 @@
         <item>7</item>
         <item>8</item>
         <item>9 — El más alto</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Idioma por defecto</item>

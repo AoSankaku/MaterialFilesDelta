@@ -14,8 +14,8 @@
         <item quantity="other">Chọn tập tin</item>
     </plurals>
     <plurals name="sync_eta_minutes">
-        <item quantity="one">about %1$d minute</item>
-        <item quantity="other">about %1$d minutes</item>
+        <item quantity="one">khoảng %1$d phút</item>
+        <item quantity="other">khoảng %1$d phút</item>
     </plurals>
     <plurals name="sync_interval_hours">
         <item quantity="one">%1$d giờ</item>
@@ -195,7 +195,7 @@
     <string name="file_properties_permission_owner">Người sở hữu</string>
     <string name="file_properties_permission_principal_format">%1$s (%2$d)</string>
     <string name="file_properties_permission_recursive">Ứng dụng cho tập tin được gắn liền</string>
-    <string name="file_properties_permission_selinux_context">SELinux Context</string>
+    <string name="file_properties_permission_selinux_context">Ngữ cảnh SELinux</string>
     <string name="file_properties_permission_set_group_title">Thay đổi nhóm</string>
     <string name="file_properties_permission_set_mode_others">Khác</string>
     <string name="file_properties_permission_set_mode_special">Đặc biệt</string>
@@ -224,57 +224,6 @@
     <string name="media_open_with_title">Mở với ứng dụng khác</string>
     <string name="media_open_with_unavailable">Không ứng dụng nào có thể mở tập tin này</string>
     <string name="navigation_recent_files">Tập tin gần đây</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">quản trị</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">mã hóa_tên_tập_tập_thư</string>
-    <string name="pref_key_black_night_mode">Để</string>
-    <string name="pref_key_bookmark_directories">key_ bookmark_ directories</string>
-    <string name="pref_key_create_archive_type">key_create_archive_type</string>
-    <string name="pref_key_file_list_animation">key_file_list_animation</string>
-    <string name="pref_key_file_list_default_directory">Thư mục mặc định</string>
-    <string name="pref_key_file_list_name_priority_symbols">key_ file_ list_ name_ priority_ symbols</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_choosing</string>
-    <string name="pref_key_file_list_persistent_drawer_open">key_file_list_persistent_drawer_open</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">key_ file_ list_ refresh_ on_ pane_ switch</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">key_ file_ list_ select_ folders_ on_ icon_ tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
-    <string name="pref_key_file_list_show_hidden_files">key_ file_ list_ show_ hidden_ files</string>
-    <string name="pref_key_file_list_sort_options">key_ file_ list_ sort_ options</string>
-    <string name="pref_key_file_list_use_storage_names">key_ file_ list_ use_ storage_ names</string>
-    <string name="pref_key_file_list_view_type">Key_ file_ list_ view_ type</string>
-    <string name="pref_key_file_name_ellipsize">key_ file_ name_ ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">key_ ftp_ server_ anonymous_ login</string>
-    <string name="pref_key_ftp_server_home_directory">key_ ftp_ server_ home_ directory</string>
-    <string name="pref_key_ftp_server_password">key_ ftp_ server_ password</string>
-    <string name="pref_key_ftp_server_port">key_ ftp_ server_ port</string>
-    <string name="pref_key_ftp_server_state">key_ ftp_ server_ state</string>
-    <string name="pref_key_ftp_server_username">key_ ftp_ server_ username</string>
-    <string name="pref_key_ftp_server_writable">key_ ftp_ server_ writable</string>
-    <string name="pref_key_locale">key_locale</string>
-    <string name="pref_key_material_design_3">key_material_design_3</string>
-    <string name="pref_key_media_viewer_include_videos">media_ viewer_ include_ videos</string>
-    <string name="pref_key_night_mode">Đêm</string>
-    <string name="pref_key_open_apk_default_action">key_open_apk_default_action</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_ read_ remote_ files_ for_ thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">key_root_storage_visibility_overridden</string>
-    <string name="pref_key_root_strategy">key_ root_ strategy</string>
-    <string name="pref_key_show_cryptomator_thumbnail">key_show_cryptomator_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
-    <string name="pref_key_standard_directory_settings">key_ standard_ directories</string>
-    <string name="pref_key_storages">key_storages</string>
-    <string name="pref_key_terminal_component">key_ terminal_ component</string>
-    <string name="pref_key_theme_color">key_theme_color</string>
-    <string name="pref_key_webdav_directory_parallelism">key_ webdav_ directory_ parallelism</string>
     <string name="raw_vault_continue">Tiếp tục</string>
     <string name="raw_vault_open_action">Mở như thư mục thông thường</string>
     <string name="raw_vault_warning_message">Thư mục này chứa dữ liệu kho mã hóa và sẽ vẫn được mã hóa. Sửa đổi, di chuyển hoặc xoá các tập tin này như những tập tin bình thường có thể làm hỏng kho.</string>
@@ -493,18 +442,18 @@
     <string name="sync_empty">Vẫn chưa có công việc đồng bộ.</string>
     <string name="sync_error_help">Kiểm tra xem cả hai thư mục có sẵn và có thể ghi, và liệu bộ nhớ từ xa đã được kết nối. Các tập tin tạm thời bắt đầu với . materialfiles- sync- có thể còn lại sau khi chuyển tiếp bị ngắt quãng.</string>
     <string name="sync_eta_collecting">%1$s thời gian còn lại: tính toán tổng công việc…</string>
-    <string name="sync_eta_days">about %1$d d</string>
-    <string name="sync_eta_days_hours">about %1$d d %2$d h</string>
+    <string name="sync_eta_days">khoảng %1$d ngày</string>
+    <string name="sync_eta_days_hours">khoảng %1$d ngày %2$d giờ</string>
     <string name="sync_eta_estimating">%1$s thời gian còn lại: ước tính...</string>
     <string name="sync_eta_final_check_follows">Một kiểm tra thư mục cuối cùng theo sau việc chuyển đổi.</string>
     <string name="sync_eta_final_phase">Kiểm tra cuối cùng</string>
     <string name="sync_eta_finished">%1$s hoàn tất</string>
     <string name="sync_eta_finishing">kết thúc sớm thôi</string>
-    <string name="sync_eta_hours">about %1$d h</string>
-    <string name="sync_eta_hours_minutes">about %1$d h %2$d min</string>
+    <string name="sync_eta_hours">khoảng %1$d giờ</string>
+    <string name="sync_eta_hours_minutes">khoảng %1$d giờ %2$d phút</string>
     <string name="sync_eta_remaining">%1$s thời gian còn lại: %2$s</string>
-    <string name="sync_eta_scan_phase">Sử dụng</string>
-    <string name="sync_eta_transfer_phase">Chuyển</string>
+    <string name="sync_eta_scan_phase">Quét</string>
+    <string name="sync_eta_transfer_phase">Truyền dữ liệu</string>
     <string name="sync_eta_under_minute">khoảng 1 phút hoặc ít hơn</string>
     <string name="sync_folder_not_selected">Không chọn thư mục</string>
     <string name="sync_folder_unavailable">Thư mục không có</string>
@@ -551,7 +500,7 @@
     <string name="sync_log_failure_path">Đường dẫn thất bại: %1$s</string>
     <string name="sync_log_failure_side_unknown">Không biết bên bị lỗi</string>
     <string name="sync_log_failure_title">Chi tiết lỗi</string>
-    <string name="sync_log_final">%1$d of %2$d operations · %3$s of %4$s · %5$d ms · %6$s</string>
+    <string name="sync_log_final">%1$d/%2$d thao tác · %3$s/%4$s · %5$d ms · %6$s</string>
     <string name="sync_log_manual">Chạy thủ công</string>
     <string name="sync_log_mobile_data_blocked">Đồng bộ hai chiều bị chặn trên dữ liệu di động</string>
     <string name="sync_log_new_item">mới</string>
@@ -685,7 +634,7 @@
     <string name="sync_plan_changed_help">Nội dung thư mục đã thay đổi trong khi đồng bộ đang chạy, vì vậy nó tạm dừng trước khi tiếp tục. Xem lại cả thư mục và bất kỳ thay đổi nào, giải quyết chúng bằng tay, rồi thử lại. Nếu tập tin sẽ bị xoá, xem lại danh sách xóa mới trước khi xác nhận.</string>
     <string name="sync_preview_changes">Xem trước các thay đổi</string>
     <string name="sync_preview_conflict">Xung đột · %1$s</string>
-    <string name="sync_preview_counts">%1$d new files · %2$d updated files · %3$d folders to create · %4$d items to delete · %5$d conflicts</string>
+    <string name="sync_preview_counts">%1$d tệp mới · %2$d tệp cập nhật · %3$d thư mục cần tạo · %4$d mục cần xóa · %5$d xung đột</string>
     <string name="sync_preview_delete">Xoá trên %1$s · %2$s</string>
     <string name="sync_preview_directory">Tạo thư mục trên %1$s · %2$s</string>
     <string name="sync_preview_failed">Không thể xem trước các thay đổi. Kiểm tra quyền truy cập thư mục và thử lại.</string>
@@ -834,7 +783,7 @@
     <string name="sync_recovery_task">Công việc: %1$s</string>
     <string name="sync_recovery_task_remove_blocked">Ngừng đồng bộ và giải quyết tập tin phục hồi trước khi gỡ bỏ công việc đồng bộ này.</string>
     <string name="sync_recovery_text_binary">Tập tin này là nhị phân hoặc không hợp lệ UTF-8. Không có xem thử văn bản.</string>
-    <string name="sync_recovery_text_title">%1$s · mapped name: %2$s\nArtifact: %3$s</string>
+    <string name="sync_recovery_text_title">%1$s · Tên đã ánh xạ: %2$s\nMục khôi phục: %3$s</string>
     <string name="sync_recovery_text_truncated">Hiện 64 KiB đầu tiên. Xem trước này chỉ đọc.</string>
     <string name="sync_recovery_title">Phục hồi tập tin đồng bộ</string>
     <string name="sync_recovery_unknown_error">Nguyên nhân không được cung cấp.</string>
@@ -907,7 +856,7 @@
     <string name="sync_resolution_right_only">Chỉ có mặt phải</string>
     <string name="sync_resolution_same_size_differs">Nội dung khác nhau dù kích thước giống nhau</string>
     <string name="sync_resolution_selected">Xung đột %1$d của %2$d đã được chọn</string>
-    <string name="sync_resolution_sha256">SHA-256 at comparison:\n%1$s</string>
+    <string name="sync_resolution_sha256">SHA-256 tại thời điểm so sánh:\n%1$s</string>
     <string name="sync_resolution_show_children">Hiện sự khác biệt thư mục (%1$d)</string>
     <string name="sync_resolution_subtree_result">Làm %2$s khớp với %1$s, bao gồm nội dung thư mục này</string>
     <string name="sync_resolution_type_changed">Kiểu thay đổi từ lần đồng bộ hóa cuối</string>
@@ -1004,7 +953,7 @@
     <string name="sync_task_remove_message">Chỉ nhiệm vụ này và lịch sử đồng bộ hóa của nó sẽ bị gỡ bỏ. Tập tin trong cả hai thư mục sẽ không thay đổi.</string>
     <string name="sync_task_remove_title">Xoá công việc đồng bộ?</string>
     <string name="sync_task_result_and_schedule">%1$s. Lịch trình: %2$s</string>
-    <string name="sync_task_result_schedule_progress">%1$s. Schedule: %2$s. %3$s</string>
+    <string name="sync_task_result_schedule_progress">%1$s. Lịch: %2$s. %3$s</string>
     <string name="sync_task_save_failed">Không thể lưu công việc đồng bộ này. Kiểm tra quyền truy cập thư mục và thử lại.</string>
     <string name="sync_task_schedule_content_description">Đồng bộ theo kế hoạch cho %1$s</string>
     <string name="sync_task_schedule_heading">Lịch trình và trạng thái</string>
@@ -1201,8 +1150,8 @@
     <string name="video_controls_volume">Âm lượng %1$d%%</string>
     <string name="video_details_title">Chi tiết video</string>
     <string name="video_preview_failed">Không thể chơi đoạn phim này.</string>
-    <string name="video_preview_pause">Dừng lại</string>
-    <string name="video_preview_play">Bắt đầu</string>
+    <string name="video_preview_pause">Tạm dừng</string>
+    <string name="video_preview_play">Phát</string>
     <string-array name="archive_name_encoding_options">
         <item>Tự động phát hiện lại</item>
         <item>UTF-8</item>
@@ -1235,29 +1184,6 @@
         <item>Đặt UID</item>
         <item>Đặt GID</item>
         <item>Điểm dính</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Ngôn ngữ mặc định</item>

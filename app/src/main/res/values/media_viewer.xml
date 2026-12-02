@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="pref_key_media_viewer_include_videos">media_viewer_include_videos</string>
+    <string name="pref_key_media_viewer_include_videos" translatable="false">media_viewer_include_videos</string>
     <bool name="pref_default_value_media_viewer_include_videos">false</bool>
     <string name="pref_key_video_auto_landscape" translatable="false">video_auto_landscape</string>
     <bool name="pref_default_value_video_auto_landscape">false</bool>

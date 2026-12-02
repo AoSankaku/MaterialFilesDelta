@@ -185,57 +185,6 @@
     <string name="media_open_with_title">Открыть в другом приложении</string>
     <string name="media_open_with_unavailable">Никакое приложение не может открыть этот файл</string>
     <string name="navigation_recent_files">Последние файлы</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">администратор</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">ключ_архив_имя_файла_кодирование</string>
-    <string name="pref_key_black_night_mode">key_black_night_mode</string>
-    <string name="pref_key_bookmark_directories">key_bookmark_directories</string>
-    <string name="pref_key_create_archive_type">key_create_archive_type</string>
-    <string name="pref_key_file_list_animation">ключ_файл_список_анимация</string>
-    <string name="pref_key_file_list_default_directory">key_file_list_default_directory</string>
-    <string name="pref_key_file_list_name_priority_symbols">ключ_файл_список_имя_приоритет_символы</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting (открытие списка файлов при длинном щелчке во время выбора)</string>
-    <string name="pref_key_file_list_persistent_drawer_open">key_file_list_persistent_drawer_open</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">key_file_list_refresh_on_pane_switch</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">key_file_list_select_folders_on_icon_tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_другие_файлы_на_иконке_нажатия</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
-    <string name="pref_key_file_list_show_hidden_files">key_file_list_show_hidden_files Скрыть список файлов</string>
-    <string name="pref_key_file_list_sort_options">key_file_list_sort_options</string>
-    <string name="pref_key_file_list_use_storage_names">key_file_list_use_storage_names (ключ_список_файлов_использование_имен_хранилищ)</string>
-    <string name="pref_key_file_list_view_type">key_file_list_view_type</string>
-    <string name="pref_key_file_name_ellipsize">ключ_имя_файла_размер_элипса</string>
-    <string name="pref_key_ftp_server_anonymous_login">key_ftp_server_anonymous_login</string>
-    <string name="pref_key_ftp_server_home_directory">key_ftp_сервер_домашний_каталог</string>
-    <string name="pref_key_ftp_server_password">key_ftp_server_password</string>
-    <string name="pref_key_ftp_server_port">key_ftp_сервер_порт</string>
-    <string name="pref_key_ftp_server_state">key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">key_ftp_сервер_имя_пользователя</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">ключ_локал</string>
-    <string name="pref_key_material_design_3">key_материал_дизайн_3</string>
-    <string name="pref_key_media_viewer_include_videos">media_viewer_включить_видео</string>
-    <string name="pref_key_night_mode">key_night_mode</string>
-    <string name="pref_key_open_apk_default_action">key_open_apk_default_action</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">key_root_storage_visibility_overridden</string>
-    <string name="pref_key_root_strategy">key_root_strategy (ключ_корневая_стратегия)</string>
-    <string name="pref_key_show_cryptomator_thumbnail">key_show_криптоматор_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
-    <string name="pref_key_standard_directory_settings">key_standard_directories</string>
-    <string name="pref_key_storages">хранилища_ключей</string>
-    <string name="pref_key_terminal_component">key_terminal_component</string>
-    <string name="pref_key_theme_color">цвет</string>
-    <string name="pref_key_webdav_directory_parallelism">key_webdav_directory_параллелизм</string>
     <string name="raw_vault_continue">Продолжение</string>
     <string name="raw_vault_open_action">Открыть как обычную папку</string>
     <string name="raw_vault_warning_message">Эта папка содержит зашифрованные данные хранилища и останется зашифрованной. Изменение, перемещение или удаление этих файлов как обычных файлов может повредить хранилище.</string>
@@ -423,14 +372,14 @@
     <string name="sync_empty">Задачи синхронизации пока отсутствуют.</string>
     <string name="sync_error_help">Проверьте, что обе папки доступны и могут быть записаны, а также что удаленное хранилище подключено. Временные файлы, начинающиеся с .materialfiles-sync-, могут остаться после прерванной передачи.</string>
     <string name="sync_eta_collecting">%1$s время, оставшееся: расчет общей работы…</string>
-    <string name="sync_eta_days">около %1$d d</string>
-    <string name="sync_eta_days_hours">около %1$d d %2$d h</string>
+    <string name="sync_eta_days">около %1$d дн.</string>
+    <string name="sync_eta_days_hours">около %1$d дн. %2$d ч</string>
     <string name="sync_eta_estimating">%1$s время осталось: оценка…</string>
     <string name="sync_eta_final_check_follows">После передачи производится последняя проверка папок.</string>
     <string name="sync_eta_final_phase">Окончательная проверка</string>
     <string name="sync_eta_finished">%1$s завершено</string>
     <string name="sync_eta_finishing">заканчивая вскоре</string>
-    <string name="sync_eta_hours">около %1$d h</string>
+    <string name="sync_eta_hours">около %1$d ч</string>
     <string name="sync_eta_hours_minutes">около %1$d ч %2$d мин</string>
     <string name="sync_eta_remaining">%1$s время осталось: %2$s</string>
     <string name="sync_eta_scan_phase">Сканирование</string>
@@ -1132,7 +1081,7 @@
     <string name="video_details_title">Видео детали</string>
     <string name="video_preview_failed">Это видео не может быть воспроизведено.</string>
     <string name="video_preview_pause">Пауза</string>
-    <string name="video_preview_play">Играть</string>
+    <string name="video_preview_play">Воспроизвести</string>
     <string-array name="archive_name_encoding_options">
         <item>Автоматически обнаружить снова</item>
         <item>UTF-8</item>
@@ -1150,29 +1099,6 @@
         <item>7</item>
         <item>8</item>
         <item>9 - самый высокий</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Язык по умолчанию</item>

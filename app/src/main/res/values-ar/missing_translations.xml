@@ -193,57 +193,6 @@
     <string name="media_open_with_title">افتح ببرنامج آخر</string>
     <string name="media_open_with_unavailable">لا يمكن لأي تطبيق فتح هذا الملف</string>
     <string name="navigation_recent_files">الملفات الحديثة</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">مدير</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">ترميز اسم الملف</string>
-    <string name="pref_key_black_night_mode">1 - المادة 2</string>
-    <string name="pref_key_bookmark_directories">1 - الإدارة</string>
-    <string name="pref_key_create_archive_type">1 - المادة 2</string>
-    <string name="pref_key_file_list_animation">قائمة الملفات</string>
-    <string name="pref_key_file_list_default_directory">قائمة الملفات</string>
-    <string name="pref_key_file_list_name_priority_symbols">قائمة الملفات</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">قائمة_الملفات_الرئيسية_المفتوحة_ب_نقرة_طويلة_في_حال_الاختيار</string>
-    <string name="pref_key_file_list_persistent_drawer_open">قائمة الملفات</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">قائمة الملفات</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">قائمة الملفات</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">قائمة الملفات</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">قائمة الملفات</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">قائمة الملفات</string>
-    <string name="pref_key_file_list_show_hidden_files">قائمة الملفات الرئيسية</string>
-    <string name="pref_key_file_list_sort_options">قائمة خيارات الترتيب</string>
-    <string name="pref_key_file_list_use_storage_names">قائمة الملفات الرئيسية</string>
-    <string name="pref_key_file_list_view_type">قائمة الملفات</string>
-    <string name="pref_key_file_name_ellipsize">الحجم</string>
-    <string name="pref_key_ftp_server_anonymous_login">تسجيل الدخول المجهول</string>
-    <string name="pref_key_ftp_server_home_directory">الدليل المنزلي لـ key_ftp_server</string>
-    <string name="pref_key_ftp_server_password">كلمة المرور</string>
-    <string name="pref_key_ftp_server_port">1 - البرنامج الفرعي 2</string>
-    <string name="pref_key_ftp_server_state">حالة الخادم</string>
-    <string name="pref_key_ftp_server_username">اسم المستخدم</string>
-    <string name="pref_key_ftp_server_writable">خدمة الـ FTP</string>
-    <string name="pref_key_locale">الرمز المحلي</string>
-    <string name="pref_key_material_design_3">التصميم المادي الرئيسي 3</string>
-    <string name="pref_key_media_viewer_include_videos">برامج العرض</string>
-    <string name="pref_key_night_mode">1 - الإجراءات</string>
-    <string name="pref_key_open_apk_default_action">تشغيل</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">1-2-3-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1-1</string>
-    <string name="pref_key_root_storage_visibility_overridden">1 - المادة 2</string>
-    <string name="pref_key_root_strategy">استراتيجية</string>
-    <string name="pref_key_show_cryptomator_thumbnail">1 - التعاون الدولي</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">28 - التعاون الدولي</string>
-    <string name="pref_key_standard_directory_settings">قائمة الوثائق</string>
-    <string name="pref_key_storages">مخزونات المفاتيح</string>
-    <string name="pref_key_terminal_component">الطرفية</string>
-    <string name="pref_key_theme_color">اللون</string>
-    <string name="pref_key_webdav_directory_parallelism">1 - التعاون الدولي</string>
     <string name="raw_vault_continue">مستمر</string>
     <string name="raw_vault_open_action">افتح كمُجلد عادي</string>
     <string name="raw_vault_warning_message">يحتوي هذا المجلد على بيانات الخزانة المشفرة وسيظل مشفراً. قد يؤدي تحرير أو نقل أو حذف هذه الملفات كملفات عادية إلى إتلاف الخزانة.</string>
@@ -431,14 +380,14 @@
     <string name="sync_empty">لا توجد مهام تزامن بعد.</string>
     <string name="sync_error_help">تحقق من أن المجلدين متاحان وقابلان للكتابة، وأن التخزين عن بعد متصل. قد تبقى الملفات المؤقتة التي تبدأ بـ .materialfiles-sync- بعد توقف عملية النقل.</string>
     <string name="sync_eta_collecting">%1$s الوقت المتبقي: حساب العمل الكلي...</string>
-    <string name="sync_eta_days">حوالي %1$d d</string>
-    <string name="sync_eta_days_hours">حوالي %1$d d %2$d h</string>
+    <string name="sync_eta_days">حوالي %1$d يوم</string>
+    <string name="sync_eta_days_hours">حوالي %1$d يوم و%2$d ساعة</string>
     <string name="sync_eta_estimating">%1$s الوقت المتبقي: تقدير...</string>
     <string name="sync_eta_final_check_follows">ويجري فحص نهائي للملفات بعد عملية النقل.</string>
     <string name="sync_eta_final_phase">التحقق النهائي</string>
     <string name="sync_eta_finished">%1$s اكتمل</string>
     <string name="sync_eta_finishing">ستنتهي قريبا</string>
-    <string name="sync_eta_hours">حوالي %1$d h</string>
+    <string name="sync_eta_hours">حوالي %1$d ساعة</string>
     <string name="sync_eta_hours_minutes">حوالي %1$d ساعة %2$d دقيقة</string>
     <string name="sync_eta_remaining">%1$s الوقت المتبقي: %2$s</string>
     <string name="sync_eta_scan_phase">مسح</string>
@@ -898,7 +847,7 @@
     <string name="sync_status_filename_collision">تصادم أسماء الملفات</string>
     <string name="sync_status_idle">جاهز</string>
     <string name="sync_status_mobile_data">انتظار اتصال غير متنقل</string>
-    <string name="sync_status_paused">معلقة</string>
+    <string name="sync_status_paused">متوقف مؤقتًا</string>
     <string name="sync_status_plan_changed">التغييرات في الملفات بحاجة إلى استعراض</string>
     <string name="sync_status_previous_result_unavailable">النتيجة السابقة غير متاحة</string>
     <string name="sync_status_recovery_required">الحاجة إلى التعافي</string>
@@ -1139,8 +1088,8 @@
     <string name="video_controls_volume">الحجم %1$d%%</string>
     <string name="video_details_title">تفاصيل الفيديو</string>
     <string name="video_preview_failed">لم يتسن عرض هذا الفيديو.</string>
-    <string name="video_preview_pause">توقف</string>
-    <string name="video_preview_play">لعب</string>
+    <string name="video_preview_pause">إيقاف مؤقت</string>
+    <string name="video_preview_play">تشغيل</string>
     <string-array name="archive_name_encoding_options">
         <item>اكتشاف تلقائياً مرة أخرى</item>
         <item>UTF-8</item>
@@ -1158,29 +1107,6 @@
         <item>7</item>
         <item>8</item>
         <item>9 - أعلى</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>اللغة الافتراضية</item>

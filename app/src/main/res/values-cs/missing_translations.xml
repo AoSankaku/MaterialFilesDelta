@@ -52,7 +52,7 @@
     <string name="archive_name_encoding_repaired_label">Název při opravě</string>
     <string name="archive_name_encoding_settings_title">Zobrazení názvu souboru</string>
     <string name="archive_name_encoding_title">Opravit ZIP názvy souborů?</string>
-    <string name="archive_name_encoding_undo">Undo</string>
+    <string name="archive_name_encoding_undo">Zpět</string>
     <string name="archive_name_encoding_undo_unavailable">Teď to nemůžete vrátit zpět. Vyberte znovu ze zobrazení názvu souboru.</string>
     <string name="archive_name_encoding_waiting">Potvrzení názvu souboru</string>
     <string name="audio_preview_failed">Tento zvukový soubor nelze přehrát.</string>
@@ -72,7 +72,7 @@
     <string name="batch_rename_error_invalid_regex">Regulární výraz je neplatný.</string>
     <string name="batch_rename_error_invalid_replacement">Nahrazující výraz je neplatný.</string>
     <string name="batch_rename_error_name_exists">Soubor s tímto názvem již existuje.</string>
-    <string name="batch_rename_insert_counter">Counter</string>
+    <string name="batch_rename_insert_counter">Počítadlo</string>
     <string name="batch_rename_insert_date">Datum</string>
     <string name="batch_rename_insert_name">Název</string>
     <string name="batch_rename_insert_time">Čas</string>
@@ -92,13 +92,13 @@
     <string name="batch_rename_search">Hledat</string>
     <string name="batch_rename_syntax_help">Vložte pomocí tlačítek. Napište [[n]] pro použití [n] doslovně.Data a časy používají čas vytvoření nebo poslední změny každého souboru.</string>
     <string name="batch_rename_template">Šablona:Název</string>
-    <string name="batch_rename_title">Batch rename</string>
+    <string name="batch_rename_title">Hromadné přejmenování</string>
     <string name="cryptomator_access_unavailable">Zabezpečený přístup k úschovně není v tomto umístění k dispozici.</string>
     <string name="cryptomator_auto_lock_immediately">Okamžitě</string>
     <string name="cryptomator_auto_lock_save_failed">Nelze uložit nastavení automatického zamykání.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d sekund</string>
     <string name="cryptomator_auto_lock_summary">%1$s po ukončení aplikace. Zamykání čeká na dokončení operací se soubory.Změny se projeví při příštím odemknutí úschovny.Changes will apply when the vault is next unlocked.</string>
-    <string name="cryptomator_auto_lock_title">Vault auto-lock</string>
+    <string name="cryptomator_auto_lock_title">Automatické zamykání trezoru</string>
     <string name="cryptomator_backup_explanation">Po zašifrování a ověření je původní nešifrovaná složka uložena jako samostatná kopie pro obnovení mimo úschovnu. Tuto kopii odstraňte, když ji již nebudete potřebovat.</string>
     <string name="cryptomator_confirm_password_hint">Potvrďte heslo *</string>
     <string name="cryptomator_conflict_message">Otevřete aplikaci a zkontrolujte operaci se souborem.</string>
@@ -150,8 +150,8 @@
     <string name="error_details_copy">Podrobnosti o kopírování</string>
     <string name="error_details_hide">Skrýt detaily</string>
     <string name="error_details_show">Podrobnosti</string>
-    <string name="error_details_state_collapsed">Collapsed</string>
-    <string name="error_details_state_expanded">Expanded</string>
+    <string name="error_details_state_collapsed">Sbaleno</string>
+    <string name="error_details_state_expanded">Rozbaleno</string>
     <string name="error_details_unavailable">Pro tuto chybu nejsou k dispozici technické podrobnosti.</string>
     <string name="file_action_archive_password_error_incorrect">Toto heslo neodemkne archiv. Zkuste to znovu.</string>
     <string name="file_create_archive_compression_level">Úroveň komprese (vyšší je pomalejší)</string>
@@ -185,57 +185,6 @@
     <string name="media_open_with_title">Otevření v jiné aplikaci</string>
     <string name="media_open_with_unavailable">Žádná aplikace nemůže otevřít tento soubor</string>
     <string name="navigation_recent_files">Poslední soubory</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">admin</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">Kódování názvu souboru</string>
-    <string name="pref_key_black_night_mode">key_black_night_mode</string>
-    <string name="pref_key_bookmark_directories">key_bookmark_directories</string>
-    <string name="pref_key_create_archive_type">key_create_archive_type</string>
-    <string name="pref_key_file_list_animation">key_file_list_animation</string>
-    <string name="pref_key_file_list_default_directory">key_file_list_default_directory</string>
-    <string name="pref_key_file_list_name_priority_symbols">key_file_list_name_priority_symbols</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting</string>
-    <string name="pref_key_file_list_persistent_drawer_open">key_file_list_persistent_drawer_open</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">key_file_list_refresh_on_pane_switch</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">key_file_list_select_folders_on_icon_tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
-    <string name="pref_key_file_list_show_hidden_files">Zobrazit skryté soubory</string>
-    <string name="pref_key_file_list_sort_options">key_file_list_sort_options</string>
-    <string name="pref_key_file_list_use_storage_names">key_file_list_use_storage_names</string>
-    <string name="pref_key_file_list_view_type">key_file_list_view_type</string>
-    <string name="pref_key_file_name_ellipsize">key_file_name_ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">key_ftp_server_anonymous_login</string>
-    <string name="pref_key_ftp_server_home_directory">key_ftp_server_home_directory</string>
-    <string name="pref_key_ftp_server_password">key_ftp_server_password</string>
-    <string name="pref_key_ftp_server_port">key_ftp_server_port</string>
-    <string name="pref_key_ftp_server_state">key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">key_ftp_server_username</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">key_locale</string>
-    <string name="pref_key_material_design_3">Název: key_material_design_3</string>
-    <string name="pref_key_media_viewer_include_videos">media_viewer_include_videos</string>
-    <string name="pref_key_night_mode">key_night_mode</string>
-    <string name="pref_key_open_apk_default_action">key_open_apk_default_action</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">key_root_storage_visibility_overridden</string>
-    <string name="pref_key_root_strategy">key_root_strategy</string>
-    <string name="pref_key_show_cryptomator_thumbnail">Náhledová fotografie key_show_cryptomator_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
-    <string name="pref_key_standard_directory_settings">key_standard_directories</string>
-    <string name="pref_key_storages">key_storages</string>
-    <string name="pref_key_terminal_component">key_terminal_component</string>
-    <string name="pref_key_theme_color">Barva</string>
-    <string name="pref_key_webdav_directory_parallelism">key_webdav_directory_parallelism</string>
     <string name="raw_vault_continue">Pokračovat</string>
     <string name="raw_vault_open_action">Otevřít jako běžnou složku</string>
     <string name="raw_vault_warning_message">Tato složka obsahuje zašifrovaná data úschovny a zůstane zašifrovaná.Úprava, přesunutí nebo odstranění těchto souborů jako běžných souborů může poškodit úschovnu.</string>
@@ -254,7 +203,7 @@
     <string name="recovery_title">Obnova po spuštění</string>
     <string name="recovery_waiting">Zavírám předchozí relaci aplikace…</string>
     <string name="secure_preview_next_page">Další stránka »</string>
-    <string name="secure_preview_paused">Paused</string>
+    <string name="secure_preview_paused">Pozastaveno</string>
     <string name="secure_preview_previous_page">Předchozí stránka</string>
     <string name="secure_preview_zoom_description">Zobrazit a zvětšit tento obrázek</string>
     <string name="settings_expand_error_details_summary">Automaticky otevřít technické detaily, když se objeví chyba. Stále je můžete sbalit.</string>
@@ -376,12 +325,12 @@
     <string name="storage_edit_nextcloud_sign_in">Přihlásit se pomocí Nextcloud</string>
     <string name="storage_edit_nextcloud_sign_in_error">Nelze se přihlásit k Nextcloud. Zkontrolujte server a zkuste to znovu.</string>
     <string name="storage_edit_nextcloud_title_add">Přidat Nextcloud</string>
-    <string name="storage_edit_nextcloud_title_edit">Edit Nextcloud</string>
+    <string name="storage_edit_nextcloud_title_edit">Upravit připojení k Nextcloudu</string>
     <string name="storage_edit_nextcloud_url_error_empty">Zadejte adresu URL serveru</string>
     <string name="storage_edit_nextcloud_url_error_invalid">Zadejte adresu svého Nextcloud HTTPS serveru, například https://cloud.example.com/nextcloud</string>
     <string name="storage_edit_nextcloud_url_reauth_required">Znovu se přihlaste po změně adresy URL serveru</string>
     <string name="storage_edit_nextcloud_waiting">Dokončete přihlášení v prohlížeči, udělte přístup a poté se vraťte na Material Files.</string>
-    <string name="storage_edit_sftp_server_connect">Connect</string>
+    <string name="storage_edit_sftp_server_connect">Připojit</string>
     <string name="storage_edit_sftp_server_connect_success">Připojen a ověřen klíč hostitele SSH.</string>
     <string name="storage_edit_sftp_server_host_key_trust">Důvěřovat klíči a zkusit znovu</string>
     <string name="storage_edit_sftp_server_host_key_unknown_message">Server na %1$s:%2$d předložil tento SHA-256 otisk klíče hostitele:\n\n%3$s\n\nDůvěřovat mu pouze pokud odpovídá otisku, který jste získali přes samostatný důvěryhodný kanál.Důvěřování mu uloží klíč pro tohoto hostitele a port a znovu se pokusí o připojení.</string>
@@ -425,18 +374,18 @@
     <string name="sync_empty">Zatím žádné synchronizační úkoly.</string>
     <string name="sync_error_help">Dočasné soubory začínající na .materialfiles-sync- mohou zůstat i po přerušení přenosu, proto je nutné je znovu načíst.</string>
     <string name="sync_eta_collecting">%1$s zbývající čas: výpočet celkové práce…</string>
-    <string name="sync_eta_days">about %1$d d</string>
-    <string name="sync_eta_days_hours">about %1$d d %2$d h</string>
+    <string name="sync_eta_days">asi %1$d d</string>
+    <string name="sync_eta_days_hours">asi %1$d d %2$d h</string>
     <string name="sync_eta_estimating">%1$s zbývající čas: odhadování...</string>
     <string name="sync_eta_final_check_follows">Po přenosu následuje závěrečná kontrola složek.</string>
     <string name="sync_eta_final_phase">Závěrečná ověřovací kontrola</string>
-    <string name="sync_eta_finished">%1$s complete</string>
+    <string name="sync_eta_finished">%1$s dokončeno</string>
     <string name="sync_eta_finishing">Zakrátko se dočkáme</string>
-    <string name="sync_eta_hours">about %1$d h</string>
-    <string name="sync_eta_hours_minutes">about %1$d h %2$d min</string>
+    <string name="sync_eta_hours">asi %1$d h</string>
+    <string name="sync_eta_hours_minutes">asi %1$d h %2$d min</string>
     <string name="sync_eta_remaining">%1$s zbývající čas: %2$s</string>
     <string name="sync_eta_scan_phase">Skenování</string>
-    <string name="sync_eta_transfer_phase">Převod</string>
+    <string name="sync_eta_transfer_phase">Přenos</string>
     <string name="sync_eta_under_minute">asi minutu nebo méně</string>
     <string name="sync_folder_not_selected">Složka nebyla vybrána</string>
     <string name="sync_folder_unavailable">Složka není dostupná</string>
@@ -461,7 +410,7 @@
     <string name="sync_interval_error_minutes_range">Zadejte mezi 0 a 59 minut.</string>
     <string name="sync_interval_error_too_large">Tento interval kontroly je příliš velký.</string>
     <string name="sync_interval_error_too_short">Nejkratší interval kontroly je 15 minut.</string>
-    <string name="sync_interval_hours_hint">Hours</string>
+    <string name="sync_interval_hours_hint">Hodiny</string>
     <string name="sync_interval_minutes_hint">Minuty</string>
     <string name="sync_interval_none">Žádný (pouze manuální synchronizace)</string>
     <string name="sync_interval_title">Interval kontroly</string>
@@ -486,7 +435,7 @@
     <string name="sync_log_final">%1$d z %2$d operací · %3$s z %4$s operací · %5$d ms · %6$s</string>
     <string name="sync_log_manual">Manuální běh</string>
     <string name="sync_log_mobile_data_blocked">Obousměrná synchronizace blokovaná na mobilních datech</string>
-    <string name="sync_log_new_item">new</string>
+    <string name="sync_log_new_item">nové</string>
     <string name="sync_log_omitted">%1$d detaily operace vynechány</string>
     <string name="sync_log_omitted_title">Limit podrobností operace</string>
     <string name="sync_log_operation">%1$s → %2$s · %3$s · %4$s · %5$s · %6$d ms</string>
@@ -494,7 +443,7 @@
     <string name="sync_log_overwrite">přepsáno</string>
     <string name="sync_log_phase">Synchronní fáze</string>
     <string name="sync_log_phase_complete">Hotovo</string>
-    <string name="sync_log_phase_started">Started</string>
+    <string name="sync_log_phase_started">Spuštěno</string>
     <string name="sync_log_plan">Plán: %1$d kopie · %2$d složky · %3$d mazání · %4$d konflikty</string>
     <string name="sync_log_plan_title">Synchronizační plán</string>
     <string name="sync_log_reason_ambiguous_unicode_name">Více názvů souborů může vypadat stejně, ale používat různé formáty Unicode, například hlasovou značku uloženou samostatně. Nextcloud je považuje za stejný název, takže se synchronizace zastaví, aby nedošlo k přepsání.Ponechte oba soubory nebo složky a přejmenujte jeden (například přidejte _copy) a potom synchronizujte znovu.</string>
@@ -536,7 +485,7 @@
     <string name="sync_log_run_complete">Synchronizace dokončena</string>
     <string name="sync_log_run_conflict">Synchronizace pozastavena z důvodu konfliktů</string>
     <string name="sync_log_run_error">Synchronizace se nezdařila</string>
-    <string name="sync_log_run_id">Run %1$s</string>
+    <string name="sync_log_run_id">Běh %1$s</string>
     <string name="sync_log_run_paused">Synchronizace pozastavena</string>
     <string name="sync_log_run_started">Synchronizace byla zahájena</string>
     <string name="sync_log_scheduled">Plánovaný běh</string>
@@ -565,8 +514,8 @@
     <string name="sync_logs_copy_run">Zkopírovat tento běh</string>
     <string name="sync_logs_copy_truncated">Protokol byl dlouhý, proto byla zkopírována pouze jeho nejnovější část.</string>
     <string name="sync_logs_empty">Žádné záznamy.</string>
-    <string name="sync_logs_events_collapsed">Collapsed</string>
-    <string name="sync_logs_events_expanded">Expanded</string>
+    <string name="sync_logs_events_collapsed">Sbaleno</string>
+    <string name="sync_logs_events_expanded">Rozbaleno</string>
     <string name="sync_logs_hide_events">Skrýt rutinní události</string>
     <string name="sync_logs_no_additional_issues">Nejsou zaznamenávány žádné další chyby ani výstrahy. Zobrazit všechny události pro zobrazení průběhu.</string>
     <string name="sync_logs_no_completion">Nebylo zaznamenáno žádné dokončení</string>
@@ -575,7 +524,7 @@
     <string name="sync_logs_partial_note">Zobrazují se pouze zaznamenané události; tento běh může být neúplný.</string>
     <string name="sync_logs_refresh">Obnovit</string>
     <string name="sync_logs_retention_note">K dispozici je pouze zachovaná historie; starší události mohou vypršet.</string>
-    <string name="sync_logs_run_choice_named">Run %1$s · %2$s · %3$s\n%4$s</string>
+    <string name="sync_logs_run_choice_named">Běh %1$s · %2$s · %3$s\n%4$s</string>
     <string name="sync_logs_run_choice_other">Další aktivita · %1$s · %2$s\n%3$s</string>
     <string name="sync_logs_severity_dialog_title">Vyberte synchronizační běh</string>
     <string name="sync_logs_severity_error">Chyba</string>
@@ -618,7 +567,7 @@
     <string name="sync_preview_changes">Náhled změn</string>
     <string name="sync_preview_conflict">Konflikt · %1$s</string>
     <string name="sync_preview_counts">%1$d nové soubory · %2$d aktualizované soubory · %3$d složky k vytvoření · %4$d položky k odstranění · %5$d konflikty</string>
-    <string name="sync_preview_delete">Delete on %1$s · %2$s</string>
+    <string name="sync_preview_delete">Smazat v umístění %1$s · %2$s</string>
     <string name="sync_preview_directory">Vytvořit složku na %1$s · %2$s</string>
     <string name="sync_preview_failed">Zkontrolujte přístup ke složce a zkuste to znovu.</string>
     <string name="sync_preview_help">Synchronizace provede další kontrolu, takže pokud se změní některá ze složek, může se plán změnit.</string>
@@ -688,7 +637,7 @@
     <string name="sync_recovery_filename_hint">Název souboru ve stejné složce</string>
     <string name="sync_recovery_filename_invalid">Zadejte jeden název souboru bez oddělovačů složek.</string>
     <string name="sync_recovery_filename_title">Původní název souboru</string>
-    <string name="sync_recovery_finish_cleanup">Finish cleanup</string>
+    <string name="sync_recovery_finish_cleanup">Dokončit úklid</string>
     <string name="sync_recovery_finish_copy">Dokončit kopii</string>
     <string name="sync_recovery_finish_copy_description">Publikujte ověřenou dočasnou kopii pod původním názvem souboru a nahraďte aktuální soubor, pokud existuje.</string>
     <string name="sync_recovery_finish_deletion">Dokončit mazání</string>
@@ -696,7 +645,7 @@
     <string name="sync_recovery_finish_deletion_cleanup_description">Původní soubor již chybí. Dokončete čištění bez jeho opětovného vytvoření.</string>
     <string name="sync_recovery_finish_deletion_description">Odstraňte aktuální původní soubor a dokončete zaznamenané odstranění.</string>
     <string name="sync_recovery_help">Synchronizace byla pozastavena z důvodu ochrany souborů po přerušeném přenosu. Na obrazovce obnovení můžete zkontrolovat původní, dočasnou a uloženou verzi zálohy a porovnat je před obnovením, pokračováním nebo vyčištěním.</string>
-    <string name="sync_recovery_hidden_server_address">[server address hidden]</string>
+    <string name="sync_recovery_hidden_server_address">[adresa serveru skryta]</string>
     <string name="sync_recovery_hide_details">Skrýt detaily</string>
     <string name="sync_recovery_intro">Před obnovením, pokračováním nebo vyčištěním porovnejte každý uložený nebo přerušený soubor.Synchronizace zůstává pozastavena; použijte Synchronizovat nyní po vyřešení každé položky obnovení.</string>
     <string name="sync_recovery_inventory_incomplete">Seznam obnovení je neúplný. Můžete zkontrolovat soubory, které byly nalezeny; pro dokončení kontroly načtěte znovu.</string>
@@ -850,7 +799,7 @@
     <string name="sync_resolution_use_right">Držte se vpravo</string>
     <string name="sync_resolution_view_content">Zobrazit obsah</string>
     <string name="sync_resolution_working">Připravujeme změny…</string>
-    <string name="sync_resume">Resume</string>
+    <string name="sync_resume">Pokračovat</string>
     <string name="sync_retry_after_conflicts">Zkuste synchronizaci znovu</string>
     <string name="sync_review_conflicts">Zkontrolujte konflikty</string>
     <string name="sync_review_deletions">Zkontrolovat smazání</string>
@@ -889,10 +838,10 @@
     <string name="sync_status_conflict">Soubory změněny na obou stranách</string>
     <string name="sync_status_deletion_review">Požadováno přezkoumání smazání</string>
     <string name="sync_status_error">Nelze synchronizovat</string>
-    <string name="sync_status_filename_collision">Filename collision</string>
+    <string name="sync_status_filename_collision">Kolize názvů souborů</string>
     <string name="sync_status_idle">Připraveno</string>
     <string name="sync_status_mobile_data">Čekání na připojení mimo mobilní síť</string>
-    <string name="sync_status_paused">Paused</string>
+    <string name="sync_status_paused">Pozastaveno</string>
     <string name="sync_status_plan_changed">Změny složek je třeba zkontrolovat</string>
     <string name="sync_status_previous_result_unavailable">Předchozí výsledek není k dispozici</string>
     <string name="sync_status_recovery_required">Recovery je potřeba</string>
@@ -907,8 +856,8 @@
     <string name="sync_summary_running">Synchronizace v plném proudu</string>
     <string name="sync_summary_success">Poslední synchronizace dokončena</string>
     <string name="sync_task_added">Synchronizace úlohy uložena</string>
-    <string name="sync_task_advanced_collapsed">Collapsed</string>
-    <string name="sync_task_advanced_expanded">Expanded</string>
+    <string name="sync_task_advanced_collapsed">Sbaleno</string>
+    <string name="sync_task_advanced_expanded">Rozbaleno</string>
     <string name="sync_task_advanced_hide">Skrýt pokročilá nastavení</string>
     <string name="sync_task_advanced_show">Zobrazit pokročilá nastavení</string>
     <string name="sync_task_anchor_row_summary">Odkaz na plán\n%1$s</string>
@@ -935,8 +884,8 @@
     <string name="sync_task_paths">Levá: %1$s\nPravá: %2$s</string>
     <string name="sync_task_remove_message">Odstraněn bude pouze tento úkol a jeho historie synchronizace, soubory v obou složkách zůstanou beze změny.</string>
     <string name="sync_task_remove_title">Odebrat synchronizační úkol?</string>
-    <string name="sync_task_result_and_schedule">%1$s. Schedule: %2$s</string>
-    <string name="sync_task_result_schedule_progress">%1$s. Schedule: %2$s. %3$s</string>
+    <string name="sync_task_result_and_schedule">%1$s. Plán: %2$s</string>
+    <string name="sync_task_result_schedule_progress">%1$s. Plán: %2$s. %3$s</string>
     <string name="sync_task_save_failed">Tuto úlohu synchronizace nelze uložit. Zkontrolujte přístup ke složce a zkuste to znovu.</string>
     <string name="sync_task_schedule_content_description">Naplánovaná synchronizace pro %1$s</string>
     <string name="sync_task_schedule_heading">Rozvrh a stav</string>
@@ -953,7 +902,7 @@
     <string name="trash_empty">Koš je prázdný</string>
     <string name="trash_empty_action">Vyprázdnit koš</string>
     <string name="trash_help">Smazané soubory zůstanou v koši, dokud je nesmažete trvale. Soubory v koši stále využívají úložný prostor.</string>
-    <string name="trash_item_details_format">%1$s\nDeleted: %2$s</string>
+    <string name="trash_item_details_format">%1$s\nSmazáno: %2$s</string>
     <string name="trash_loading">Načítání…</string>
     <string name="trash_mixed_message_format">Přesunout položky %1$d do koše a trvale odstranit položky %2$d? Koš je k dispozici pouze pro soubory v místním sdíleném úložišti.</string>
     <string name="trash_move">Přesunout do koše</string>
@@ -968,7 +917,7 @@
     <string name="trash_safe_move_unavailable">V tomto úložišti nejsou k dispozici operace bezpečného koše. Původní nebo odstraněná položka byla zachována.</string>
     <string name="trash_select_all">Vybrat vše</string>
     <string name="trash_selected_format">%1$d vybrano</string>
-    <string name="trash_title">Trash</string>
+    <string name="trash_title">Koš</string>
     <string name="trash_unreadable_records_format">%1$d položky koše nebylo možné přečíst. Jejich metadata byla zachována.</string>
     <string name="trash_working">Zpracování...</string>
     <string name="user_error_already_exists">Soubor s tímto názvem již existuje. Vyberte jiný název nebo zkontrolujte existující soubor před jeho nahrazením.</string>
@@ -1134,7 +1083,7 @@
     <string name="video_details_title">Podrobnosti o videu</string>
     <string name="video_preview_failed">Toto video nelze přehrát.</string>
     <string name="video_preview_pause">Pauza</string>
-    <string name="video_preview_play">Play</string>
+    <string name="video_preview_play">Přehrát</string>
     <string-array name="archive_name_encoding_options">
         <item>Automaticky znovu detekovat</item>
         <item>UTF-8</item>
@@ -1152,29 +1101,6 @@
         <item>7</item>
         <item>8</item>
         <item>9 — Nejvyšší</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Výchozí jazyk</item>

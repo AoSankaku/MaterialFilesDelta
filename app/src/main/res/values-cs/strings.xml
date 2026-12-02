@@ -485,7 +485,7 @@
     <string name="file_properties_checksum_compare">Porovnat</string>
     <string name="file_properties_checksum_compare_placeholder">Jakýkoli kontrolní součet</string>
     <string name="file_properties_checksum_compare_no_match">Žádný odpovídající kontrolní součet</string>
-    <string name="storage_file_system_root_title">Root</string>
+    <string name="storage_file_system_root_title">Kořen</string>
     <string name="storage_list_title">Úložiště</string>
     <string name="storage_list_empty">Žádné úložiště</string>
     <string name="storage_add_storage_title">Přidat úložiště</string>

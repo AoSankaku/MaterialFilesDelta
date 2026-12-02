@@ -454,7 +454,7 @@
     <string name="file_properties_apk_signature_digests_empty">Não há assinaturas válidas</string>
     <string name="file_properties_apk_past_signature_digests">Assinaturas antigas</string>
     <string name="file_properties_checksum_compare">Comparar</string>
-    <string name="storage_file_system_root_title">Root</string>
+    <string name="storage_file_system_root_title">Raiz</string>
     <string name="storage_list_title">Armazenamento</string>
     <string name="storage_list_empty">Nenhum armazenamento</string>
     <string name="storage_add_storage_title">Adicionar armazenamento</string>
@@ -657,7 +657,7 @@
         <item>Elipse no início</item>
         <item>Elipse no centro</item>
         <item>Elipse no final</item>
-        <item>Marquee</item>
+        <item>Deslocamento</item>
     </string-array>
     <string name="settings_behavior_title">Comportamento</string>
     <string name="settings_default_directory_title">Pasta padrão</string>

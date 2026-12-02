@@ -179,57 +179,6 @@
     <string name="media_open_with_title">Buka dengan aplikasi lain</string>
     <string name="media_open_with_unavailable">Tidak ada aplikasi yang dapat membuka berkas ini</string>
     <string name="navigation_recent_files">Berkas Terbaru</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">admin</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">key_archive_file_name_encoding</string>
-    <string name="pref_key_black_night_mode">key_black_night_mode</string>
-    <string name="pref_key_bookmark_directories">key_bookmark_directories</string>
-    <string name="pref_key_create_archive_type">key_create_archive_type</string>
-    <string name="pref_key_file_list_animation">key_file_list_animation</string>
-    <string name="pref_key_file_list_default_directory">direktori_default_key_file_list</string>
-    <string name="pref_key_file_list_name_priority_symbols">key_file_list_name_priority_symbols</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting</string>
-    <string name="pref_key_file_list_persistent_drawer_open">key_file_list_persistent_drawer_open</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">key_file_list_refresh_on_pane_switch</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">key_file_list_select_folders_on_icon_tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
-    <string name="pref_key_file_list_show_hidden_files">key_file_list_show_hidden_files</string>
-    <string name="pref_key_file_list_sort_options">key_file_list_sort_options</string>
-    <string name="pref_key_file_list_use_storage_names">key_file_list_use_storage_names</string>
-    <string name="pref_key_file_list_view_type">key_file_list_view_type</string>
-    <string name="pref_key_file_name_ellipsize">nama_berkas_ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">key_ftp_server_anonymous_login</string>
-    <string name="pref_key_ftp_server_home_directory">key_ftp_server_home_directory</string>
-    <string name="pref_key_ftp_server_password">kata_salasan_server_ftp</string>
-    <string name="pref_key_ftp_server_port">port_ftp_server</string>
-    <string name="pref_key_ftp_server_state">key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">nama_pengguna_ftp_server</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">key_locale</string>
-    <string name="pref_key_material_design_3">key_material_design_3</string>
-    <string name="pref_key_media_viewer_include_videos">media_viewer_include_videos</string>
-    <string name="pref_key_night_mode">key_night_mode</string>
-    <string name="pref_key_open_apk_default_action">key_open_apk_default_action</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">key_root_storage_visibility_overridden</string>
-    <string name="pref_key_root_strategy">key_root_strategy</string>
-    <string name="pref_key_show_cryptomator_thumbnail">key_show_cryptomator_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
-    <string name="pref_key_standard_directory_settings">key_standard_directories</string>
-    <string name="pref_key_storages">key_storages</string>
-    <string name="pref_key_terminal_component">key_terminal_component</string>
-    <string name="pref_key_theme_color">key_theme_color</string>
-    <string name="pref_key_webdav_directory_parallelism">key_webdav_directory_parallelism</string>
     <string name="raw_vault_continue">Lanjutkan</string>
     <string name="raw_vault_open_action">Buka sebagai folder biasa</string>
     <string name="raw_vault_warning_message">Folder ini berisi data gudang terenkripsi dan akan tetap terenkripsi. Menyunting, memindahkan, atau menghapus berkas-berkas ini sebagai berkas biasa dapat merusak gudang.</string>
@@ -329,7 +278,7 @@
     <string name="storage_analysis_empty">Tidak ada hasil.</string>
     <string name="storage_analysis_error">Tak dapat menganalisis penyimpanan ini.</string>
     <string name="storage_analysis_file_origin">%1$s</string>
-    <string name="storage_analysis_internal">Internal shared storage</string>
+    <string name="storage_analysis_internal">Penyimpanan internal bersama</string>
     <string name="storage_analysis_item">%1$s · %2$d byte</string>
     <string name="storage_analysis_more_duplicate_files">Berkas lebih dalam kelompok ini (%1$d tersisa)</string>
     <string name="storage_analysis_more_duplicate_groups">Lebih banyak kelompok duplikat (%1$d tersisa)</string>
@@ -417,18 +366,18 @@
     <string name="sync_empty">Belum ada tugas sinkronisasi.</string>
     <string name="sync_error_help">Periksa apakah kedua folder tersedia dan dapat ditulis, dan bahwa penyimpanan jauh terhubung. Berkas sementara yang dimulai dengan .materialfiles-sync- mungkin tetap ada setelah transfer terputus.</string>
     <string name="sync_eta_collecting">%1$s waktu tersisa: menghitung total pekerjaan…</string>
-    <string name="sync_eta_days">tentang %1$d d</string>
-    <string name="sync_eta_days_hours">tentang %1$d d %2$d h</string>
+    <string name="sync_eta_days">sekitar %1$d hari</string>
+    <string name="sync_eta_days_hours">sekitar %1$d hari %2$d jam</string>
     <string name="sync_eta_estimating">%1$s waktu tersisa: memperkirakan…</string>
     <string name="sync_eta_final_check_follows">Pemeriksaan folder akhir mengikuti transfer.</string>
     <string name="sync_eta_final_phase">Verifikasi terakhir</string>
     <string name="sync_eta_finished">%1$s selesai</string>
     <string name="sync_eta_finishing">selesai sebentar lagi</string>
-    <string name="sync_eta_hours">sekitar %1$d h</string>
-    <string name="sync_eta_hours_minutes">sekitar %1$d h %2$d min</string>
+    <string name="sync_eta_hours">sekitar %1$d jam</string>
+    <string name="sync_eta_hours_minutes">sekitar %1$d jam %2$d mnt</string>
     <string name="sync_eta_remaining">%1$s waktu tersisa: %2$s</string>
-    <string name="sync_eta_scan_phase">Imbas</string>
-    <string name="sync_eta_transfer_phase">Transfer</string>
+    <string name="sync_eta_scan_phase">Pemindaian</string>
+    <string name="sync_eta_transfer_phase">Pemindahan</string>
     <string name="sync_eta_under_minute">sekitar satu menit atau kurang</string>
     <string name="sync_folder_not_selected">Folder tidak dipilih</string>
     <string name="sync_folder_unavailable">Folder tidak tersedia</string>
@@ -928,7 +877,7 @@
     <string name="sync_task_remove_message">Hanya tugas ini dan sejarah sinkronisasinya yang akan dihapus. Berkas di kedua folder akan tetap seperti sekarang.</string>
     <string name="sync_task_remove_title">Buang tugas sinkronisasi?</string>
     <string name="sync_task_result_and_schedule">%1$s. Jadwal: %2$s</string>
-    <string name="sync_task_result_schedule_progress">%1$s. Schedule: %2$s. %3$s</string>
+    <string name="sync_task_result_schedule_progress">%1$s. Jadwal: %2$s. %3$s</string>
     <string name="sync_task_save_failed">Tak dapat menyimpan tugas sinkronisasi ini. Periksa akses folder dan coba lagi.</string>
     <string name="sync_task_schedule_content_description">Sinkronisasi terjadwal untuk %1$s</string>
     <string name="sync_task_schedule_heading">Jadwal dan status</string>
@@ -1122,11 +1071,11 @@
     <string name="video_controls_seek_forward">Maju 10 detik</string>
     <string name="video_controls_seek_position">Posisi Putar</string>
     <string name="video_controls_speed_value">x%1$.2f</string>
-    <string name="video_controls_volume">Volume %1$d%%</string>
+    <string name="video_controls_volume">Volume: %1$d%%</string>
     <string name="video_details_title">Rincian video</string>
     <string name="video_preview_failed">Video ini tidak dapat dimainkan.</string>
     <string name="video_preview_pause">Jeda</string>
-    <string name="video_preview_play">Mainkan</string>
+    <string name="video_preview_play">Putar</string>
     <string-array name="archive_name_encoding_options">
         <item>Deteksi secara otomatis lagi</item>
         <item>UTF-8</item>
@@ -1144,29 +1093,6 @@
         <item>7</item>
         <item>8</item>
         <item>9 - Tertinggi</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Bahasa default</item>

@@ -16,7 +16,7 @@
     <string name="file_type_name_contact">Wizytówka elektroniczna</string>
     <string name="file_type_name_directory">Katalog</string>
     <string name="file_type_name_document">%1$s dokument</string>
-    <string name="file_type_name_ebook">%1$s e-book</string>
+    <string name="file_type_name_ebook">E-book %1$s</string>
     <string name="file_type_name_email">%1$s wiadomość e-mail</string>
     <string name="file_type_name_font">%1$s czcionka</string>
     <string name="file_type_name_generic">%1$s plik</string>

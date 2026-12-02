@@ -26,7 +26,7 @@
         <item quantity="other">Dosyaları seç</item>
     </plurals>
     <plurals name="sync_eta_minutes">
-        <item quantity="one">about %1$d minute</item>
+        <item quantity="one">yaklaşık %1$d dakika</item>
         <item quantity="other">yaklaşık %1$d dakika</item>
     </plurals>
     <plurals name="sync_interval_hours">
@@ -177,7 +177,7 @@
     <string name="file_create_archive_encryption">AES-256 şifreleme. Dosya adları görüntülenecek.</string>
     <string name="file_create_archive_password">Şifre (isteğe bağlı)</string>
     <string name="file_list_action_navigate_to">Git</string>
-    <string name="file_list_action_view_grid">Grid</string>
+    <string name="file_list_action_view_grid">Izgara görünümü</string>
     <string name="file_list_action_view_list">Liste</string>
     <string name="file_list_action_view_sort">Göster ve sırala</string>
     <string name="file_list_action_view_sort_path_specific">Sadece bu dizin için</string>
@@ -245,57 +245,6 @@
     <string name="notification_permission_permanently_denied_message">Uygulama dosya işlemleri hakkında bildirim göndermek için izine ihtiyaç duyar. Lütfen sistem ayarlarında \"İlgilendirme\" iznini verin.</string>
     <string name="notification_permission_rationale_message">Uygulama dosya işlemleri hakkında bildirim göndermek için izin gerektirir. Lütfen gelecek sistem diyalogunda \"İzin Ver\" e tıklayın.</string>
     <string name="open_navigation_drawer">Navigasyon çekmecesini aç</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">admin</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">Arşiv</string>
-    <string name="pref_key_black_night_mode">Gece</string>
-    <string name="pref_key_bookmark_directories">İyi</string>
-    <string name="pref_key_create_archive_type">Arşiv</string>
-    <string name="pref_key_file_list_animation">key_file_list_animation</string>
-    <string name="pref_key_file_list_default_directory">key_file_list_default_directory</string>
-    <string name="pref_key_file_list_name_priority_symbols">key_file_list_name_priority_symbols</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting</string>
-    <string name="pref_key_file_list_persistent_drawer_open">key_file_list_persistent_drawer_open</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">key_file_list_refresh_on_pane_switch</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">key_file_list_select_folders_on_icon_tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
-    <string name="pref_key_file_list_show_hidden_files">gizli_dosyaları_göster</string>
-    <string name="pref_key_file_list_sort_options">key_file_list_sort_options</string>
-    <string name="pref_key_file_list_use_storage_names">key_file_list_use_storage_names</string>
-    <string name="pref_key_file_list_view_type">key_file_list_view_type</string>
-    <string name="pref_key_file_name_ellipsize">key_file_name_ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">key_ftp_server_anonymous_login</string>
-    <string name="pref_key_ftp_server_home_directory">key_ftp_server_home_directory</string>
-    <string name="pref_key_ftp_server_password">key_ftp_server_password</string>
-    <string name="pref_key_ftp_server_port">key_ftp_server_port</string>
-    <string name="pref_key_ftp_server_state">key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">key_ftp_server_username</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">yerel</string>
-    <string name="pref_key_material_design_3">key_material_design_3</string>
-    <string name="pref_key_media_viewer_include_videos">videoları_içe_al</string>
-    <string name="pref_key_night_mode">Gece modu</string>
-    <string name="pref_key_open_apk_default_action">Aç</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">key_root_storage_visibility_overridden</string>
-    <string name="pref_key_root_strategy">key_root_strategy</string>
-    <string name="pref_key_show_cryptomator_thumbnail">Kriptomatörü göster</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">28</string>
-    <string name="pref_key_standard_directory_settings">Dizinler</string>
-    <string name="pref_key_storages">anahtar_depolama</string>
-    <string name="pref_key_terminal_component">terminal</string>
-    <string name="pref_key_theme_color">renk</string>
-    <string name="pref_key_webdav_directory_parallelism">key_webdav_directory_parallelism</string>
     <string name="raw_vault_continue">Devam Et</string>
     <string name="raw_vault_open_action">Normal bir klasör olarak aç</string>
     <string name="raw_vault_warning_message">Bu dizin şifreli kapı verilerini içerir ve şifrelenmiş olarak kalacaktır. Bu dosyaları düzenlemek, taşımak veya sıradan dosyalar gibi silmek kapıyı bozabilir.</string>
@@ -517,18 +466,18 @@
     <string name="sync_empty">Henüz senkronizasyon görevi yok.</string>
     <string name="sync_error_help">Her iki dizin de mevcut ve yazılabilir olup olmadığını ve uzak depolama bağlantılı olup olmadığını kontrol edin. .materialfiles-sync- ile başlayan geçici dosyalar kesilmiş bir aktarımdan sonra da kalabilir.</string>
     <string name="sync_eta_collecting">%1$s geri kalan zaman: toplam iş hesaplanıyor…</string>
-    <string name="sync_eta_days">%1$d d hakkında</string>
-    <string name="sync_eta_days_hours">about %1$d d %2$d h</string>
+    <string name="sync_eta_days">yaklaşık %1$d gün</string>
+    <string name="sync_eta_days_hours">yaklaşık %1$d gün %2$d sa.</string>
     <string name="sync_eta_estimating">%1$s geri kalan zaman: tahmin ediliyor…</string>
     <string name="sync_eta_final_check_follows">Transferden sonra son bir dizin kontrolü yapılır.</string>
     <string name="sync_eta_final_phase">Son doğrulama</string>
     <string name="sync_eta_finished">%1$s tamamlandı</string>
     <string name="sync_eta_finishing">yakında bitecek</string>
-    <string name="sync_eta_hours">yaklaşık %1$d h</string>
-    <string name="sync_eta_hours_minutes">yaklaşık %1$d h %2$d min</string>
+    <string name="sync_eta_hours">yaklaşık %1$d sa.</string>
+    <string name="sync_eta_hours_minutes">yaklaşık %1$d sa. %2$d dk.</string>
     <string name="sync_eta_remaining">%1$s kalan zaman: %2$s</string>
-    <string name="sync_eta_scan_phase">Tara</string>
-    <string name="sync_eta_transfer_phase">Transfer</string>
+    <string name="sync_eta_scan_phase">Tarama</string>
+    <string name="sync_eta_transfer_phase">Aktarım</string>
     <string name="sync_eta_under_minute">Bir dakika veya daha az</string>
     <string name="sync_folder_not_selected">Dizin seçilmedi</string>
     <string name="sync_folder_unavailable">Dizin kullanılamaz</string>
@@ -866,7 +815,7 @@
     <string name="sync_recovery_unknown_side">Bilinmeyen taraf</string>
     <string name="sync_recovery_version">%1$s · %2$s</string>
     <string name="sync_recovery_version_directory">Dizin · SHA-256 %1$s</string>
-    <string name="sync_recovery_version_file">%1$d bytes · SHA-256 %2$s</string>
+    <string name="sync_recovery_version_file">%1$d bayt · SHA-256 %2$s</string>
     <string name="sync_recovery_version_missing">Kayıp</string>
     <string name="sync_recovery_version_unavailable">Kayıtlı değil</string>
     <string name="sync_recovery_version_unreadable">Var, ama güvenli bir şekilde okunmadı</string>
@@ -1223,11 +1172,11 @@
     <string name="video_controls_seek_forward">10 saniye ileri</string>
     <string name="video_controls_seek_position">Oynatma konumları</string>
     <string name="video_controls_speed_value">x%1$.2f</string>
-    <string name="video_controls_volume">Volume %1$d%%</string>
+    <string name="video_controls_volume">Ses düzeyi: %1$d%%</string>
     <string name="video_details_title">Video detayları</string>
     <string name="video_preview_failed">Bu video oynatılamadı.</string>
-    <string name="video_preview_pause">Durdur</string>
-    <string name="video_preview_play">Oyna</string>
+    <string name="video_preview_pause">Duraklat</string>
+    <string name="video_preview_play">Oynat</string>
     <string-array name="archive_name_encoding_options">
         <item>Otomatik olarak tekrar tespit et</item>
         <item>UTF-8</item>
@@ -1260,29 +1209,6 @@
         <item>UID\' yi ayarla</item>
         <item>GID\' yi ayarla</item>
         <item>Sıkıcı bir şey.</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Öntanımlı dil</item>

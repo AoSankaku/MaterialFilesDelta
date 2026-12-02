@@ -220,57 +220,6 @@
     <string name="media_open_with_title">Deschideți cu altă aplicație</string>
     <string name="media_open_with_unavailable">Nicio aplicație nu poate deschide acest fișier</string>
     <string name="navigation_recent_files">Fișiere recente</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">admin</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">Codificare nume_fișier_arhivă</string>
-    <string name="pref_key_black_night_mode">Mod de noapte</string>
-    <string name="pref_key_bookmark_directories">Key_bookmark_directories</string>
-    <string name="pref_key_create_archive_type">Creează arhivă</string>
-    <string name="pref_key_file_list_animation">Animație</string>
-    <string name="pref_key_file_list_default_directory">Folosește directorul implicit</string>
-    <string name="pref_key_file_list_name_priority_symbols">Numele fișierului</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">Lista de fișiere se deschide la clic lung în timpul selectării</string>
-    <string name="pref_key_file_list_persistent_drawer_open">Închideți caseta de dialog</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">Reîmprospătare listă fișiere la comutarea panoului</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">Key_file_list_select_folders_on_icon_tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">Selectează imagini la atingere</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">Selectează alte fișiere la apăsarea pictogramei</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">Adaugă în coș</string>
-    <string name="pref_key_file_list_show_hidden_files">Arată fișierele ascunse</string>
-    <string name="pref_key_file_list_sort_options">Opțiuni de sortare</string>
-    <string name="pref_key_file_list_use_storage_names">Key_file_list_use_storage_names</string>
-    <string name="pref_key_file_list_view_type">Tip de vizualizare</string>
-    <string name="pref_key_file_name_ellipsize">key_file_name_ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">Autentificare anonimă</string>
-    <string name="pref_key_ftp_server_home_directory">Folosește directorul de acasă al serverului ftp</string>
-    <string name="pref_key_ftp_server_password">Parola serverului ftp</string>
-    <string name="pref_key_ftp_server_port">Portul serverului ftp</string>
-    <string name="pref_key_ftp_server_state">Key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">Numele utilizatorului serverului ftp</string>
-    <string name="pref_key_ftp_server_writable">Key_ftp_server_writable</string>
-    <string name="pref_key_locale">Localitate</string>
-    <string name="pref_key_material_design_3">Despre noi_3</string>
-    <string name="pref_key_media_viewer_include_videos">Media_viewer_include_videos</string>
-    <string name="pref_key_night_mode">Mod noapte</string>
-    <string name="pref_key_open_apk_default_action">Acțiune implicită</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">Key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">Nu există nicio postare cu eticheta key_root_storage_visibility_overridden.</string>
-    <string name="pref_key_root_strategy">Strategia cheii_rădăcinii</string>
-    <string name="pref_key_show_cryptomator_thumbnail">Key_show_cryptomator_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">Key_show_pdf_thumbnail_pre_28</string>
-    <string name="pref_key_standard_directory_settings">Key_standard_directories</string>
-    <string name="pref_key_storages">Key_storages</string>
-    <string name="pref_key_terminal_component">Componentă terminală</string>
-    <string name="pref_key_theme_color">Culoare</string>
-    <string name="pref_key_webdav_directory_parallelism">Key_webdav_directory_parallelism</string>
     <string name="raw_vault_continue">Continuă</string>
     <string name="raw_vault_open_action">Deschide ca folder obișnuit</string>
     <string name="raw_vault_warning_message">Acest folder conține date criptate din seiful dvs. și va rămâne criptat. Editarea, mutarea sau ștergerea acestor fișiere ca fișiere obișnuite poate deteriora seiful.</string>
@@ -488,17 +437,17 @@
     <string name="sync_empty">Nu există încă sarcini de sincronizare.</string>
     <string name="sync_error_help">Verificați dacă ambele foldere sunt disponibile și scrise, și că stocarea la distanță este conectată.Fișierele temporare care încep cu .materialfiles-sync- pot rămâne după un transfer întrerupt.</string>
     <string name="sync_eta_collecting">%1$s timp rămas: se calculează munca totală…</string>
-    <string name="sync_eta_days">despre %1$d d</string>
-    <string name="sync_eta_days_hours">despre %1$d d %2$d h</string>
+    <string name="sync_eta_days">aprox. %1$d z</string>
+    <string name="sync_eta_days_hours">aprox. %1$d z %2$d h</string>
     <string name="sync_eta_estimating">%1$s timp rămas: se estimează…</string>
     <string name="sync_eta_final_check_follows">O verificare finală a dosarului urmează transferul.</string>
     <string name="sync_eta_final_phase">Verificarea finală</string>
     <string name="sync_eta_finished">%1$s complet</string>
     <string name="sync_eta_finishing">Se termină în curând</string>
-    <string name="sync_eta_hours">despre %1$d h</string>
+    <string name="sync_eta_hours">aprox. %1$d h</string>
     <string name="sync_eta_hours_minutes">aproximativ %1$d h %2$d min</string>
     <string name="sync_eta_remaining">%1$s timp rămas: %2$s</string>
-    <string name="sync_eta_scan_phase">Scanează</string>
+    <string name="sync_eta_scan_phase">Scanare</string>
     <string name="sync_eta_transfer_phase">Transfer</string>
     <string name="sync_eta_under_minute">În aproximativ un minut sau mai puțin</string>
     <string name="sync_folder_not_selected">Folderul nu este selectat</string>
@@ -786,7 +735,7 @@
     <string name="sync_recovery_not_compared">Nu este încă verificat. Compară pentru a calcula SHA-256 și a activa acțiunile de recuperare.</string>
     <string name="sync_recovery_open">Revizuirea fișierelor de recuperare</string>
     <string name="sync_recovery_original">Original</string>
-    <string name="sync_recovery_parent">Folder: %1$s</string>
+    <string name="sync_recovery_parent">Dosar: %1$s</string>
     <string name="sync_recovery_path">Fișierul original: %1$s</string>
     <string name="sync_recovery_phase">Faza înregistrată: %1$s</string>
     <string name="sync_recovery_phase_backup_captured">Ţinta anterioară salvată</string>
@@ -836,7 +785,7 @@
     <string name="sync_recovery_unknown_path">Cale necunoscută</string>
     <string name="sync_recovery_unknown_side">Partea necunoscută</string>
     <string name="sync_recovery_version">%1$s · %2$s</string>
-    <string name="sync_recovery_version_directory">Folder · SHA-256 %1$s</string>
+    <string name="sync_recovery_version_directory">Dosar · SHA-256 %1$s</string>
     <string name="sync_recovery_version_file">%1$d octeți · SHA-256 %2$s</string>
     <string name="sync_recovery_version_missing">Lipsește</string>
     <string name="sync_recovery_version_unavailable">Nu este înregistrat</string>
@@ -1016,7 +965,7 @@
     <string name="trash_empty">Coșul este gol</string>
     <string name="trash_empty_action">Golire coș de gunoi</string>
     <string name="trash_help">Fișierele șterse rămân aici până când le ștergeți definitiv, iar fișierele din coș utilizează în continuare spațiu de stocare.</string>
-    <string name="trash_item_details_format">%1$s\nDeleted: %2$s</string>
+    <string name="trash_item_details_format">%1$s\nȘters: %2$s</string>
     <string name="trash_loading">Se încarcă…</string>
     <string name="trash_mixed_message_format">Se mută elementele %1$d în coșul de gunoi și se șterg definitiv elementele %2$d? Coșul de gunoi este disponibil doar pentru fișierele din spațiul de stocare partajat local.</string>
     <string name="trash_move">Mută în coș</string>
@@ -1230,29 +1179,6 @@
         <item>Setează UID</item>
         <item>Setează GID</item>
         <item>Biţi lipicioşi</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Limba implicită</item>

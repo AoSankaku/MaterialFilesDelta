@@ -94,7 +94,7 @@
     <string name="cryptomator_auto_lock_save_failed">Impossibile salvare l\'impostazione di blocco automatico.</string>
     <string name="cryptomator_auto_lock_seconds">%1$d secondi</string>
     <string name="cryptomator_auto_lock_summary">%1$s dopo aver chiuso l\'app. Il blocco attende il completamento delle operazioni sui file.Le modifiche verranno applicate alla successiva volta che un vault viene sbloccato.</string>
-    <string name="cryptomator_auto_lock_title">Vault auto-lock</string>
+    <string name="cryptomator_auto_lock_title">Blocco automatico del caveau</string>
     <string name="cryptomator_backup_explanation">Dopo la crittografia e la verifica, la cartella originale non crittografata viene mantenuta come copia di ripristino separata al di fuori del vault. Eliminare tale copia quando non è più necessaria.</string>
     <string name="cryptomator_confirm_password_hint">Conferma la password</string>
     <string name="cryptomator_conflict_message">Apri l\'app per rivedere l\'operazione del file.</string>
@@ -109,7 +109,7 @@
     <string name="cryptomator_folder_name_required">Immettere un nome di cartella valido e non utilizzato.</string>
     <string name="cryptomator_grant_access">Consentire l\'accesso alla cartella</string>
     <string name="cryptomator_grant_exact_root">Selezionare la cartella del vault stessa e consentire l\'accesso in lettura e scrittura.</string>
-    <string name="cryptomator_lock">Lock vaults</string>
+    <string name="cryptomator_lock">Blocca i caveau</string>
     <string name="cryptomator_operation_cancel">Annulla</string>
     <string name="cryptomator_operation_cancelled">Operazione annullata. I file originali sono stati mantenuti.</string>
     <string name="cryptomator_operation_encrypting">Crittografia in corso…</string>
@@ -177,57 +177,6 @@
     <string name="media_open_with_title">Apri con un\'altra app</string>
     <string name="media_open_with_unavailable">Nessuna app può aprire questo file</string>
     <string name="navigation_recent_files">I file recenti</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">admin</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">Codifica_chiave_archivio_nome_file</string>
-    <string name="pref_key_black_night_mode">Modalità notte</string>
-    <string name="pref_key_bookmark_directories">Key_bookmark_directories</string>
-    <string name="pref_key_create_archive_type">Tipo di archivio</string>
-    <string name="pref_key_file_list_animation">Animazione</string>
-    <string name="pref_key_file_list_default_directory">Key_file_list_default_directory</string>
-    <string name="pref_key_file_list_name_priority_symbols">key_file_list_name_priority_symbols</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting</string>
-    <string name="pref_key_file_list_persistent_drawer_open">Apertura del cassetto persistente</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">Aggiornamento della lista dei file al passaggio del pannello</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">Seleziona cartelle quando tocchi l\'icona</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">Seleziona immagini su icona</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">Seleziona video su icona</string>
-    <string name="pref_key_file_list_show_hidden_files">Key_file_list_show_hidden_files</string>
-    <string name="pref_key_file_list_sort_options">Opzioni di ordinamento</string>
-    <string name="pref_key_file_list_use_storage_names">key_file_list_use_storage_names</string>
-    <string name="pref_key_file_list_view_type">Tipo di visualizzazione</string>
-    <string name="pref_key_file_name_ellipsize">key_file_name_ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">key_ftp_server_anonymous_login</string>
-    <string name="pref_key_ftp_server_home_directory">key_ftp_server_home_directory</string>
-    <string name="pref_key_ftp_server_password">key_ftp_server_password</string>
-    <string name="pref_key_ftp_server_port">Porta del server ftp</string>
-    <string name="pref_key_ftp_server_state">key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">Nome utente del server ftp</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">key_locale</string>
-    <string name="pref_key_material_design_3">key_material_design_3</string>
-    <string name="pref_key_media_viewer_include_videos">Visualizzatore multimediale_include_videos</string>
-    <string name="pref_key_night_mode">Modalità notturna</string>
-    <string name="pref_key_open_apk_default_action">Azione predefinita</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">Il file key_root_storage_visibility_overridden non è stato trovato.</string>
-    <string name="pref_key_root_strategy">key_root_strategy</string>
-    <string name="pref_key_show_cryptomator_thumbnail">Key_show_cryptomator_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">28.01.2016 - 29.01.2016 - 30.01.2016</string>
-    <string name="pref_key_standard_directory_settings">Key_standard_directories</string>
-    <string name="pref_key_storages">Key_storages</string>
-    <string name="pref_key_terminal_component">Componente del terminale</string>
-    <string name="pref_key_theme_color">Colore del tema</string>
-    <string name="pref_key_webdav_directory_parallelism">Key_webdav_directory_parallelism</string>
     <string name="raw_vault_continue">Continua</string>
     <string name="raw_vault_open_action">Aprire come cartella ordinaria</string>
     <string name="raw_vault_warning_message">Questa cartella contiene i dati del vault crittografati e rimarrà crittografata.Modificare, spostare o eliminare questi file come file normali potrebbe danneggiare il vault.</string>
@@ -601,8 +550,8 @@
     <string name="sync_override_choose_background">Imposta la sincronizzazione in background per questa attività</string>
     <string name="sync_override_choose_mobile">Impostare il comportamento dei dati mobili per questa attività</string>
     <string name="sync_override_use_global">Usa impostazione globale (attualmente %1$s)</string>
-    <string name="sync_override_value_off">Off</string>
-    <string name="sync_override_value_on">On</string>
+    <string name="sync_override_value_off">Disattivato</string>
+    <string name="sync_override_value_on">Attivato</string>
     <string name="sync_pause">Pausa</string>
     <string name="sync_plan_changed_help">Il contenuto della cartella è cambiato durante la sincronizzazione, quindi è stato sospeso prima di continuare. Controllare entrambe le cartelle e eventuali modifiche parziali, risolverle manualmente, quindi riprovare.Se i file verranno eliminati, controllare il nuovo elenco di eliminazione prima di approvare.</string>
     <string name="sync_preview_changes">Anteprima delle modifiche</string>
@@ -824,7 +773,7 @@
     <string name="sync_resolution_preview_help">I file di destinazione esistenti potrebbero essere sovrascritti. Le eliminazioni sono elencate sotto. Sync controllerà che i contenuti confrontati non siano stati modificati prima di applicare le scelte.</string>
     <string name="sync_resolution_preview_title">Revisione prima di applicare</string>
     <string name="sync_resolution_refresh">Aggiorna il confronto</string>
-    <string name="sync_resolution_reload">Reload comparison</string>
+    <string name="sync_resolution_reload">Ricarica il confronto</string>
     <string name="sync_resolution_review">Rivedere le modifiche</string>
     <string name="sync_resolution_right_only">Presente solo a destra</string>
     <string name="sync_resolution_same_size_differs">I contenuti differiscono nonostante le stesse dimensioni</string>
@@ -1120,11 +1069,11 @@
     <string name="video_controls_seek_forward">Avanti 10 secondi</string>
     <string name="video_controls_seek_position">Posizione di riproduzione</string>
     <string name="video_controls_speed_value">x%1$.2f</string>
-    <string name="video_controls_volume">Volume %1$d%%</string>
+    <string name="video_controls_volume">Volume: %1$d%%</string>
     <string name="video_details_title">Dettagli del video</string>
     <string name="video_preview_failed">Questo video non è stato riprodotto.</string>
     <string name="video_preview_pause">Pausa</string>
-    <string name="video_preview_play">Gioca</string>
+    <string name="video_preview_play">Riproduci</string>
     <string-array name="archive_name_encoding_options">
         <item>Rilevare automaticamente di nuovo</item>
         <item>UTF-8</item>
@@ -1142,29 +1091,6 @@
         <item>7</item>
         <item>8</item>
         <item>9 — Il più alto</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Lingua di default</item>

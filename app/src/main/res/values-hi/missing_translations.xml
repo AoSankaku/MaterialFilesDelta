@@ -634,57 +634,6 @@
     <string name="open_navigation_drawer">नेविगेशन ड्रायर खोलें</string>
     <string name="open_settings">विन्यास खोलें</string>
     <string name="paste">चिपकाएं</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">प्रशासक</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">फ़ाइल नाम एनकोडिंग</string>
-    <string name="pref_key_black_night_mode">रात</string>
-    <string name="pref_key_bookmark_directories">पसंदीदा</string>
-    <string name="pref_key_create_archive_type">अभिलेख प्रकार</string>
-    <string name="pref_key_file_list_animation">फ़ाइल सूची एनिमेशन</string>
-    <string name="pref_key_file_list_default_directory">डिफ़ॉल्ट फ़ाइल सूची</string>
-    <string name="pref_key_file_list_name_priority_symbols">फ़ाइल सूची नाम</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">लंबे क्लिक पर चयन के दौरान खोलें</string>
-    <string name="pref_key_file_list_persistent_drawer_open">फ़ाइल सूची</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">फ़ाइल सूची ताज़ा करें</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">टैप पर फ़ाइल सूची चुनें</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">प्रतीक टैप पर फ़ाइल सूची से छवियाँ चुनें</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">प्रतीक टैप पर अन्य फ़ाइलों को चुनें</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">टैप पर वीडियो चुनें</string>
-    <string name="pref_key_file_list_show_hidden_files">छुपी फ़ाइलें दिखाएँ</string>
-    <string name="pref_key_file_list_sort_options">फ़ाइल सूची क्रमबद्ध विकल्प</string>
-    <string name="pref_key_file_list_use_storage_names">फ़ाइल_ सूची_ उपयोग_ भंडारण_ नाम</string>
-    <string name="pref_key_file_list_view_type">फ़ाइल सूची दृश्य प्रकार</string>
-    <string name="pref_key_file_name_ellipsize">फ़ाइल नाम</string>
-    <string name="pref_key_ftp_server_anonymous_login">ftp सर्वर</string>
-    <string name="pref_key_ftp_server_home_directory">key_ftp_server_home_directory</string>
-    <string name="pref_key_ftp_server_password">key_ftp_server_password</string>
-    <string name="pref_key_ftp_server_port">key_ftp_server_port</string>
-    <string name="pref_key_ftp_server_state">ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">key_ftp_server_username</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">कुंजी लोकेल</string>
-    <string name="pref_key_material_design_3">कुंजी_ सामग्री_ डिजाइन_ 3</string>
-    <string name="pref_key_media_viewer_include_videos">मीडिया_ प्रदर्शक_ वीडियो_ शामिल करें</string>
-    <string name="pref_key_night_mode">रात</string>
-    <string name="pref_key_open_apk_default_action">डिफ़ॉल्ट</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">थम्बनेल के लिए रिमोट फ़ाइलों को पढ़ें</string>
-    <string name="pref_key_root_storage_visibility_overridden">key_root_storage_visibility_overridden कुंजी मूल भंडारण दृश्यता ओवरराइड</string>
-    <string name="pref_key_root_strategy">कुंजी_ मूल_ रणनीति</string>
-    <string name="pref_key_show_cryptomator_thumbnail">क्रिप्टोमैटर</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">thumbnail_pre_28</string>
-    <string name="pref_key_standard_directory_settings">डिरेक्ट्री</string>
-    <string name="pref_key_storages">कुंजी भंडार (_s)</string>
-    <string name="pref_key_terminal_component">टर्मिनल अवयव</string>
-    <string name="pref_key_theme_color">रंग</string>
-    <string name="pref_key_webdav_directory_parallelism">वेब- डीएवी निर्देशिका समानांतर</string>
     <string name="raw_vault_continue">जारी रखें</string>
     <string name="raw_vault_open_action">सामान्य फ़ोल्डर के रूप में खोलें</string>
     <string name="raw_vault_warning_message">इस फ़ोल्डर में गुप्त भंडार आंकड़ा है और गुप्त रखा जाएगा. इन फ़ाइलों को सामान्य फ़ाइल के रूप में संपादित, खिसकाएँ या मिटाएँ भंडार को खराब कर सकता है.</string>
@@ -1021,15 +970,15 @@
     <string name="sync_empty">अभी कोई सिंक कार्य नहीं.</string>
     <string name="sync_error_help">जाँचें कि दोनों फ़ोल्डर उपलब्ध और लिखने योग्य हैं, और कि दूरस्थ भंडारण जुड़ा हुआ है. अस्थायी फ़ाइलें .materialfiles-sync- से शुरू होकर एक विच्छेदित हस्तांतरण के बाद भी रह सकती हैं.</string>
     <string name="sync_eta_collecting">%1$s समय बचा: कुल कार्य की गणना कर रहा है...</string>
-    <string name="sync_eta_days">%1$d के बारे में d</string>
-    <string name="sync_eta_days_hours">%1$d के बारे में d %2$d h</string>
+    <string name="sync_eta_days">लगभग %1$d दिन</string>
+    <string name="sync_eta_days_hours">लगभग %1$d दिन %2$d घंटे</string>
     <string name="sync_eta_estimating">%1$s समय बचा: अनुमान लगा रहा है...</string>
     <string name="sync_eta_final_check_follows">अंतिम चरण में एक निरीक्षण कक्ष बनाया जाता है।</string>
     <string name="sync_eta_final_phase">अंतिम सत्यापन</string>
     <string name="sync_eta_finished">%1$s पूरा</string>
     <string name="sync_eta_finishing">जल्द ही समाप्त हो रहा है</string>
-    <string name="sync_eta_hours">%1$d h के बारे में</string>
-    <string name="sync_eta_hours_minutes">about %1$d h %2$d min</string>
+    <string name="sync_eta_hours">लगभग %1$d घंटे</string>
+    <string name="sync_eta_hours_minutes">लगभग %1$d घंटे %2$d मिनट</string>
     <string name="sync_eta_remaining">%1$s समय बचा: %2$s</string>
     <string name="sync_eta_scan_phase">स्कैन</string>
     <string name="sync_eta_transfer_phase">स्थानांतरण</string>
@@ -1488,7 +1437,7 @@
     <string name="sync_status_filename_collision">फ़ाइलनाम टक्कर</string>
     <string name="sync_status_idle">तैयार</string>
     <string name="sync_status_mobile_data">गैर- मोबाइल कनेक्शन के लिए इंतजार कर रहा है</string>
-    <string name="sync_status_paused">ठहरा</string>
+    <string name="sync_status_paused">रुका हुआ</string>
     <string name="sync_status_plan_changed">फ़ोल्डर परिवर्तनों को समीक्षा की आवश्यकता है</string>
     <string name="sync_status_previous_result_unavailable">पिछला परिणाम उपलब्ध नहीं है</string>
     <string name="sync_status_recovery_required">पुनर्प्राप्ति आवश्यक</string>
@@ -1738,8 +1687,8 @@
     <string name="video_controls_volume">मात्रा %1$d%%</string>
     <string name="video_details_title">वीडियो विवरण</string>
     <string name="video_preview_failed">यह वीडियो बजाया नहीं जा सका.</string>
-    <string name="video_preview_pause">ठहरा</string>
-    <string name="video_preview_play">बजाएँ</string>
+    <string name="video_preview_pause">ठहराएँ</string>
+    <string name="video_preview_play">चलाएँ</string>
     <string name="view">दृश्य</string>
     <string-array name="archive_name_encoding_options">
         <item>स्वचालित फिर से पता लगाएँ</item>
@@ -1773,29 +1722,6 @@
         <item>यूआईडी सेट करें</item>
         <item>जीआईडी सेट करें</item>
         <item>चिपकने वाला बिट</item>
-    </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
     </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>भाषा डिफ़ॉल्ट</item>

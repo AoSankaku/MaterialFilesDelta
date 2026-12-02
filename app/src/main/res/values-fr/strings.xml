@@ -461,7 +461,7 @@
     <string name="file_properties_checksum_compare_match_format">Correspond à la somme de contrôle %1$s</string>
     <string name="file_properties_checksum_compare_prefix_match_format">Correspond au prefix de la somme de contrôle %1$s</string>
     <string name="file_properties_checksum_compare_no_match">Aucune somme de contrôle correspondante trouvée</string>
-    <string name="storage_file_system_root_title">Root</string>
+    <string name="storage_file_system_root_title">Racine</string>
     <string name="storage_list_title">Support de stockage</string>
     <string name="storage_list_empty">Pas de support de stockage</string>
     <string name="storage_add_storage_title">Ajouter un support de stockage</string>
@@ -645,7 +645,7 @@
     <string name="ftp_server_writable_title">Autoriser l\'écriture</string>
     <string name="settings_title">Réglages</string>
     <string name="settings_interface_title">Interface</string>
-    <string name="settings_locale_title">Langage </string>
+    <string name="settings_locale_title">Langue</string>
     <string name="settings_theme_color_title">Couleur du thème</string>
     <string name="settings_theme_color_summary">Couleur qui apparaît le plus souvent dans l’application</string>
     <string name="settings_material_design_3_title">Material Design 3</string>

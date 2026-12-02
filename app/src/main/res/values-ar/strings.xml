@@ -534,8 +534,8 @@
     <string name="file_properties_apk_requested_permissions_zero">لا توجد أذونات مطلوبة</string>
     <plurals name="file_properties_apk_requested_permissions_positive_format">
         <item quantity="zero">طُلب %1$,d إذن</item>
-        <item quantity="one">طُلب إذن</item>
-        <item quantity="two">طُلب %1$,d إذنان</item>
+        <item quantity="one">عدد الأذونات المطلوبة: %1$,d</item>
+        <item quantity="two">عدد الأذونات المطلوبة: %1$,d</item>
         <item quantity="few">طُلب %1$,d أذونات</item>
         <item quantity="many">طُلب %1$,d إذن</item>
         <item quantity="other">طُلب %1$,d إذن</item>
@@ -733,7 +733,7 @@
     <string name="ftp_server_writable_title">اسمح بالكتابة</string>
     <string name="settings_title">الإعدادات</string>
     <string name="settings_interface_title">واجهة المستخدم</string>
-    <string name="settings_locale_title">لغة</string>
+    <string name="settings_locale_title">اللغة</string>
     <string name="settings_theme_color_title">لون السمة</string>
     <string name="settings_theme_color_summary">اللون الذي يظهر بشكل متكرر في التطبيق</string>
     <string name="settings_material_design_3_title">تصميم ماتيريال 3</string>

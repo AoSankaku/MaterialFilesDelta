@@ -461,7 +461,7 @@
     <string name="file_properties_checksum_compare_match_format">Corresponde ao cálculo de hash %1$s</string>
     <string name="file_properties_checksum_compare_prefix_match_format">Corresponde ao prefixo do cálculo de hash %1$s</string>
     <string name="file_properties_checksum_compare_no_match">Nenhum cálculo de hash correspondente encontrado</string>
-    <string name="storage_file_system_root_title">Root</string>
+    <string name="storage_file_system_root_title">Raiz</string>
     <string name="storage_list_title">Armazenamento</string>
     <string name="storage_list_empty">Nenhum armazenamento</string>
     <string name="storage_add_storage_title">Adicionar armazenamento</string>

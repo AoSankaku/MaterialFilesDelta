@@ -285,7 +285,7 @@
     <string name="default_">Lalai</string>
     <string name="delete">Hapuskan</string>
     <string name="discard">Buang</string>
-    <string name="edit">Edit</string>
+    <string name="edit">Sunting</string>
     <string name="empty">Kosong</string>
     <string name="empty_placeholder">(Kosong)</string>
     <string name="error">Ralat</string>
@@ -399,7 +399,7 @@
     <string name="file_list_action_sort_by_type">Jenis</string>
     <string name="file_list_action_sort_directories_first">Folder pertama</string>
     <string name="file_list_action_sort_order_ascending">Meningkat</string>
-    <string name="file_list_action_view_grid">Grid</string>
+    <string name="file_list_action_view_grid">Paparan grid</string>
     <string name="file_list_action_view_list">Senarai</string>
     <string name="file_list_action_view_sort">Lihat dan isih</string>
     <string name="file_list_action_view_sort_path_specific">Hanya untuk folder ini</string>
@@ -496,7 +496,7 @@
     <string name="file_properties_image_f_number">Bukaan</string>
     <string name="file_properties_image_focal_length">Jarak fokus</string>
     <string name="file_properties_image_focal_length_format">%1$.2f mm</string>
-    <string name="file_properties_image_gps_altitude">Altitude</string>
+    <string name="file_properties_image_gps_altitude">Altitud</string>
     <string name="file_properties_image_gps_altitude_format">%1$,.3f m</string>
     <string name="file_properties_image_photographic_sensitivity">Setara ISO</string>
     <string name="file_properties_image_photographic_sensitivity_format">ISO %1$d</string>
@@ -535,7 +535,7 @@
     <string name="file_replace_message_format">Ganti \"%1$s\"?</string>
     <string name="file_type_name_apk">pakej Android</string>
     <string name="file_type_name_archive">arkib %1$s</string>
-    <string name="file_type_name_audio">%1$s audio</string>
+    <string name="file_type_name_audio">Audio %1$s</string>
     <string name="file_type_name_calendar">kalendar %1$s</string>
     <string name="file_type_name_certificate">sijil %1$s</string>
     <string name="file_type_name_code">Dokumen %1$s</string>
@@ -634,57 +634,6 @@
     <string name="open_navigation_drawer">Buka laci navigasi</string>
     <string name="open_settings">Buka tetapan</string>
     <string name="paste">Tepek</string>
-    <string name="pref_default_value_archive_file_name_encoding">UTF-8</string>
-    <string name="pref_default_value_empty" />
-    <string name="pref_default_value_file_list_view_type">0</string>
-    <string name="pref_default_value_file_name_ellipsize">1</string>
-    <string name="pref_default_value_ftp_server_username">admin</string>
-    <string name="pref_default_value_night_mode">0</string>
-    <string name="pref_default_value_open_apk_default_action">2</string>
-    <string name="pref_default_value_root_strategy">1</string>
-    <string name="pref_default_value_terminal_component" />
-    <string name="pref_default_value_theme_color">0</string>
-    <string name="pref_key_archive_file_name_encoding">key_archive_file_name_encoding</string>
-    <string name="pref_key_black_night_mode">key_black_night_mode</string>
-    <string name="pref_key_bookmark_directories">folder_bookmark</string>
-    <string name="pref_key_create_archive_type">jenis_ciptaan_arkib</string>
-    <string name="pref_key_file_list_animation">key_file_list_animation</string>
-    <string name="pref_key_file_list_default_directory">direktori_piawai_senarai_fail</string>
-    <string name="pref_key_file_list_name_priority_symbols">key_file_list_name_priority_symbols</string>
-    <string name="pref_key_file_list_open_on_long_click_while_selecting">key_file_list_open_on_long_click_while_selecting</string>
-    <string name="pref_key_file_list_persistent_drawer_open">key_file_list_persistent_drawer_open</string>
-    <string name="pref_key_file_list_refresh_on_pane_switch">key_file_list_refresh_on_pane_switch</string>
-    <string name="pref_key_file_list_select_folders_on_icon_tap">key_file_list_select_folders_on_icon_tap</string>
-    <string name="pref_key_file_list_select_images_on_icon_tap">key_file_list_select_images_on_icon_tap</string>
-    <string name="pref_key_file_list_select_other_files_on_icon_tap">key_file_list_select_other_files_on_icon_tap</string>
-    <string name="pref_key_file_list_select_videos_on_icon_tap">key_file_list_select_videos_on_icon_tap</string>
-    <string name="pref_key_file_list_show_hidden_files">key_file_list_show_hidden_files</string>
-    <string name="pref_key_file_list_sort_options">key_file_list_sort_options</string>
-    <string name="pref_key_file_list_use_storage_names">nama_storage_guna_senarai_fail</string>
-    <string name="pref_key_file_list_view_type">jenis_lihat_senarai_fail</string>
-    <string name="pref_key_file_name_ellipsize">nama_fail_ellipsize</string>
-    <string name="pref_key_ftp_server_anonymous_login">key_ftp_server_anonymous_login</string>
-    <string name="pref_key_ftp_server_home_directory">key_ftp_server_home_directory</string>
-    <string name="pref_key_ftp_server_password">katalaluan_pelayan_ftp</string>
-    <string name="pref_key_ftp_server_port">port_pelayan_ftp</string>
-    <string name="pref_key_ftp_server_state">key_ftp_server_state</string>
-    <string name="pref_key_ftp_server_username">nama_pelayan_ftp_nama_pengguna</string>
-    <string name="pref_key_ftp_server_writable">key_ftp_server_writable</string>
-    <string name="pref_key_locale">key_locale</string>
-    <string name="pref_key_material_design_3">key_material_design_3</string>
-    <string name="pref_key_media_viewer_include_videos">media_viewer_include_videos</string>
-    <string name="pref_key_night_mode">key_night_mode</string>
-    <string name="pref_key_open_apk_default_action">key_open_apk_default_action</string>
-    <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
-    <string name="pref_key_root_storage_visibility_overridden">key_root_storage_visibility_overridden</string>
-    <string name="pref_key_root_strategy">key_root_strategy</string>
-    <string name="pref_key_show_cryptomator_thumbnail">key_show_cryptomator_thumbnail</string>
-    <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
-    <string name="pref_key_standard_directory_settings">direktori_standar</string>
-    <string name="pref_key_storages">storan_key</string>
-    <string name="pref_key_terminal_component">komponen_terminal</string>
-    <string name="pref_key_theme_color">key_theme_color</string>
-    <string name="pref_key_webdav_directory_parallelism">key_webdav_directory_parallelism</string>
     <string name="raw_vault_continue">Teruskan</string>
     <string name="raw_vault_open_action">Buka sebagai folder biasa</string>
     <string name="raw_vault_warning_message">Folder ini mengandungi data peti simpanan yang disulitkan dan akan kekal disulitkan. Menyunting, memindahkan atau memadam fail-fail ini sebagai fail biasa boleh merosakkan peti simpanan.</string>
@@ -978,7 +927,7 @@
     <string name="storage_edit_webdav_server_title_edit">Sunting pelayan WebDAV</string>
     <string name="storage_edit_webdav_server_username">Nama Pengguna</string>
     <string name="storage_edit_webdav_server_username_error_empty">Masukkan nama pengguna</string>
-    <string name="storage_file_system_root_title">Root</string>
+    <string name="storage_file_system_root_title">Direktori akar</string>
     <string name="storage_list_empty">Tiada storan</string>
     <string name="storage_list_title">Storan</string>
     <string name="storage_permission_permanently_denied_message">Aplikasi memerlukan keizinan untuk mengakses fail. Sila berikan keizinan \"Storage\" dalam tetapan sistem.</string>
@@ -1021,17 +970,17 @@
     <string name="sync_empty">Tiada tugas penyegerakan lagi.</string>
     <string name="sync_error_help">Semak sama ada kedua-dua folder tersedia dan boleh tulis, dan penyimpanan jauh disambungkan. Fail sementara bermula dengan .materialfiles-sync- mungkin kekal selepas pemindahan terganggu.</string>
     <string name="sync_eta_collecting">%1$s masa yang tinggal: mengira kerja keseluruhan...</string>
-    <string name="sync_eta_days">tentang %1$d d</string>
-    <string name="sync_eta_days_hours">tentang %1$d d %2$d h</string>
+    <string name="sync_eta_days">kira-kira %1$d hari</string>
+    <string name="sync_eta_days_hours">kira-kira %1$d hari %2$d jam</string>
     <string name="sync_eta_estimating">%1$s masa yang tinggal: memperkirakan...</string>
     <string name="sync_eta_final_check_follows">Periksaan folder akhir diikuti pemindahan.</string>
     <string name="sync_eta_final_phase">Pengesahan akhir</string>
     <string name="sync_eta_finished">%1$s selesai</string>
     <string name="sync_eta_finishing">selesai tidak lama lagi</string>
-    <string name="sync_eta_hours">tentang %1$d h</string>
-    <string name="sync_eta_hours_minutes">sekitar %1$d h %2$d min</string>
+    <string name="sync_eta_hours">kira-kira %1$d jam</string>
+    <string name="sync_eta_hours_minutes">kira-kira %1$d jam %2$d min</string>
     <string name="sync_eta_remaining">%1$s masa yang tinggal: %2$s</string>
-    <string name="sync_eta_scan_phase">Imbas</string>
+    <string name="sync_eta_scan_phase">Imbasan</string>
     <string name="sync_eta_transfer_phase">Pemindahan</string>
     <string name="sync_eta_under_minute">kira-kira satu minit atau kurang</string>
     <string name="sync_folder_not_selected">Folder tidak dipilih</string>
@@ -1541,7 +1490,7 @@
     <string name="sync_task_status_content_description">Status semasa: %1$s</string>
     <string name="sync_task_toggle_failed">Tidak dapat menyimpan tetapan OFF/ON tugas ini.</string>
     <string name="sync_tasks_heading">Segerakkan tugas</string>
-    <string name="sync_title">Folder Segerakkan</string>
+    <string name="sync_title">Penyegerakan folder</string>
     <string name="sync_unavailable">Segerakkan tidak tersedia.</string>
     <string name="sync_unsupported_vault">Folder didalam peti Cryptomator yang tidak dikunci tidak boleh disimpan untuk disegerakkan. Pilih folder biasa sebagai gantinya.</string>
     <string name="system_default">Default Sistem</string>
@@ -1739,7 +1688,7 @@
     <string name="video_details_title">Perincian Video</string>
     <string name="video_preview_failed">Video ini tidak dapat dimainkan.</string>
     <string name="video_preview_pause">Jeda</string>
-    <string name="video_preview_play">Main</string>
+    <string name="video_preview_play">Mainkan</string>
     <string name="view">Paparan</string>
     <string-array name="archive_name_encoding_options">
         <item>Autokesan semula</item>
@@ -1774,29 +1723,6 @@
         <item>Tetapkan GID</item>
         <item>Bit Lekat</item>
     </string-array>
-    <string-array name="pref_entry_values_file_name_ellipsize">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
-    <string-array name="pref_entry_values_night_mode">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-        <item>4</item>
-    </string-array>
-    <string-array name="pref_entry_values_open_apk_default_action">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-    <string-array name="pref_entry_values_root_strategy">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
     <string-array name="settings_file_date_format_entries">
         <item>Bahasa default</item>
         <item>Tahun-bulan-hari (2026-10-03)</item>
@@ -1808,7 +1734,7 @@
         <item>Elipskan permulaan</item>
         <item>Elipskan tengah</item>
         <item>Elipskan hujung</item>
-        <item>Marquee</item>
+        <item>Tatal</item>
     </string-array>
     <string-array name="settings_night_mode_entries">
         <item>Ikut sistem</item>

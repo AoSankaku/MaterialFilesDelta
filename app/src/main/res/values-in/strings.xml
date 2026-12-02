@@ -257,7 +257,7 @@
     <string name="file_list_path_error_invalid">Jalur tidak valid</string>
     <string name="file_list_action_view_sort">Lihat dan urutkan</string>
     <string name="file_list_action_view_list">Daftar</string>
-    <string name="file_list_action_view_grid">Grid</string>
+    <string name="file_list_action_view_grid">Kisi</string>
     <string name="file_list_action_sort_by_name">Nama</string>
     <string name="file_list_action_sort_by_type">Tipe</string>
     <string name="file_list_action_sort_by_size">Ukuran</string>
@@ -397,7 +397,7 @@
     <string name="file_properties_checksum_compare_match_format">Cocok %1$s checksum</string>
     <string name="file_properties_checksum_compare_prefix_match_format">Cocok prefiks dari %1$s checksum</string>
     <string name="file_properties_checksum_compare_no_match">Tidak ditemukan checksum yang cocok</string>
-    <string name="storage_file_system_root_title">Root</string>
+    <string name="storage_file_system_root_title">Direktori akar</string>
     <string name="storage_list_title">Penyimpanan</string>
     <string name="storage_list_empty">Tidak ada penyimpanan</string>
     <string name="storage_add_storage_title">Tambah penyimpanan</string>
@@ -600,7 +600,7 @@
         <item>Elipsis di awal</item>
         <item>Elipsis di tengah</item>
         <item>Elipsis di akhir</item>
-        <item>Marquee</item>
+        <item>Gulir</item>
     </string-array>
     <string name="settings_behavior_title">Perilaku</string>
     <string name="settings_default_directory_title">Folder default</string>

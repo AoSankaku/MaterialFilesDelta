@@ -282,6 +282,7 @@
     <string name="file_list_action_create_directory">文件夹</string>
 
     <string name="file_item_description_separator">"    "</string>
+    <string name="file_item_action_open">打开</string>
     <string name="file_item_action_open_with">打开方式</string>
     <string name="file_item_action_extract">提取</string>
     <string name="file_item_action_archive">压缩</string>

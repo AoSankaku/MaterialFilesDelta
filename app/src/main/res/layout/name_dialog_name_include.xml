@@ -15,13 +15,13 @@
         android:layout_marginEnd="?dialogPreferredPadding"
         android:layout_marginTop="4dp">
 
-        <com.google.android.material.textfield.TextInputEditText
+        <me.zhanghai.android.files.filelist.FileNameEditText
             android:id="@+id/nameEdit"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:importantForAutofill="no"
             android:inputType="text">
             <requestFocus />
-        </com.google.android.material.textfield.TextInputEditText>
+        </me.zhanghai.android.files.filelist.FileNameEditText>
     </com.google.android.material.textfield.TextInputLayout>
 </merge>

@@ -316,6 +316,7 @@
     <string name="file_install_apk_from_background_title_format">“%1$s” संस्थापित करने के लिए तैयार है</string>
     <string name="file_item_action_archive">संपीड़ित करें</string>
     <string name="file_item_action_extract">निकालें</string>
+    <string name="file_item_action_open">खोलें</string>
     <string name="file_item_action_open_with">के साथ खोलें</string>
     <string name="file_item_action_properties">गुण</string>
     <string name="file_item_description_separator">\u0020\u0020\u0020\u0020</string>

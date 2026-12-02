@@ -17,6 +17,11 @@
         android:visible="false" />
 
     <item
+        android:id="@id/action_open"
+        android:title="@string/file_item_action_open"
+        android:visible="false" />
+
+    <item
         android:id="@+id/action_open_with"
         android:title="@string/file_item_action_open_with" />
 

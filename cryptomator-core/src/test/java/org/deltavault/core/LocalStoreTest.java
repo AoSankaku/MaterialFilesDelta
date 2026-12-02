@@ -25,6 +25,48 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 
 public class LocalStoreTest {
+    @Test public void ordinaryEntryRenameDoesNotReplaceAnExistingDestination() throws Exception {
+        MemoryTree tree = new MemoryTree();
+        byte[] source = bytes("source ciphertext");
+        byte[] destination = bytes("destination ciphertext");
+        tree.file("root", "source.c9r", source);
+        tree.file("root", "target.c9r", destination);
+        LocalStore store = new LocalStore(tree);
+
+        assertThrows(java.nio.file.FileAlreadyExistsException.class,
+                () -> store.renameEntry("source.c9r", "target.c9r"));
+        assertArrayEquals(source, tree.dataAt("root", "source.c9r"));
+        assertArrayEquals(destination, tree.dataAt("root", "target.c9r"));
+
+        store.renameEntry("source.c9r", "renamed.c9r");
+        assertNull(tree.dataAtOrNull("root", "source.c9r"));
+        assertArrayEquals(source, tree.dataAt("root", "renamed.c9r"));
+        store.close();
+    }
+
+    @Test public void stagedRenameRechecksPublishedCiphertextBeforeRemovingSource() throws Exception {
+        MemoryTree tree = new MemoryTree();
+        byte[] source = bytes("same encrypted payload");
+        tree.file("root", "source.c9r", source);
+        String stageName = java.util.UUID.randomUUID() + ".upload";
+        tree.file("root", stageName, source);
+        LocalStore store = new LocalStore(tree);
+        tree.afterNextRename = () -> tree.afterNextRename = () ->
+                tree.replace("root", "renamed.c9r", bytes("external replacement"));
+
+        assertThrows(IOException.class, () -> store.publishRenamedEntry(
+                "source.c9r", stageName, "renamed.c9r", null));
+
+        assertArrayEquals(source, tree.dataAt("root", "source.c9r"));
+        assertNull(tree.dataAtOrNull("root", "renamed.c9r"));
+        List<LocalStore.Document> hiddenEntries = tree.children("root").stream()
+                .filter(document -> document.name.matches("[0-9a-f-]{36}\\.upload")).toList();
+        assertEquals(1, hiddenEntries.size());
+        assertArrayEquals(bytes("external replacement"),
+                tree.dataAt("root", hiddenEntries.get(0).name));
+        store.close();
+    }
+
     @Test public void readsCiphertextWithContentEtagAndWipesBlob() throws Exception {
         MemoryTree tree = new MemoryTree();
         tree.file("root", "file.c9r", bytes("ciphertext"));

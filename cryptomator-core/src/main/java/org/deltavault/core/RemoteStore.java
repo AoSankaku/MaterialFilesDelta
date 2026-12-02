@@ -52,6 +52,12 @@ public interface RemoteStore extends AutoCloseable {
     default void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
         throw new IOException("This storage provider does not support streamed create-only writes");
     }
+    /** Creates a streamed ciphertext object and preserves its modification time when supported. */
+    default void putStream(
+            String path, ReadableByteChannel ciphertext, long ciphertextSize, Long lastModifiedMillis
+    ) throws IOException {
+        putStream(path, ciphertext, ciphertextSize);
+    }
     /**
      * Replaces an existing object from exactly {@code ciphertextSize} streamed bytes if its
      * current strong ETag still matches. Implementations must stage and verify the complete
@@ -64,5 +70,19 @@ public interface RemoteStore extends AutoCloseable {
     void mkdir(String path) throws IOException;
     /** Publish a completed staged object atomically; never replace a destination. */
     void move(String sourcePath, String destinationPath) throws IOException;
+    /** Rename one existing entry to an absent sibling without replacing it. */
+    default void renameEntry(String sourcePath, String destinationPath) throws IOException {
+        throw new IOException("This storage provider does not support entry renames");
+    }
+    /**
+     * Replaces a logical name using a completed same-folder upload stage. The original must
+     * remain visible until the staged entry has been published and verified. Implementations
+     * must retire the original through a hidden name before recursively deleting it.
+     */
+    default void publishRenamedEntry(
+            String sourcePath, String stagePath, String destinationPath, byte[] expectedNameMapping
+    ) throws IOException {
+        throw new IOException("This storage provider does not support staged entry renames");
+    }
     @Override void close();
 }

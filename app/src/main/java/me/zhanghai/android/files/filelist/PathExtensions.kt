@@ -23,6 +23,8 @@ import me.zhanghai.android.files.provider.document.resolver.DocumentResolver
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isSolidExplorerPath
 import me.zhanghai.android.files.settings.Settings
 import me.zhanghai.android.files.storage.StorageVolumeListLiveData
 import me.zhanghai.android.files.util.valueCompat
@@ -33,6 +35,10 @@ val Path.name: String
         isArchivePath -> archiveFile.fileName.toString()
         else -> "/"
     }
+
+internal val Path.canRenameVaultEntry: Boolean
+    get() = isCryptomatorPath && parent != null && !isLockedCryptomatorPath &&
+        !isSolidExplorerPath && !fileSystem.isReadOnly
 
 /** A label for the pane heading; file operations still use the actual path and name. */
 fun Path.getStorageDisplayName(context: Context): String {

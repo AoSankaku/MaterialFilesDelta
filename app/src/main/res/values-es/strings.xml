@@ -340,6 +340,7 @@
     <string name="file_list_action_create_directory">Carpeta</string>
 
     <string name="file_item_description_separator">\u0020\u0020\u0020\u0020</string>
+    <string name="file_item_action_open">Abrir</string>
     <string name="file_item_action_open_with">Abrir con</string>
     <string name="file_item_action_extract">Extraer</string>
     <string name="file_item_action_archive">Comprimir</string>

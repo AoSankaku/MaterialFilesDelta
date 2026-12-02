@@ -316,6 +316,7 @@
     <string name="file_install_apk_from_background_title_format">“%1$s” sedia untuk dipasang</string>
     <string name="file_item_action_archive">Mampat</string>
     <string name="file_item_action_extract">Ekstrak</string>
+    <string name="file_item_action_open">Buka</string>
     <string name="file_item_action_open_with">Buka dengan</string>
     <string name="file_item_action_properties">Ciri-ciri</string>
     <string name="file_item_description_separator">\u0020\u0020\u0020\u0020</string>

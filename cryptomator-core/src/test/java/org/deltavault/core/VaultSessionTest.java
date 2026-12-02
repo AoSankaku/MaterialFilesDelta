@@ -371,6 +371,75 @@ public class VaultSessionTest {
 	}
 
 	@Test
+	public void renamesFilesAndDirectoriesAcrossC9rAndC9sWithoutChangingContents() throws Exception {
+		Path root = localFolders.newFolder("rename-local-vault").toPath();
+		Files.write(root.resolve("masterkey.cryptomator"), fixtureMasterkeyFile);
+		Files.write(root.resolve("vault.cryptomator"), vaultConfig("SIV_GCM"));
+		Files.createDirectories(root.resolve(directoryPathForId("SIV_GCM", "")));
+		LocalStore store = new LocalStore(new DiskTree(root));
+		byte[] fileContents = "the same encrypted file must survive each rename".getBytes(StandardCharsets.UTF_8);
+		byte[] nestedContents = "nested contents".getBytes(StandardCharsets.UTF_8);
+		try (VaultSession session = VaultSession.unlock(store, PASSWORD.clone())) {
+			session.writeNew("", "first.txt", fileContents);
+			VaultSession.Node shortFile = session.rename(find(session.list(""), "first.txt"), "second.txt");
+			assertTrue(shortFile.path.endsWith(".c9r"));
+			String longName = "long-" + "x".repeat(230) + ".txt";
+			VaultSession.Node longFile = session.rename(shortFile, longName);
+			assertTrue(longFile.path.endsWith(".c9s"));
+			byte[] previousCiphertext;
+			try (RemoteStore.Blob blob = store.get(longFile.path + "/contents.c9r", 17 * 1024 * 1024)) {
+				previousCiphertext = blob.bytes.clone();
+			}
+			String editEtag;
+			try (VaultSession.ReadFile read = session.read(longFile)) { editEtag = read.etag; }
+			byte[] editedContents = "edited long file".getBytes(StandardCharsets.UTF_8);
+			session.overwrite(longFile, editedContents, editEtag);
+			String longerName = "long-" + "y".repeat(230) + ".md";
+			VaultSession.Node longerFile = session.rename(longFile, longerName);
+			assertTrue(longerFile.path.endsWith(".c9s"));
+			String parentDataPath = directoryPathForId("SIV_GCM", "");
+			RemoteStore.Entry retiredWrapper = store.list(parentDataPath).stream()
+					.filter(entry -> entry.directory && entry.path.matches(".*[0-9a-f-]{36}\\.upload"))
+					.findFirst().orElseThrow();
+			RemoteStore.Entry retainedCiphertext = store.list(retiredWrapper.path).stream()
+					.filter(entry -> LocalStore.isRecoveryName(entry.path.substring(entry.path.lastIndexOf('/') + 1)))
+					.findFirst().orElseThrow();
+			try (RemoteStore.Blob blob = store.get(retainedCiphertext.path, 17 * 1024 * 1024)) {
+				assertArrayEquals(previousCiphertext, blob.bytes);
+			}
+			Arrays.fill(previousCiphertext, (byte) 0);
+			VaultSession.Node renamedBack = session.rename(longerFile, "final.txt");
+			assertTrue(renamedBack.path.endsWith(".c9r"));
+			try (VaultSession.ReadFile read = session.read(renamedBack)) {
+				assertArrayEquals(editedContents, read.bytes);
+			}
+
+			session.writeNew("", "occupied.txt", new byte[]{1});
+			assertThrows(java.nio.file.FileAlreadyExistsException.class,
+					() -> session.rename(renamedBack, "occupied.txt"));
+			assertEquals("final.txt", find(session.list(""), "final.txt").name);
+			assertEquals("occupied.txt", find(session.list(""), "occupied.txt").name);
+
+			session.createDirectory("", "folder");
+			VaultSession.Node folder = find(session.list(""), "folder");
+			session.writeNew(folder.directoryId, "nested.md", nestedContents);
+			String longFolderName = "folder-" + "z".repeat(230);
+			VaultSession.Node shortenedFolder = session.rename(folder, longFolderName);
+			assertTrue(shortenedFolder.path.endsWith(".c9s"));
+			assertEquals(folder.directoryId, shortenedFolder.directoryId);
+			VaultSession.Node restoredFolder = session.rename(shortenedFolder, "folder-again");
+			assertTrue(restoredFolder.path.endsWith(".c9r"));
+			assertEquals(folder.directoryId, restoredFolder.directoryId);
+			try (VaultSession.ReadFile nested = session.read(find(session.list(restoredFolder.directoryId), "nested.md"))) {
+				assertArrayEquals(nestedContents, nested.bytes);
+			}
+			assertFalse(session.list("").stream().anyMatch(node -> node.path.endsWith(".upload")));
+			assertTrue(store.list(parentDataPath).stream().anyMatch(entry ->
+					entry.directory && entry.path.matches(".*[0-9a-f-]{36}\\.upload")));
+		}
+	}
+
+	@Test
 	public void localVaultRoundTripsFilesFoldersAndRecoverableEditsWithChangingDocumentIds() throws Exception {
 		for (String combo : List.of("SIV_GCM", "SIV_CTRMAC")) {
 			Path root = localFolders.newFolder(combo).toPath();
@@ -636,6 +705,44 @@ public class VaultSessionTest {
 			try (var children = Files.list(path(id))) { return children.map(this::document).toList(); }
 		}
 		@Override public InputStream read(String id) throws IOException { return Files.newInputStream(path(id)); }
+		@Override public RemoteStore.Reader openReader(String id) throws IOException {
+			byte[] bytes = Files.readAllBytes(path(id));
+			return new RemoteStore.Reader() {
+				private boolean closed;
+				@Override public long size() { return bytes.length; }
+				@Override public void readFully(long position, byte[] destination, int offset, int length) throws IOException {
+					if (closed) throw new IOException("Closed reader");
+					RemoteStore.checkRange(bytes.length, position, destination, offset, length);
+					System.arraycopy(bytes, (int) position, destination, offset, length);
+				}
+				@Override public void close() {
+					closed = true;
+					Arrays.fill(bytes, (byte) 0);
+				}
+			};
+		}
+		@Override public void write(String id, ReadableByteChannel ciphertext, long size) throws IOException {
+			if (size < 0) throw new IOException("Invalid size");
+			ByteArrayOutputStream output = new ByteArrayOutputStream();
+			byte[] bytes = new byte[8192];
+			try {
+				ByteBuffer buffer = ByteBuffer.wrap(bytes);
+				long total = 0;
+				while (true) {
+					buffer.clear();
+					int count = ciphertext.read(buffer);
+					if (count < 0) break;
+					if (count == 0) continue;
+					if (count > size - total) throw new IOException("Stream exceeded declared size");
+					output.write(bytes, 0, count);
+					total += count;
+				}
+				if (total != size) throw new IOException("Stream size mismatch");
+				Files.write(path(id), output.toByteArray());
+			} finally {
+				Arrays.fill(bytes, (byte) 0);
+			}
+		}
 		@Override public void write(String id, byte[] bytes) throws IOException { Files.write(path(id), bytes); }
 		@Override public LocalStore.Document create(String parent, String name, boolean directory) throws IOException {
 			Path created = path(parent).resolve(name);
@@ -644,7 +751,12 @@ public class VaultSessionTest {
 		@Override public LocalStore.Document rename(String id, String name) throws IOException {
 			Path source = path(id); return document(Files.move(source, source.resolveSibling(name)));
 		}
-		@Override public void delete(String id) throws IOException { Files.delete(path(id)); }
+		@Override public void delete(String id) throws IOException {
+			Path target = path(id);
+			try (var paths = Files.walk(target)) {
+				for (Path child : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(child);
+			}
+		}
 		@Override public void close() { closed = true; }
 	}
 

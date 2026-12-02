@@ -264,6 +264,8 @@ final class LocalDocumentTree implements LocalStore.DocumentTree {
         }
     }
 
+    @Override public boolean supportsLastModifiedTime() { return true; }
+
     @Override public LocalStore.Document create(String parentId, String name, boolean directory) throws IOException {
         requireWritable();
         validateName(name);

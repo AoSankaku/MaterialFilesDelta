@@ -20,6 +20,7 @@ import java.nio.channels.ReadableByteChannel;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -264,7 +265,7 @@ public final class VaultSession implements AutoCloseable {
 	}
 
 	/** Encrypts and creates a new file. Existing remote data is never overwritten. */
-	public void writeNew(String directoryId, String name, byte[] plain) throws IOException {
+	public synchronized void writeNew(String directoryId, String name, byte[] plain) throws IOException {
 		ensureOpen();
 		validateDirectoryId(directoryId);
 		String safeName = normalizeAndValidateName(name);
@@ -296,7 +297,7 @@ public final class VaultSession implements AutoCloseable {
 	}
 
 	/** Encrypts a fixed-length plaintext source to a create-only encrypted object without buffering the file. */
-	public void writeNew(String directoryId, String name, RemoteStore.Reader plaintext) throws IOException {
+	public synchronized void writeNew(String directoryId, String name, RemoteStore.Reader plaintext) throws IOException {
 		if (plaintext == null) throw new IOException("Plaintext source is required");
 		try {
 			synchronized (streamsGate) {
@@ -367,7 +368,7 @@ public final class VaultSession implements AutoCloseable {
 	}
 
 	/** Re-encrypts and conditionally replaces a file using the strong ETag returned by read(). */
-	public void overwrite(Node node, byte[] plain, String etag) throws IOException {
+	public synchronized void overwrite(Node node, byte[] plain, String etag) throws IOException {
 		ensureOpen();
 		validateNode(node);
 		if (node.directory) {
@@ -385,7 +386,7 @@ public final class VaultSession implements AutoCloseable {
 	}
 
 	/** Re-encrypts a fixed-length plaintext source and conditionally replaces an existing file. */
-	public void overwrite(Node node, RemoteStore.Reader plaintext) throws IOException {
+	public synchronized void overwrite(Node node, RemoteStore.Reader plaintext) throws IOException {
 		if (plaintext == null) throw new IOException("Plaintext source is required");
 		try {
 			registerWriter(plaintext);
@@ -450,7 +451,7 @@ public final class VaultSession implements AutoCloseable {
 	}
 
 	/** Creates a directory and returns its newly assigned cleartext directory ID. */
-	public Node createDirectoryNode(String parentDirId, String name) throws IOException {
+	public synchronized Node createDirectoryNode(String parentDirId, String name) throws IOException {
 		ensureOpen();
 		validateDirectoryId(parentDirId);
 		String safeName = normalizeAndValidateName(name);
@@ -490,6 +491,105 @@ public final class VaultSession implements AutoCloseable {
 		}
 		return new Node(this, safeName, parentPath + "/" + entryName, true, newDirectoryId, null,
 				parentDirId, stripSuffix(encryptedFullName, ".c9r"), null);
+	}
+
+	/**
+	 * Renames an authenticated entry within its existing parent without changing its encrypted
+	 * contents or a directory's cleartext ID.
+	 */
+	public synchronized Node rename(Node node, String name) throws IOException {
+		ensureOpen();
+		validateNode(node);
+		String safeName = normalizeAndValidateName(name);
+		if (safeName.equals(node.name)) return node;
+
+		Node current = null;
+		for (Node listed : list(node.parentDirectoryId)) {
+			if (listed.path.equals(node.path) && listed.directory == node.directory) {
+				current = listed;
+				break;
+			}
+		}
+		if (current == null) throw new IOException("The vault entry changed before it could be renamed.");
+
+		String encryptedName = encryptName(safeName, current.parentDirectoryId);
+		String parentPath = dataDirectoryPath(current.parentDirectoryId);
+		String destinationName = storedEntryName(encryptedName);
+		String destinationPath = parentPath + "/" + destinationName;
+		if (containsChild(parentPath, destinationName)) {
+			throw new FileAlreadyExistsException(destinationPath);
+		}
+		if (destinationPath.equals(current.path)) return current;
+
+		if (current.path.endsWith(".c9r") && destinationPath.endsWith(".c9r")) {
+			ensureOpen();
+			store.renameEntry(current.path, destinationPath);
+		} else {
+			publishRenamedEntry(current, encryptedName, destinationPath);
+		}
+		ensureOpen();
+
+		String contentPath = current.directory ? null :
+				(destinationName.endsWith(".c9r") ? destinationPath : destinationPath + "/contents.c9r");
+		return new Node(this, safeName, destinationPath, current.directory, current.directoryId, contentPath,
+				current.parentDirectoryId, stripSuffix(encryptedName, ".c9r"), current.lastModifiedMillis);
+	}
+
+	private void publishRenamedEntry(Node source, String encryptedName, String destinationPath)
+			throws IOException {
+		String parentPath = dataDirectoryPath(source.parentDirectoryId);
+		String stageName = UUID.randomUUID() + ".upload";
+		String stagePath = parentPath + "/" + stageName;
+		ensureAbsent(parentPath, stageName);
+
+		boolean stageIsDirectory = source.directory || destinationPath.endsWith(".c9s");
+		if (stageIsDirectory) {
+			store.mkdir(stagePath);
+			if (destinationPath.endsWith(".c9s")) {
+				byte[] nameBytes = encryptedName.getBytes(StandardCharsets.UTF_8);
+				try {
+					store.put(stagePath + "/name.c9s", nameBytes, null, true);
+				} finally {
+					Arrays.fill(nameBytes, (byte) 0);
+				}
+			}
+			if (source.directory) {
+				byte[] directoryIdBytes = source.directoryId.getBytes(StandardCharsets.UTF_8);
+				try {
+					store.put(stagePath + "/dir.c9r", directoryIdBytes, null, true);
+				} finally {
+					Arrays.fill(directoryIdBytes, (byte) 0);
+				}
+			} else {
+				copyCiphertext(source.contentPath, stagePath + "/contents.c9r", source.lastModifiedMillis);
+			}
+		} else {
+			copyCiphertext(source.contentPath, stagePath, source.lastModifiedMillis);
+		}
+
+		ensureOpen();
+		byte[] expectedNameMapping = destinationPath.endsWith(".c9s")
+				? encryptedName.getBytes(StandardCharsets.UTF_8) : null;
+		try {
+			store.publishRenamedEntry(source.path, stagePath, destinationPath, expectedNameMapping);
+		} finally {
+			if (expectedNameMapping != null) Arrays.fill(expectedNameMapping, (byte) 0);
+		}
+	}
+
+	private void copyCiphertext(String sourcePath, String destinationPath, Long lastModifiedMillis)
+			throws IOException {
+		RemoteStore.Reader reader = store.openReader(sourcePath);
+		if (reader == null) throw new IOException("Storage provider returned no ciphertext reader.");
+		try (RemoteStore.Reader ownedReader = reader) {
+			long size = ownedReader.size();
+			if (size < 0 || size > MAX_STREAM_CIPHERTEXT_BYTES) {
+				throw new IOException("Encrypted file exceeds the 1 TiB rename limit.");
+			}
+			try (ReadableByteChannel channel = new PlaintextReaderChannel(this, ownedReader, size)) {
+				store.putStream(destinationPath, channel, size, lastModifiedMillis);
+			}
+		}
 	}
 
 	@Override
@@ -685,7 +785,7 @@ public final class VaultSession implements AutoCloseable {
 			if (!names.add(name)) {
 				throw new IOException("Duplicate object in encrypted entry");
 			}
-			if (!child.directory && (LocalStore.isRecoveryName(name) || name.matches(UUID_REGEX + "\\.upload"))) continue;
+			if (LocalStore.isRecoveryName(name) || name.matches(UUID_REGEX + "\\.upload")) continue;
 			visible.add(child);
 		}
 		return visible;
@@ -955,11 +1055,10 @@ public final class VaultSession implements AutoCloseable {
 		if (node == null || node.owner != this || node.path == null || node.path.isEmpty() || node.contentPath == null && !node.directory) {
 			throw new IOException("Invalid vault node");
 		}
+		validateDirectoryId(node.parentDirectoryId);
+		validateDecryptedName(node.name);
 		if (node.directory) {
 			validateDirectoryId(node.directoryId);
-		} else {
-			validateDirectoryId(node.parentDirectoryId);
-			validateDecryptedName(node.name);
 		}
 	}
 

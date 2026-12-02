@@ -370,6 +370,7 @@
     <string name="file_list_action_create_directory">Папка</string>
 
     <string name="file_item_description_separator">\u0020\u0020\u0020\u0020</string>
+    <string name="file_item_action_open">Открыть</string>
     <string name="file_item_action_open_with">Открыть с помощью</string>
     <string name="file_item_action_extract">Извлечь</string>
     <string name="file_item_action_archive">Сжать</string>

@@ -15,7 +15,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-class SecureViews {
+public class SecureViews {
     final int INK;
     final int ACCENT;
     final int MUTED;
@@ -71,7 +71,7 @@ class SecureViews {
         secure(input);
         return input;
     }
-    static void secure(EditText input) {
+    public static void secure(EditText input) {
         input.setSaveEnabled(false);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         input.setImeOptions(input.getImeOptions() | android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);

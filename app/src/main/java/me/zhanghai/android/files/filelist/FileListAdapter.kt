@@ -30,6 +30,7 @@ import me.zhanghai.android.fastscroll.PopupTextProvider
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.cryptomator.isSolidExplorerExportable
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
 import me.zhanghai.android.files.provider.linux.isLinuxPath
@@ -582,7 +583,10 @@ class FileListAdapter(
             })
             .isVisible = !path.isCryptomatorPath || path.isSolidExplorerExportable
         menu.findItem(R.id.action_delete).isVisible = !isReadOnly
-        menu.findItem(R.id.action_rename).isVisible = !isShowingRecentFiles && !isReadOnly
+        menu.findItem(R.id.action_rename).isVisible = !isShowingRecentFiles &&
+            (!isReadOnly || !hasPickOptions && path.canRenameVaultEntry)
+        menu.findItem(R.id.action_open).isVisible =
+            !hasPickOptions && path.isCryptomatorPath && !path.isLockedCryptomatorPath
         menu.findItem(R.id.action_encrypt_folder).isVisible = !isReadOnly && isDirectory &&
             !file.isCryptomatorVault && file.canEncrypt
         menu.findItem(R.id.action_extract).isVisible = file.isArchiveFile
@@ -598,14 +602,19 @@ class FileListAdapter(
         listOf(R.id.action_share, R.id.action_copy_path, R.id.action_create_shortcut,
             R.id.action_properties).forEach { menu.findItem(it)?.isVisible = !path.isCryptomatorPath }
         if (path.isCryptomatorPath) {
-            listOf(R.id.action_cut, R.id.action_delete, R.id.action_rename, R.id.action_extract,
+            listOf(R.id.action_cut, R.id.action_delete, R.id.action_extract,
                 R.id.action_archive, R.id.action_share, R.id.action_copy_path, R.id.action_add_bookmark,
                 R.id.action_create_shortcut, R.id.action_open_with, R.id.action_properties).forEach {
                 menu.findItem(it)?.isVisible = false
             }
         }
+        holder.menuButton.isVisible = menu.hasVisibleItems()
         holder.popupMenu.setOnMenuItemClickListener {
             when (it.itemId) {
+                R.id.action_open -> {
+                    listener.openFile(file)
+                    true
+                }
                 R.id.action_backup_vault -> {
                     listener.backUpEncryptedFolder(file)
                     true

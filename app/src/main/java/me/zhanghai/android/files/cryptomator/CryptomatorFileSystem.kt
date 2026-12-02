@@ -70,6 +70,7 @@ import me.zhanghai.android.files.provider.document.isDocumentPath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
 import me.zhanghai.android.files.util.readParcelable
 import me.zhanghai.android.files.util.readParcelableListCompat
+import me.zhanghai.android.files.util.asFileNameOrNull
 import me.zhanghai.android.files.solidexplorer.SolidExplorerFolder
 import org.deltavault.core.RemoteStore
 import org.deltavault.core.VaultSession
@@ -180,6 +181,30 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
     fun overwriteVaultFile(path: Path, bytes: ByteArray, etag: String) {
         val cryptomatorPath = path.requireCryptomatorPath()
         cryptomatorPath.fileSystem.overwrite(cryptomatorPath, bytes, etag)
+    }
+
+    /** Renames an unlocked Cryptomator entry in its current directory. */
+    internal fun renameVaultEntry(path: Path, newName: String) {
+        val source = path.requireCryptomatorPath()
+        val fileSystem = source.fileSystem
+        fileSystem.ensureWritable(source)
+        if (newName.asFileNameOrNull() == null || newName == "." || newName == "..") {
+            throw IOException("Invalid vault entry name.")
+        }
+        val entry = fileSystem.entry ?: throw AccessDeniedException(source.errorDescription())
+        if (entry.solidFolder != null || source.toAbsolutePath().normalize().parent == null) {
+            throw AccessDeniedException(source.errorDescription())
+        }
+        val node = fileSystem.resolveNode(source)?.cryptomator
+            ?: throw NoSuchFileException(source.errorDescription())
+        try {
+            fileSystem.withStorageAccess { entry.session.rename(node, newName) }
+            fileSystem.ensureOpen(source)
+        } catch (error: java.nio.file.FileAlreadyExistsException) {
+            throw FileAlreadyExistsException(source.errorDescription()).apply { initCause(error) }
+        } finally {
+            if (fileSystem.isOpen) fileSystem.notifyChanged()
+        }
     }
 
     /** Discard an uncommitted vault output stream after a failed copy or write. */

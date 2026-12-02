@@ -7,6 +7,7 @@ import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -29,8 +30,9 @@ public final class LocalStore implements RemoteStore {
     private static final int MAX_BASENAME_BYTES = 255;
     private static final int MAX_BACKUP_SOURCE_BYTES = 220;
     private static final int BACKUP_SUFFIX_BYTES = 24; // "." + 16 hex + ".backup"
+    private static final int MAX_NAME_MAPPING_BYTES = 16 * 1024;
     private static final Pattern UPLOAD_NAME = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.upload");
-    private static final Pattern RECOVERY_NAME = Pattern.compile("(?:[A-Za-z0-9_-]+={0,}|contents)\\.c9r\\.[0-9a-f]{16}\\.backup");
+    private static final Pattern RECOVERY_NAME = Pattern.compile("(?:[A-Za-z0-9_-]+={0,}|contents)\\.c9[rs]\\.[0-9a-f]{16}\\.backup");
     private static final Pattern ETAG = Pattern.compile("\\\"sha256-[A-Za-z0-9_-]{43}\\\"");
 
     /** Immutable result returned by a document tree operation. */
@@ -82,6 +84,8 @@ public final class LocalStore implements RemoteStore {
             }
             write(id, ciphertext, size);
         }
+        /** Whether streamed writes can preserve document modification times. */
+        default boolean supportsLastModifiedTime() { return false; }
         default Reader openReader(String id) throws IOException {
             throw new IOException("This folder provider does not support seekable files");
         }
@@ -188,6 +192,13 @@ public final class LocalStore implements RemoteStore {
 
     /** Creates a large ciphertext object through a verified, same-folder upload stage. */
     @Override public void putStream(String path, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
+        putStream(path, ciphertext, ciphertextSize, (Long) null);
+    }
+
+    /** Creates a ciphertext object and preserves its modification time when the tree supports it. */
+    @Override public void putStream(
+            String path, ReadableByteChannel ciphertext, long ciphertextSize, Long lastModifiedMillis
+    ) throws IOException {
         ensureOpen();
         validatePath(path, false);
         if (ciphertext == null || ciphertextSize < 0 || ciphertextSize > MAX_STREAM_CIPHERTEXT_BYTES) {
@@ -207,7 +218,10 @@ public final class LocalStore implements RemoteStore {
             boolean published = false;
             String sourceDigest = null;
             try {
-                sourceDigest = writeStreamAndVerify(stage.id, ciphertext, ciphertextSize);
+                sourceDigest = writeStreamAndVerify(
+                        stage.id, ciphertext, ciphertextSize,
+                        tree.supportsLastModifiedTime() ? lastModifiedMillis : null
+                );
                 ensureOpen();
                 ensureNotInterrupted();
                 if (findExactChild(parent.id, basename) != null) {
@@ -260,7 +274,7 @@ public final class LocalStore implements RemoteStore {
                 throw new IOException("The encrypted filename is too long for a recoverable overwrite.");
             }
             replaceExisting(parent, basename, original, expectedEtag, MAX_STREAM_CIPHERTEXT_BYTES, ciphertextSize, true,
-                    stage -> etagForDigest(writeStreamAndVerify(stage.id, ciphertext, ciphertextSize)));
+                    stage -> etagForDigest(writeStreamAndVerify(stage.id, ciphertext, ciphertextSize, null)));
         } finally {
             mutationGate.unlock();
         }
@@ -321,6 +335,363 @@ public final class LocalStore implements RemoteStore {
         }
     }
 
+    /** Renames one existing entry to an absent sibling without replacing another entry. */
+    @Override public void renameEntry(String sourcePath, String destinationPath) throws IOException {
+        ensureOpen();
+        validatePath(sourcePath, false);
+        validatePath(destinationPath, false);
+        String parentPath = parentPath(sourcePath);
+        if (!parentPath.equals(parentPath(destinationPath))
+                || basename(sourcePath).equals(basename(destinationPath))) {
+            throw new IOException("An entry rename must target a different name in the same folder.");
+        }
+        mutationGate.lock();
+        try {
+            ensureOpen();
+            Document parent = parentPath.isEmpty()
+                    ? new Document(rootId, "", true) : resolve(parentPath, true);
+            if (!parent.directory) throw new IOException("The requested parent is not a folder.");
+            List<Document> siblings = children(parent.id);
+            Document source = findByName(siblings, basename(sourcePath));
+            if (source == null) throw new IOException("The entry to rename no longer exists.");
+            if (findByName(siblings, basename(destinationPath)) != null) {
+                throw new FileAlreadyExistsException(destinationPath);
+            }
+            try {
+                renameExact(parent.id, source, basename(destinationPath));
+            } catch (RenameFailure failure) {
+                Document moved = failure.actual;
+                boolean ownedUnexpectedName = moved != null &&
+                        (failure.reportedByRename || source.id.equals(moved.id));
+                if (ownedUnexpectedName && !basename(destinationPath).equals(moved.name)) {
+                    restoreRenamedSourceIfSafe(parent.id, source, moved, basename(sourcePath), failure);
+                }
+                if (moved != null && (source.id.equals(moved.id) || failure.reportedByRename)
+                        && basename(destinationPath).equals(moved.name)
+                        && source.directory == moved.directory) {
+                    Document current = findExactChild(parent.id, basename(destinationPath));
+                    if (current != null && moved.id.equals(current.id) && source.directory == current.directory) {
+                        return; // The provider completed the rename before reporting an I/O error.
+                    }
+                }
+                throw failure;
+            }
+        } finally {
+            mutationGate.unlock();
+        }
+    }
+
+    /** Publishes a verified staged entry, then retires and removes the original by identity. */
+    @Override public void publishRenamedEntry(
+            String sourcePath, String stagePath, String destinationPath, byte[] expectedNameMapping
+    ) throws IOException {
+        ensureOpen();
+        validatePath(sourcePath, false);
+        validatePath(stagePath, false);
+        validatePath(destinationPath, false);
+        String parentPath = parentPath(sourcePath);
+        if (!parentPath.equals(parentPath(stagePath)) || !parentPath.equals(parentPath(destinationPath))
+                || basename(sourcePath).equals(basename(destinationPath))
+                || !UPLOAD_NAME.matcher(basename(stagePath)).matches()) {
+            throw new IOException("A staged rename requires distinct entries in the same folder.");
+        }
+        if (destinationPath.endsWith(".c9s") != (expectedNameMapping != null)) {
+            throw new IOException("The shortened filename mapping does not match the destination format.");
+        }
+        mutationGate.lock();
+        try {
+            ensureOpen();
+            Document parent = parentPath.isEmpty()
+                    ? new Document(rootId, "", true) : resolve(parentPath, true);
+            if (!parent.directory) throw new IOException("The requested parent is not a folder.");
+            List<Document> siblings = children(parent.id);
+            Document source = findByName(siblings, basename(sourcePath));
+            Document stage = findByName(siblings, basename(stagePath));
+            if (source == null) throw new IOException("The entry to rename no longer exists.");
+            if (stage == null) throw new IOException("The staged replacement no longer exists.");
+            if (findByName(siblings, basename(destinationPath)) != null) {
+                throw new FileAlreadyExistsException(destinationPath);
+            }
+
+            EntryFingerprint sourceFingerprint = entryFingerprint(source);
+            EntryFingerprint stageFingerprint = null;
+            Document published = null;
+            boolean stagePublished = false;
+            try {
+                stageFingerprint = entryFingerprint(stage);
+                if (!sourceFingerprint.samePayload(stageFingerprint)
+                        || !Arrays.equals(stageFingerprint.nameMapping, expectedNameMapping)) {
+                    throw new IOException("The staged replacement does not match the current source.");
+                }
+                if (findByName(children(parent.id), basename(destinationPath)) != null) {
+                    throw new FileAlreadyExistsException(destinationPath);
+                }
+                try {
+                    published = renameExact(parent.id, stage, basename(destinationPath));
+                    stagePublished = true;
+                } catch (RenameFailure failure) {
+                    Document candidate = failure.actual;
+                    boolean stageWasMoved = findByName(children(parent.id), basename(stagePath)) == null;
+                    if (failure.reportedByRename && candidate != null
+                            && basename(destinationPath).equals(candidate.name) && stageWasMoved) {
+                        published = candidate;
+                        stagePublished = true;
+                    } else if (candidate != null && stage.id.equals(candidate.id)
+                            && basename(destinationPath).equals(candidate.name) && stageWasMoved) {
+                        published = candidate;
+                        stagePublished = true;
+                    } else {
+                        if (candidate != null && (stage.id.equals(candidate.id) || failure.reportedByRename)
+                                && !basename(destinationPath).equals(candidate.name)) {
+                            restoreRenamedSourceIfSafe(parent.id, stage, candidate, basename(stagePath), failure);
+                        }
+                        cleanupOwnedStage(parent.id, basename(stagePath), stage, failure);
+                        throw failure;
+                    }
+                }
+
+                try {
+                    verifyPublishedEntry(parent.id, basename(destinationPath), published,
+                            stageFingerprint, expectedNameMapping);
+                } catch (IOException | RuntimeException failure) {
+                    quarantinePublishedStage(parent.id, basename(destinationPath), published, failure);
+                    throw failure;
+                }
+
+                // Recheck the source and publication immediately before retiring the source.
+                try {
+                    verifyEntryStillCurrent(parent.id, source, basename(sourcePath), sourceFingerprint);
+                } catch (IOException | RuntimeException failure) {
+                    quarantinePublishedStage(parent.id, basename(destinationPath), published, failure);
+                    throw failure;
+                }
+                verifyEntryIdentity(parent.id, basename(destinationPath), published);
+
+                String retiredName = newUploadName(parent.id);
+                Document retired;
+                try {
+                    retired = renameExact(parent.id, source, retiredName);
+                } catch (RenameFailure failure) {
+                    Document candidate = failure.actual;
+                    boolean owned = candidate != null && retiredName.equals(candidate.name)
+                            && (failure.reportedByRename || source.id.equals(candidate.id));
+                    if (!owned || findByName(children(parent.id), basename(sourcePath)) != null) {
+                        restoreRenamedSourceIfSafe(parent.id, source, candidate, basename(sourcePath), failure);
+                        throw failure;
+                    }
+                    retired = candidate;
+                }
+                try {
+                    verifyEntry(retired, retiredName, sourceFingerprint);
+                    if (findByName(children(parent.id), basename(sourcePath)) != null) {
+                        throw new IOException("The original entry could not be safely retired.");
+                    }
+                    verifyPublishedEntry(parent.id, basename(destinationPath), published,
+                            stageFingerprint, expectedNameMapping);
+                } catch (IOException | RuntimeException failure) {
+                    quarantinePublishedStage(parent.id, basename(destinationPath), published, failure);
+                    restoreRetiredEntryIfSafe(parent.id, retired, basename(sourcePath), retiredName, failure);
+                    throw failure;
+                }
+
+                if (!sourceFingerprint.hasRecovery) {
+                    try {
+                        tree.delete(retired.id);
+                        ensureOpen();
+                    } catch (IOException | RuntimeException failure) {
+                        try {
+                            Document remaining = findByName(children(parent.id), retiredName);
+                            if (remaining == null || !retired.id.equals(remaining.id)) {
+                                verifyEntryIdentity(parent.id, basename(destinationPath), published);
+                                return;
+                            }
+                        } catch (IOException | RuntimeException lookupFailure) {
+                            failure.addSuppressed(lookupFailure);
+                        }
+                        failure.addSuppressed(new IOException("The retired source remains hidden and was kept for recovery."));
+                        if (failure instanceof IOException io) throw io;
+                        throw new IOException("The retired source remains hidden and was kept for recovery.", failure);
+                    }
+                    Document remainingRetired = findByName(children(parent.id), retiredName);
+                    if (remainingRetired != null && retired.id.equals(remainingRetired.id)) {
+                        throw new IOException("The retired source remains hidden and was kept for recovery.");
+                    }
+                }
+                verifyEntryIdentity(parent.id, basename(destinationPath), published);
+            } catch (IOException | RuntimeException failure) {
+                if (!stagePublished) cleanupOwnedStage(parent.id, basename(stagePath), stage, failure);
+                throw failure;
+            } finally {
+                sourceFingerprint.wipe();
+                if (stageFingerprint != null) stageFingerprint.wipe();
+            }
+        } finally {
+            mutationGate.unlock();
+        }
+    }
+
+    private EntryFingerprint entryFingerprint(Document entry) throws IOException {
+        if (!entry.directory) {
+            return new EntryFingerprint(false, false,
+                    digest(entry.id, MAX_STREAM_CIPHERTEXT_BYTES, false, true), null, false);
+        }
+        List<Document> children = validatedChildren(tree.children(entry.id));
+        Document name = findByName(children, "name.c9s");
+        Document contents = findByName(children, "contents.c9r");
+        Document marker = findByName(children, "dir.c9r");
+        boolean hasRecovery = false;
+        for (Document child : children) {
+            if (child == name || child == contents || child == marker) continue;
+            if (RECOVERY_NAME.matcher(child.name).matches() || UPLOAD_NAME.matcher(child.name).matches()) {
+                hasRecovery = true;
+                continue;
+            }
+            throw new IOException("The encrypted entry wrapper has unknown or malformed children.");
+        }
+        if (findByName(children, "symlink.c9r") != null || (contents != null && marker != null)
+                || (contents == null && marker == null) || (name != null && name.directory)) {
+            throw new IOException("The encrypted entry wrapper has unknown or malformed children.");
+        }
+        byte[] nameMapping = name == null ? null : readBounded(name.id, MAX_NAME_MAPPING_BYTES);
+        Document payload = contents != null ? contents : marker;
+        if (payload.directory) {
+            if (nameMapping != null) Arrays.fill(nameMapping, (byte) 0);
+            throw new IOException("The encrypted entry wrapper contains a folder payload.");
+        }
+        try {
+            return new EntryFingerprint(true, marker != null,
+                    digest(payload.id, MAX_STREAM_CIPHERTEXT_BYTES, false, true), nameMapping, hasRecovery);
+        } catch (IOException | RuntimeException failure) {
+            if (nameMapping != null) Arrays.fill(nameMapping, (byte) 0);
+            throw failure;
+        }
+    }
+
+    private void verifyEntryStillCurrent(
+            String parentId, Document expected, String name, EntryFingerprint fingerprint
+    ) throws IOException {
+        Document current = findByName(children(parentId), name);
+        if (current == null || !expected.id.equals(current.id) || current.directory != expected.directory) {
+            throw new IOException("The source changed during rename. The new entry was kept.");
+        }
+        verifyEntry(current, name, fingerprint);
+    }
+
+    private void verifyEntry(Document entry, String expectedName, EntryFingerprint fingerprint) throws IOException {
+        if (!expectedName.equals(entry.name) || entry.directory != fingerprint.physicalDirectory) {
+            throw new IOException("The encrypted entry no longer matches its verified contents.");
+        }
+        EntryFingerprint actual = entryFingerprint(entry);
+        try {
+            if (!fingerprint.samePayload(actual) || !Arrays.equals(fingerprint.nameMapping, actual.nameMapping)
+                    || fingerprint.hasRecovery != actual.hasRecovery) {
+                throw new IOException("The encrypted entry no longer matches its verified contents.");
+            }
+        } finally {
+            actual.wipe();
+        }
+    }
+
+    private void verifyPublishedEntry(
+            String parentId, String destinationName, Document expected, EntryFingerprint fingerprint,
+            byte[] expectedNameMapping
+    ) throws IOException {
+        if (expected == null) throw new IOException("The renamed entry could not be confirmed.");
+        Document current = findByName(children(parentId), destinationName);
+        if (current == null || !expected.id.equals(current.id) || current.directory != expected.directory
+                || !destinationName.equals(current.name)) {
+            throw new IOException("The published entry changed during rename.");
+        }
+        EntryFingerprint actual = entryFingerprint(current);
+        try {
+            if (!fingerprint.samePayload(actual) || !Arrays.equals(actual.nameMapping, expectedNameMapping)
+                    || fingerprint.hasRecovery != actual.hasRecovery) {
+                throw new IOException("The published encrypted entry did not match the verified stage.");
+            }
+        } finally {
+            actual.wipe();
+        }
+    }
+
+    private void verifyEntryIdentity(String parentId, String name, Document expected) throws IOException {
+        Document current = findByName(children(parentId), name);
+        if (current == null || expected == null || !expected.id.equals(current.id)
+                || expected.directory != current.directory || !name.equals(current.name)) {
+            throw new IOException("The published entry changed during rename.");
+        }
+    }
+
+    private String newUploadName(String parentId) throws IOException {
+        for (int attempt = 0; attempt < 8; attempt++) {
+            String candidate = UUID.randomUUID() + ".upload";
+            if (findByName(children(parentId), candidate) == null) return candidate;
+        }
+        throw new IOException("Unable to allocate a unique hidden rename name.");
+    }
+
+    private void cleanupOwnedStage(String parentId, String stageName, Document stage, Throwable failure) {
+        try {
+            Document current = findByName(children(parentId), stageName);
+            if (current != null && stage.id.equals(current.id)) {
+                EntryFingerprint fingerprint = entryFingerprint(current);
+                try {
+                    if (!fingerprint.hasRecovery) deleteOwned(stage.id, failure);
+                } finally {
+                    fingerprint.wipe();
+                }
+            }
+        } catch (IOException | RuntimeException cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
+        }
+    }
+
+    private void quarantinePublishedStage(String parentId, String destinationName, Document expected,
+            Throwable failure) {
+        try {
+            Document current = findByName(children(parentId), destinationName);
+            if (current == null || expected == null || !expected.id.equals(current.id)
+                    || current.directory != expected.directory) return;
+            String hiddenName = newUploadName(parentId);
+            try {
+                Document hidden = renameExact(parentId, current, hiddenName);
+                if (!hidden.id.equals(current.id)) throw new IOException("The quarantine rename changed stage identity.");
+            } catch (RenameFailure renameFailure) {
+                Document moved = renameFailure.actual;
+                if (moved == null || !hiddenName.equals(moved.name)
+                        || !(current.id.equals(moved.id) || renameFailure.reportedByRename)) {
+                    restoreRenamedSourceIfSafe(parentId, current, moved, destinationName, renameFailure);
+                    throw renameFailure;
+                }
+            }
+        } catch (IOException | RuntimeException quarantineFailure) {
+            failure.addSuppressed(quarantineFailure);
+        }
+    }
+
+    private void restoreRetiredEntryIfSafe(String parentId, Document retired, String sourceName,
+            String hiddenName, Throwable failure) {
+        try {
+            if (retired == null || findByName(children(parentId), sourceName) != null) return;
+            Document current = findByName(children(parentId), hiddenName);
+            if (current == null || !retired.id.equals(current.id)) return;
+            renameExact(parentId, current, sourceName);
+        } catch (IOException | RuntimeException restoreFailure) {
+            failure.addSuppressed(restoreFailure);
+        }
+    }
+
+    private void restoreRenamedSourceIfSafe(
+            String parentId, Document source, Document moved, String sourceName, Throwable failure
+    ) {
+        try {
+            if (moved == null || !(source.id.equals(moved.id) || failure instanceof RenameFailure renameFailure
+                    && renameFailure.reportedByRename) || findByName(children(parentId), sourceName) != null) return;
+            renameExact(parentId, moved, sourceName);
+        } catch (IOException | RuntimeException restoreFailure) {
+            failure.addSuppressed(restoreFailure);
+        }
+    }
+
     /** Returns true for retained overwrite copies that VaultSession should hide from normal listings. */
     public static boolean isRecoveryName(String basename) {
         return basename != null && RECOVERY_NAME.matcher(basename).matches();
@@ -375,12 +746,14 @@ public final class LocalStore implements RemoteStore {
         if (!digest(stage.id).equals(digest(ciphertext))) throw new IOException("The staged encrypted file did not match the bytes written.");
     }
 
-    private String writeStreamAndVerify(String id, ReadableByteChannel ciphertext, long ciphertextSize) throws IOException {
+    private String writeStreamAndVerify(
+            String id, ReadableByteChannel ciphertext, long ciphertextSize, Long lastModifiedMillis
+    ) throws IOException {
         ensureOpen();
         ensureNotInterrupted();
         DigestingChannel input = new DigestingChannel(ciphertext, ciphertextSize);
         try {
-            tree.write(id, input, ciphertextSize);
+            tree.write(id, input, ciphertextSize, lastModifiedMillis);
             input.requireComplete();
             ensureOpen();
             ensureNotInterrupted();
@@ -500,14 +873,14 @@ public final class LocalStore implements RemoteStore {
 
     private Document renameExact(String parentId, Document source, String destinationName) throws IOException {
         ensureOpen();
-        if (findExactChild(parentId, destinationName) != null) throw new IOException("The destination already exists.");
+        if (findExactChild(parentId, destinationName) != null) throw new FileAlreadyExistsException(destinationName);
         Document renamed = null;
         try {
             renamed = tree.rename(source.id, destinationName);
             ensureOpen();
             if (renamed == null || !validIdForIo(renamed.id) || !destinationName.equals(renamed.name)
                     || source.directory != renamed.directory) {
-                throw new RenameFailure("The document provider did not rename the document to the exact requested name.", renamed, null);
+                throw new RenameFailure("The document provider did not rename the document to the exact requested name.", renamed, null, true);
             }
             return verifyChild(parentId, destinationName, renamed.id, source.directory);
         } catch (RenameFailure e) {
@@ -518,7 +891,8 @@ public final class LocalStore implements RemoteStore {
                 try { observed = findByName(children(parentId), destinationName); }
                 catch (IOException lookupFailure) { e.addSuppressed(lookupFailure); }
             }
-            throw new RenameFailure("The document provider could not confirm the requested rename.", observed, e);
+            throw new RenameFailure("The document provider could not confirm the requested rename.", observed, e,
+                    renamed != null);
         }
     }
 
@@ -906,9 +1280,39 @@ public final class LocalStore implements RemoteStore {
 
     private static final class RenameFailure extends IOException {
         final Document actual;
+        final boolean reportedByRename;
         RenameFailure(String message, Document actual, Throwable cause) {
+            this(message, actual, cause, false);
+        }
+        RenameFailure(String message, Document actual, Throwable cause, boolean reportedByRename) {
             super(message, cause);
             this.actual = actual;
+            this.reportedByRename = reportedByRename;
+        }
+    }
+
+    private static final class EntryFingerprint {
+        final boolean physicalDirectory;
+        final boolean logicalDirectory;
+        final String payloadDigest;
+        final byte[] nameMapping;
+        final boolean hasRecovery;
+
+        EntryFingerprint(boolean physicalDirectory, boolean logicalDirectory, String payloadDigest,
+                byte[] nameMapping, boolean hasRecovery) {
+            this.physicalDirectory = physicalDirectory;
+            this.logicalDirectory = logicalDirectory;
+            this.payloadDigest = payloadDigest;
+            this.nameMapping = nameMapping;
+            this.hasRecovery = hasRecovery;
+        }
+
+        boolean samePayload(EntryFingerprint other) {
+            return logicalDirectory == other.logicalDirectory && payloadDigest.equals(other.payloadDigest);
+        }
+
+        void wipe() {
+            if (nameMapping != null) Arrays.fill(nameMapping, (byte) 0);
         }
     }
 }

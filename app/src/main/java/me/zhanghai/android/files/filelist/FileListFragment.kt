@@ -74,6 +74,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.leinardi.android.speeddial.SpeedDialView
 import java.io.IOException
+import java8.nio.file.FileAlreadyExistsException
 import java8.nio.file.Files
 import java8.nio.file.Path
 import java8.nio.file.Paths
@@ -89,6 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.cryptomator.CryptomatorCreateActivity
+import me.zhanghai.android.files.cryptomator.CryptomatorFileSystemProvider
 import me.zhanghai.android.files.cryptomator.CryptomatorSessions
 import me.zhanghai.android.files.cryptomator.CryptomatorVault
 import me.zhanghai.android.files.cryptomator.CryptomatorUnlockDialogFragment
@@ -2327,8 +2329,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             .isVisible = files.all { it.path.isSolidExplorerExportable } ||
                 files.none { it.path.isCryptomatorContentPath }
         val hasSameParent = files.map { it.path.parent }.distinct().size == 1
-        val canRename = !isShowingRecentFiles && !isAnyFileReadOnly &&
-            (files.size == 1 || (!viewModel.searchState.isSearching && hasSameParent))
+        val canRenameVaultEntry = files.singleOrNull()?.path?.canRenameVaultEntry == true
+        val canRename = !isShowingRecentFiles && (canRenameVaultEntry || !isAnyFileReadOnly &&
+            (files.size == 1 || (!viewModel.searchState.isSearching && hasSameParent)))
         menu.findItem(R.id.action_rename)
             .setTitle(if (files.size > 1) R.string.batch_rename_title else R.string.rename)
             .isVisible = canRename
@@ -2731,7 +2734,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             showToast(R.string.recent_files_choose_directory)
             return
         }
-        if (!allowVaultOperation(listOf(file.path))) return
+        if (!file.path.canRenameVaultEntry && !allowVaultOperation(listOf(file.path))) return
         RenameFileDialogFragment.show(file, this)
     }
 
@@ -2762,6 +2765,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun hasFileWithName(name: String): Boolean = getFileWithName(name) != null
 
+    internal fun hasSiblingNamed(path: Path, name: String): Boolean {
+        val parent = path.parent
+        return (viewModel.fileListStateful as? Success)?.value?.any {
+            it.name == name && it.path.parent == parent
+        } == true
+    }
+
     private fun getFileWithName(name: String): FileItem? {
         val fileListData = viewModel.fileListStateful
         if (fileListData !is Success) {
@@ -2771,9 +2781,28 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun renameFile(file: FileItem, newName: String) {
-        if (!allowVaultOperation(listOf(file.path))) return
-        FileJobService.rename(file.path, newName, requireContext())
-        viewModel.selectFile(file, false)
+        val path = file.path
+        if (path.canRenameVaultEntry) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    runInterruptible(Dispatchers.IO) {
+                        CryptomatorFileSystemProvider.renameVaultEntry(path, newName)
+                    }
+                    viewModel.selectFile(file, false)
+                } catch (_: FileAlreadyExistsException) {
+                    if (!path.isLockedCryptomatorPath) {
+                        showToast(R.string.file_name_error_already_exists)
+                    }
+                } catch (_: IOException) {
+                    if (!path.isLockedCryptomatorPath) {
+                        showToast(R.string.cryptomator_operation_failed)
+                    }
+                }
+            }
+        } else if (allowVaultOperation(listOf(path))) {
+            FileJobService.rename(path, newName, requireContext())
+            viewModel.selectFile(file, false)
+        }
     }
 
     override fun extractFile(file: FileItem) {

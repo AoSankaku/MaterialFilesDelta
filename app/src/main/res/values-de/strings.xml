@@ -312,6 +312,7 @@
     <string name="file_list_action_create_directory">Ordner</string>
 
     <string name="file_item_description_separator">\u0020\u0020\u0020\u0020</string>
+    <string name="file_item_action_open">Öffnen</string>
     <string name="file_item_action_open_with">Öffnen mit</string>
     <string name="file_item_action_extract">Extrahieren</string>
     <string name="file_item_action_archive">Komprimieren </string>

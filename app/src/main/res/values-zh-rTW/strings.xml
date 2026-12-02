@@ -282,6 +282,7 @@
     <string name="file_list_action_create_directory">資料夾</string>
 
     <string name="file_item_description_separator">"    "</string>
+    <string name="file_item_action_open">開啟</string>
     <string name="file_item_action_open_with">開啟方式</string>
     <string name="file_item_action_extract">解開</string>
     <string name="file_item_action_archive">壓縮</string>

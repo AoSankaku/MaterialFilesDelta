@@ -342,6 +342,7 @@
     <string name="file_list_action_create_directory">Dossier</string>
 
     <string name="file_item_description_separator">\u0020\u0020\u0020\u0020</string>
+    <string name="file_item_action_open">Ouvrir</string>
     <string name="file_item_action_open_with">Ouvrir avec</string>
     <string name="file_item_action_extract">Extraire</string>
     <string name="file_item_action_archive">Compresser</string>

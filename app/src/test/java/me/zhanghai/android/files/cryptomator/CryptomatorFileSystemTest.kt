@@ -854,6 +854,54 @@ class CryptomatorFileSystemTest {
     }
 
     @Test
+    fun renamesMountedEntryInItsOwnDirectoryWithoutOverwriting() {
+        val fixture = Fixture()
+        try {
+            val root = fixture.mount()
+            val folder = root.resolve("docs")
+            CryptomatorFileSystemProvider.createDirectory(folder)
+            val source = folder.resolve("notes.txt")
+            val content = "first line\n次の行\n".toByteArray(StandardCharsets.UTF_8)
+            write(source, content)
+
+            val target = folder.resolve("記録.md")
+            CryptomatorFileSystemProvider.renameVaultEntry(source, "記録.md")
+            assertArrayEquals(content, read(target))
+            assertThrows(NoSuchFileException::class.java) { read(source) }
+            assertThrows(IOException::class.java) {
+                CryptomatorFileSystemProvider.renameVaultEntry(target, "../escape.md")
+            }
+
+            val other = folder.resolve("existing.md")
+            val otherContent = "existing content".toByteArray(StandardCharsets.UTF_8)
+            write(other, otherContent)
+            assertThrows(FileAlreadyExistsException::class.java) {
+                CryptomatorFileSystemProvider.renameVaultEntry(target, "existing.md")
+            }
+            assertArrayEquals(content, read(target))
+            assertArrayEquals(otherContent, read(other))
+
+            val longName = "${"長".repeat(60)}.md"
+            val shortened = folder.resolve(longName)
+            CryptomatorFileSystemProvider.renameVaultEntry(target, longName)
+            assertArrayEquals(content, read(shortened))
+            assertThrows(NoSuchFileException::class.java) { read(target) }
+
+            val renamedAgain = folder.resolve("final.md")
+            CryptomatorFileSystemProvider.renameVaultEntry(shortened, "final.md")
+            assertArrayEquals(content, read(renamedAgain))
+            assertThrows(NoSuchFileException::class.java) { read(shortened) }
+
+            fixture.revoke()
+            assertThrows(IOException::class.java) {
+                CryptomatorFileSystemProvider.renameVaultEntry(renamedAgain, "locked.md")
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun supportsFilesystemOperationsAndWipesPlaintextAtUnmount() {
         val fixture = Fixture()
         try {

@@ -285,6 +285,7 @@
     <string name="file_install_apk_from_background_title_format">「%1$s」已可供安裝</string>
     <string name="file_item_action_archive">壓縮</string>
     <string name="file_item_action_extract">解開</string>
+    <string name="file_item_action_open">開啟</string>
     <string name="file_item_action_open_with">開啟方式</string>
     <string name="file_item_action_properties">屬性</string>
     <string name="file_item_description_separator">"    "</string>

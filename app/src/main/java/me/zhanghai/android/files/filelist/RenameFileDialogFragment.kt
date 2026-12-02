@@ -10,7 +10,11 @@ import android.os.Bundle
 import androidx.annotation.StringRes
 import androidx.fragment.app.Fragment
 import kotlinx.parcelize.Parcelize
+import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
+import me.zhanghai.android.files.cryptomator.VaultFileItemParceler
+import me.zhanghai.android.files.cryptomator.isCryptomatorPath
+import me.zhanghai.android.files.cryptomator.isLockedCryptomatorPath
 import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.args
@@ -20,26 +24,45 @@ import me.zhanghai.android.files.util.show
 class RenameFileDialogFragment : FileNameDialogFragment() {
     private val args by args<Args>()
 
+    override val isVaultDialog: Boolean
+        get() = args.isVaultEntry || super.isVaultDialog
+
+    private val hasAvailableFile: Boolean
+        get() = !args.isVaultEntry ||
+            (args.file.path.isCryptomatorPath && !args.file.path.isLockedCryptomatorPath)
+
     override val listener: Listener
         get() = super.listener as Listener
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val dialog = super.onCreateDialog(savedInstanceState)
 
-        if (savedInstanceState == null) {
+        if (savedInstanceState == null && hasAvailableFile) {
             binding.nameEdit.setSelection(0, args.file.baseName.length)
         }
         return dialog
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!hasAvailableFile) dismissAllowingStateLoss()
     }
 
     @StringRes
     override val titleRes: Int = R.string.rename
 
     override val initialName: String?
-        get() = args.file.name
+        get() = args.file.name.takeIf { hasAvailableFile }
+
+    override fun hasConflictingName(name: String): Boolean =
+        if (args.isVaultEntry) {
+            (parentFragment as? FileListFragment)?.hasSiblingNamed(args.file.path, name) == true
+        } else {
+            super.hasConflictingName(name)
+        }
 
     override fun onOk(name: String) {
-        listener.renameFile(args.file, name)
+        if (hasAvailableFile) listener.renameFile(args.file, name)
     }
 
     companion object {
@@ -49,7 +72,10 @@ class RenameFileDialogFragment : FileNameDialogFragment() {
     }
 
     @Parcelize
-    class Args(val file: FileItem) : ParcelableArgs
+    class Args(
+        val file: @WriteWith<VaultFileItemParceler> FileItem,
+        val isVaultEntry: Boolean = file.path.isCryptomatorPath
+    ) : ParcelableArgs
 
     interface Listener : FileNameDialogFragment.Listener {
         fun renameFile(file: FileItem, newName: String)

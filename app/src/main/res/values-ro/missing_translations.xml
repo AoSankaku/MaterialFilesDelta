@@ -138,6 +138,7 @@
     <string name="cryptomator_password_required">Introduceţi parola seifului.</string>
     <string name="cryptomator_password_too_short">Folosește cel puțin 8 caractere.</string>
     <string name="cryptomator_preview_failed">Formatele acceptate includ UTF-8 text (1 MiB), imagini (16 MiB) și PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">Fișierele text mai mari de 1 MiB nu pot fi editate.</string>
     <string name="cryptomator_recovery_required">Înainte de a încerca din nou sau de a şterge orice, inspectaţi folderul de recuperare necriptat %1$s şi locaţia originală %2$s.</string>
     <string name="cryptomator_requires_android_8">Vaultele Cryptomator necesită Android 8.0 sau o versiune mai nouă.</string>
     <string name="cryptomator_sessions_notification_channel">Seifuri deblocate</string>

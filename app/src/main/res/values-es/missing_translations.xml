@@ -126,6 +126,7 @@
     <string name="cryptomator_password_required">Ingrese la contraseña del almacén.</string>
     <string name="cryptomator_password_too_short">Utilice al menos 8 caracteres.</string>
     <string name="cryptomator_preview_failed">Los formatos soportados incluyen UTF-8 texto (1 MiB), imágenes (16 MiB) y PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">No se pueden editar archivos de texto de más de 1 MiB.</string>
     <string name="cryptomator_recovery_required">Antes de volver a intentar o eliminar cualquier cosa, inspeccione la carpeta de recuperación sin cifrar %1$s y la ubicación original %2$s.</string>
     <string name="cryptomator_requires_android_8">Los almacenes Cryptomator requieren Android 8.0 o posterior.</string>
     <string name="cryptomator_sessions_notification_channel">Bóvedas desbloqueadas</string>

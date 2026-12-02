@@ -10,6 +10,7 @@ import me.zhanghai.android.files.compat.getMimeTypeFromExtensionCompat
 import me.zhanghai.android.files.provider.common.PosixFileType
 import me.zhanghai.android.files.util.asFileName
 import me.zhanghai.android.files.util.asPathName
+import java.util.Locale
 
 fun MimeType.Companion.guessFromPath(path: String): MimeType {
     val fileName = path.asPathName().fileName ?: return DIRECTORY
@@ -21,6 +22,24 @@ fun MimeType.Companion.guessFromExtension(extension: String): MimeType {
     return extensionToMimeTypeOverrideMap[extension]
         ?: MimeTypeMap.getSingleton().getMimeTypeFromExtensionCompat(extension)?.asMimeTypeOrNull()
         ?: GENERIC
+}
+
+/** Whether the file name and MIME type identify a format suitable for the built-in text editor. */
+fun MimeType.isEditableTextFileName(fileName: String): Boolean {
+    val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    val fileMimeType = MimeType.guessFromExtension(extension)
+    val fileIntentType = fileMimeType.intentType
+    if (fileMimeType != MimeType.GENERIC && fileIntentType.substringBefore('/') != "text" &&
+        !(fileMimeType.type == "application" && fileMimeType.subtype == "xml")) {
+        return false
+    }
+    if (intentType.substringBefore('/') == "text") return true
+    if (type == "application" && subtype == "xml") return true
+    val isGeneric = type == "application" && subtype == MimeType.GENERIC.subtype
+    return isGeneric && extension in setOf(
+        "txt", "md", "csv", "tsv", "json", "xml", "log", "ini", "yaml", "yml",
+        "html", "css", "js"
+    )
 }
 
 // @see https://android.googlesource.com/platform/external/mime-support/+/master/mime.types

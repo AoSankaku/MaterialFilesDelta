@@ -6,16 +6,20 @@ package me.zhanghai.android.files.cryptomator
 import android.app.Dialog
 import android.os.Bundle
 import android.text.InputType
+import android.text.method.ScrollingMovementMethod
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Button
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java8.nio.file.Path
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -23,6 +27,9 @@ import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filelist.name
+import me.zhanghai.android.files.file.MimeType
+import me.zhanghai.android.files.file.guessFromPath
+import me.zhanghai.android.files.file.isEditableTextFileName
 import me.zhanghai.android.files.util.ParcelableArgs
 import me.zhanghai.android.files.util.ParcelableParceler
 import me.zhanghai.android.files.util.args
@@ -41,14 +48,17 @@ class CryptomatorFileDialogFragment : DialogFragment() {
     private val args by args<Args>()
     private lateinit var container: LinearLayout
     private var editor: EditText? = null
+    private var saveButton: Button? = null
     private var preview: DocumentPreview? = null
-    private var textFile: VaultSession.ReadFile? = null
+    private var fileEtag: String? = null
     private var loadJob: Job? = null
+    private var saveJob: Job? = null
     private val lockListener = Runnable {
         if (!args.path.isLockedCryptomatorPath) return@Runnable
         loadJob?.cancel()
+        saveJob?.cancel()
         editor?.text?.clear()
-        textFile?.close()
+        fileEtag = null
         preview?.close()
         container.removeAllViews()
         dismissAllowingStateLoss()
@@ -83,18 +93,23 @@ class CryptomatorFileDialogFragment : DialogFragment() {
                 val solid = args.path.isSolidExplorerPath
                 val image = extension in setOf("jpg", "jpeg", "png", "webp", "avif", "gif")
                 val pdf = extension == "pdf"
-                val text = extension in setOf("txt", "md", "csv", "tsv", "json", "xml", "log", "ini", "yaml", "yml", "html", "css", "js")
+                val text = MimeType.guessFromPath(args.path.name)
+                    .isEditableTextFileName(args.path.name)
                 if (!image && !pdf && !text) {
                     throw java.io.IOException("Unsupported preview")
                 }
                 withContext(Dispatchers.IO) {
-                    opened = when {
+                    val resource = when {
                         image || pdf -> CryptomatorFileSystemProvider.openMountedReader(args.path)
                         solid -> SolidText.read(args.path)
                         else -> CryptomatorFileSystemProvider.readVaultFile(args.path)
                     }
+                    // Publish ownership before withContext can discard its result on cancellation.
+                    opened = resource
                 }
-                if (!isResumed || args.path.isLockedCryptomatorPath) return@launch
+                if (!isAdded || dialog?.isShowing != true || args.path.isLockedCryptomatorPath) {
+                    return@launch
+                }
                 container.removeAllViews()
                 if (pdf || image) {
                     val views = SecureViews(requireActivity())
@@ -112,29 +127,68 @@ class CryptomatorFileDialogFragment : DialogFragment() {
                     }
                 } else {
                     val file = opened as VaultSession.ReadFile
-                    if (file.bytes.size > 1024 * 1024) throw java.io.IOException("Text exceeds size limit")
-                    val decoded = StandardCharsets.UTF_8.newDecoder()
-                        .onMalformedInput(CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(CodingErrorAction.REPORT)
-                        .decode(java.nio.ByteBuffer.wrap(file.bytes))
-                    val views = SecureViews(requireActivity())
-                    editor = views.input("", false).apply {
-                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                        isSingleLine = false
-                        minLines = 8
-                        setText(decoded)
+                    fileEtag = file.etag
+                    val decoded = try {
+                        if (file.bytes.size > MAX_EDITABLE_TEXT_BYTES) {
+                            throw IOException("Text exceeds size limit")
+                        }
+                        StandardCharsets.UTF_8.newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(file.bytes))
+                    } finally {
+                        try {
+                            file.close()
+                        } finally {
+                            opened = null
+                        }
                     }
-                    if (decoded.hasArray()) decoded.array().fill('\u0000')
-                    container.addView(editor)
-                    if (args.path.fileSystem.isReadOnly) editor?.isEnabled = false
-                    else container.addView(views.button(getString(R.string.save)) { saveText() })
-                    textFile = file
+                    val views = SecureViews(requireActivity())
+                    val editorHeight = (resources.displayMetrics.heightPixels * MAX_EDITOR_HEIGHT_RATIO)
+                        .toInt()
+                    val readOnly = args.path.fileSystem.isReadOnly
+                    try {
+                        editor = views.input("", false).apply {
+                            inputType = inputType or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                            isSingleLine = false
+                            minLines = 8
+                            maxHeight = editorHeight
+                            isVerticalScrollBarEnabled = true
+                            if (readOnly) {
+                                // Keep read-only files scrollable without enabling editing or the IME.
+                                isFocusable = false
+                                isFocusableInTouchMode = false
+                                isCursorVisible = false
+                                keyListener = null
+                                movementMethod = ScrollingMovementMethod.getInstance()
+                                isLongClickable = false
+                            }
+                            setText(decoded)
+                        }
+                    } finally {
+                        if (decoded.hasArray()) decoded.array().fill('\u0000')
+                    }
+                    container.addView(
+                        editor,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        )
+                    )
+                    if (!readOnly) {
+                        saveButton = views.button(getString(R.string.save)) { saveText() }
+                        container.addView(saveButton)
+                    }
                 }
-                opened = null // The viewer/textFile now owns and wipes these resources.
+                opened = null // Preview readers transfer ownership to their viewer; text is wiped.
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {
                 if (isAdded && !args.path.isLockedCryptomatorPath) {
+                    editor?.text?.clear()
+                    editor = null
+                    saveButton = null
+                    fileEtag = null
                     container.removeAllViews()
                     container.addView(SecureViews(requireActivity()).text(
                         getString(R.string.cryptomator_preview_failed), 16, SecureViews(requireActivity()).MUTED))
@@ -173,28 +227,58 @@ class CryptomatorFileDialogFragment : DialogFragment() {
     }
 
     private fun saveText() {
+        if (saveJob?.isActive == true || args.path.isLockedCryptomatorPath ||
+            args.path.fileSystem.isReadOnly) return
         val editable = editor?.text ?: return
-        val etag = textFile?.etag ?: return
+        val etag = fileEtag ?: return
+        if (editable.length > MAX_EDITABLE_TEXT_BYTES) {
+            editor?.error = getString(R.string.cryptomator_text_too_large)
+            return
+        }
         val chars = CharArray(editable.length)
         for (index in chars.indices) chars[index] = editable[index]
-        val buffer = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars))
+        val buffer = try {
+            StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars))
+        } finally {
+            chars.fill('\u0000')
+        }
+        if (buffer.remaining() > MAX_EDITABLE_TEXT_BYTES) {
+            if (buffer.hasArray()) buffer.array().fill(0)
+            editor?.error = getString(R.string.cryptomator_text_too_large)
+            return
+        }
         val bytes = ByteArray(buffer.remaining())
-        buffer.get(bytes)
-        chars.fill('\u0000')
-        if (buffer.hasArray()) buffer.array().fill(0)
+        try {
+            buffer.get(bytes)
+        } finally {
+            if (buffer.hasArray()) buffer.array().fill(0)
+        }
         editor?.isEnabled = false
-        lifecycleScope.launch {
+        saveButton?.isEnabled = false
+        saveJob = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            var saved = false
             try {
                 withContext(Dispatchers.IO) {
                     CryptomatorFileSystemProvider.overwriteVaultFile(args.path, bytes, etag)
                 }
-                dismiss()
+                saved = true
+                dismissAllowingStateLoss()
+            } catch (error: CancellationException) {
+                throw error
             } catch (_: Exception) {
                 if (isAdded) editor?.error = getString(R.string.cryptomator_operation_failed)
-                editor?.isEnabled = true
             } finally {
                 bytes.fill(0)
+                saveJob = null
+                if (!saved && isAdded && !args.path.isLockedCryptomatorPath) {
+                    editor?.isEnabled = true
+                    saveButton?.isEnabled = true
+                }
             }
+        }.also { job ->
+            // A lifecycle cancellation may happen before a lazy coroutine begins executing.
+            job.invokeOnCompletion { bytes.fill(0) }
+            job.start()
         }
     }
 
@@ -208,8 +292,8 @@ class CryptomatorFileDialogFragment : DialogFragment() {
         preview?.close()
         preview = null
         editor?.text?.clear()
-        textFile?.close()
-        textFile = null
+        fileEtag = null
+        saveButton = null
         super.onDestroy()
     }
 
@@ -217,6 +301,9 @@ class CryptomatorFileDialogFragment : DialogFragment() {
     class Args(val path: @WriteWith<ParcelableParceler> Path) : ParcelableArgs
 
     companion object {
+        private const val MAX_EDITABLE_TEXT_BYTES = 1024 * 1024
+        private const val MAX_EDITOR_HEIGHT_RATIO = 0.55f
+
         fun show(fragment: androidx.fragment.app.Fragment, path: Path) {
             if (fragment.parentFragmentManager.isStateSaved) return
             CryptomatorFileDialogFragment().putArgs(Args(path))

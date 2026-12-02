@@ -126,6 +126,7 @@
     <string name="cryptomator_password_required">Immettere la password del vault.</string>
     <string name="cryptomator_password_too_short">Utilizza almeno 8 caratteri.</string>
     <string name="cryptomator_preview_failed">I formati supportati includono UTF-8 testo (1 MiB), immagini (16 MiB) e PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">I file di testo più grandi di 1 MiB non possono essere modificati.</string>
     <string name="cryptomator_recovery_required">Prima di riprovare o eliminare qualsiasi elemento, controllare la cartella di ripristino non crittografata %1$s e la posizione originale %2$s.</string>
     <string name="cryptomator_requires_android_8">I vault Cryptomator richiedono Android 8.0 o versioni successive.</string>
     <string name="cryptomator_sessions_notification_channel">Vault sbloccati</string>

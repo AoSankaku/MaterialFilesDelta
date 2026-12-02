@@ -130,6 +130,7 @@
     <string name="cryptomator_password_required">Zadejte heslo úschovny.</string>
     <string name="cryptomator_password_too_short">Použijte alespoň 8 znaků.</string>
     <string name="cryptomator_preview_failed">Podporované formáty zahrnují UTF-8 text (1 MiB), obrázky (16 MiB) a PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">Textové soubory větší než 1 MiB nelze upravit.</string>
     <string name="cryptomator_recovery_required">Než se pokusíte něco znovu provést nebo odstranit, zkontrolujte nezašifrovanou složku pro obnovení %1$s a původní umístění %2$s.</string>
     <string name="cryptomator_requires_android_8">Úschovy Cryptomator vyžadují Android 8.0 nebo novější.</string>
     <string name="cryptomator_sessions_notification_channel">Odemčené trezory</string>

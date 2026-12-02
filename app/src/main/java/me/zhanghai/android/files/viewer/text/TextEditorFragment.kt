@@ -24,6 +24,7 @@ import java8.nio.file.Path
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import me.zhanghai.android.files.fileaction.ArchivePasswordPrompt
+import me.zhanghai.android.files.cryptomator.isCryptomatorContentPath
 import kotlinx.parcelize.Parcelize
 import me.zhanghai.android.files.R
 import me.zhanghai.android.files.databinding.TextEditorFragmentBinding
@@ -103,6 +104,10 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
             finish()
             return
         }
+        if (argsFile.isCryptomatorContentPath) {
+            finish()
+            return
+        }
         this.argsFile = argsFile
 
         val activity = requireActivity() as AppCompatActivity
@@ -129,6 +134,7 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
                 return@doAfterTextChanged
             }
             viewModel.isTextChanged.value = true
+            updateSaveMenuItem()
         }
 
         // TODO: Request storage permission if not granted.
@@ -198,6 +204,10 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
 
     private fun onTextStateChanged(state: DataState<String>) {
         updateTitle()
+        updateSaveMenuItem()
+        // In particular, disable input synchronously while a successful save is re-decoded.
+        // The editor fades out during loading, but remains touchable otherwise.
+        binding.textEdit.isEnabled = state is DataState.Success
         when (state) {
             is DataState.Loading -> {
                 binding.progress.fadeInUnsafe()
@@ -250,6 +260,7 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
 
     private fun onIsTextChangedChanged(changed: Boolean) {
         updateTitle()
+        updateSaveMenuItem()
     }
 
     private fun updateTitle() {
@@ -278,6 +289,10 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
     }
 
     private fun save() {
+        if (viewModel.textState.value !is DataState.Success ||
+            !viewModel.isTextChanged.value || !viewModel.writeFileState.value.isReady) {
+            return
+        }
         val text = binding.textEdit.text.toString()
         viewModel.writeFile(argsFile, text, requireContext())
     }
@@ -288,7 +303,9 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
             is ActionState.Success -> {
                 showToast(R.string.text_editor_save_success)
                 viewModel.finishWritingFile()
-                viewModel.isTextChanged.value = false
+                if (binding.textEdit.text.toString() == state.argument.second) {
+                    viewModel.isTextChanged.value = false
+                }
             }
             // The error will be toasted by service so we should never show it in UI.
             is ActionState.Error -> viewModel.finishWritingFile()
@@ -299,7 +316,8 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
         if (!this::menuBinding.isInitialized) {
             return
         }
-        menuBinding.saveItem.isEnabled = viewModel.writeFileState.value.isReady
+        menuBinding.saveItem.isEnabled = viewModel.textState.value is DataState.Success &&
+            viewModel.isTextChanged.value && viewModel.writeFileState.value.isReady
     }
 
     @Parcelize

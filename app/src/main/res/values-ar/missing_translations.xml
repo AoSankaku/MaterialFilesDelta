@@ -142,6 +142,7 @@
     <string name="cryptomator_password_required">أدخل كلمة السر الخزانة.</string>
     <string name="cryptomator_password_too_short">استخدم 8 حروف على الأقل.</string>
     <string name="cryptomator_preview_failed">لم يكن بالإمكان عرض هذا الملف مسبقاً. تشمل الصيغ المدعومة UTF-8 نص (1 ميغابايت)، وصور (16 ميغابايت) و PDF (256 ميغابايت).</string>
+    <string name="cryptomator_text_too_large">لا يمكن تحرير الملفات النصية التي يتجاوز حجمها 1 MiB.</string>
     <string name="cryptomator_recovery_required">لم يكن من الممكن التأكد من نتيجة التحويل. قبل إعادة محاولة أو حذف أي شيء، فحص مجلد الاسترداد غير المشفر %1$s والموقع الأصلي %2$s.</string>
     <string name="cryptomator_requires_android_8">الخزانات Cryptomator تتطلب Android 8.0 أو أحدث.</string>
     <string name="cryptomator_sessions_notification_channel">الخزائن المفتوحة</string>

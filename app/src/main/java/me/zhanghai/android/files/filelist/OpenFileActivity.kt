@@ -16,11 +16,13 @@ import me.zhanghai.android.files.cryptomator.isRawVaultCiphertextPath
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.asMimeTypeOrNull
 import me.zhanghai.android.files.file.fileProviderUri
+import me.zhanghai.android.files.file.isEditableTextFileName
 import me.zhanghai.android.files.filejob.FileJobService
 import me.zhanghai.android.files.provider.archive.isArchivePath
 import me.zhanghai.android.files.util.createViewIntent
 import me.zhanghai.android.files.util.extraPath
 import me.zhanghai.android.files.util.startActivitySafe
+import me.zhanghai.android.files.viewer.text.TextEditorActivity
 
 class OpenFileActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -39,6 +41,10 @@ class OpenFileActivity : AppActivity() {
     private fun openFile(path: Path, mimeType: MimeType) {
         if (PdfViewerActivity.canPreview(path, mimeType)) {
             startActivitySafe(PdfViewerActivity.createIntent(this, path))
+        } else if (!path.isArchivePath &&
+            path.fileName?.toString()?.let(mimeType::isEditableTextFileName) == true &&
+            !path.isRawVaultCiphertextPath) {
+            startActivitySafe(TextEditorActivity.createIntent(this, path, mimeType))
         } else if (path.isArchivePath) {
             FileJobService.open(path, mimeType, false, this)
         } else {

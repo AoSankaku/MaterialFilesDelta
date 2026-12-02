@@ -234,6 +234,7 @@
     <string name="cryptomator_password_required">輸入保管庫密碼。</string>
     <string name="cryptomator_password_too_short">至少使用8個字元。</string>
     <string name="cryptomator_preview_failed">無法預覽此檔案。 支援的格式包括 UTF-8 文字 (1 MiB ) 、 影象 (16 MiB) 和 PDF (256 MiB ) 。</string>
+    <string name="cryptomator_text_too_large">無法編輯大於 1 MiB 的文字檔案。</string>
     <string name="cryptomator_recovery_required">無法確認轉換結果。 在重試或刪除任何內容之前,請檢查未加密的恢復資料夾 %1$s 和原始位置 %2$s。</string>
     <string name="cryptomator_requires_android_8">Cryptomator 庫需要 Android 8.0 或更高版本。</string>
     <string name="cryptomator_sessions_notification_channel">解鎖的保險庫</string>

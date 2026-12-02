@@ -134,6 +134,7 @@
     <string name="cryptomator_password_required">Введите пароль хранилища.</string>
     <string name="cryptomator_password_too_short">Используйте не менее 8 символов.</string>
     <string name="cryptomator_preview_failed">Не удалось просмотреть этот файл. Поддерживаемые форматы включают UTF-8 текст (1 МиБ), изображения (16 МиБ) и PDF (256 МиБ).</string>
+    <string name="cryptomator_text_too_large">Текстовые файлы размером более 1 МиБ нельзя редактировать.</string>
     <string name="cryptomator_recovery_required">Перед повторным использованием или удалением, проверьте незашифрованную папку восстановления %1$s и первоначальное местоположение %2$s.</string>
     <string name="cryptomator_requires_android_8">Для хранилищ Cryptomator требуется Android 8.0 или более поздняя версия.</string>
     <string name="cryptomator_sessions_notification_channel">Разблокированные хранилища</string>

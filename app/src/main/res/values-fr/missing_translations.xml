@@ -126,6 +126,7 @@
     <string name="cryptomator_password_required">Entrez le mot de passe du coffre-fort.</string>
     <string name="cryptomator_password_too_short">Utilisez au moins 8 caractères.</string>
     <string name="cryptomator_preview_failed">Les formats pris en charge incluent UTF-8 texte (1 Mo), images (16 Mo) et PDF (256 Mo).</string>
+    <string name="cryptomator_text_too_large">Les fichiers texte de plus de 1 Mio ne peuvent pas être modifiés.</string>
     <string name="cryptomator_recovery_required">Avant de réessayer ou de supprimer quoi que ce soit, inspectez le dossier de récupération non chiffré %1$s et l\'emplacement d\'origine %2$s.</string>
     <string name="cryptomator_requires_android_8">Les coffres Cryptomator nécessitent Android 8.0 ou une version ultérieure.</string>
     <string name="cryptomator_sessions_notification_channel">Coffres-forts déverrouillés</string>

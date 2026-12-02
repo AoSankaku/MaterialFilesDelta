@@ -1,9 +1,13 @@
 package me.zhanghai.android.files.cryptomator
 
 import android.app.Application
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
+import android.view.WindowManager
+import android.widget.EditText
+import androidx.appcompat.app.AppCompatActivity
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -34,12 +38,14 @@ import java8.nio.file.attribute.BasicFileAttributes
 import java8.nio.file.attribute.FileTime
 import java8.nio.file.spi.FileSystemProvider
 import me.zhanghai.android.files.TestFileSystemProvider
+import me.zhanghai.android.files.R
 import me.zhanghai.android.files.filelist.FileItemSet
 import me.zhanghai.android.files.filelist.FileListSavedState
 import me.zhanghai.android.files.filelist.FilePaneStateStore
 import me.zhanghai.android.files.filelist.TrailData
 import me.zhanghai.android.files.filelist.VaultReopenLocation
 import me.zhanghai.android.files.filelist.afterVaultLock
+import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.ForeignCopyMove
 import me.zhanghai.android.files.provider.common.ProgressCopyOption
@@ -56,6 +62,7 @@ import org.deltavault.core.VaultSession
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -68,9 +75,11 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 private const val SAMPLE_SEC_KEY_NAME = "cH09dxvNAvxFA47kTOJyGG8nloU"
 private const val SAMPLE_SEC_FILE_NAME = "uPM9LnKIYqUNZDwhrQZl53NBOQ_2Na6w"
@@ -82,6 +91,51 @@ private const val SAMPLE_SEC_FILE_BYTES =
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
+    class TextDialogHost : AppCompatActivity() {
+        override fun onCreate(savedInstanceState: Bundle?) {
+            setTheme(R.style.Theme_MaterialFiles)
+            super.onCreate(savedInstanceState)
+        }
+    }
+
+    @Test
+    fun secureVaultTextDialogLoadsAndWipesTextWhenSessionLocks() {
+        TestFileSystemProvider.install()
+        val application = RuntimeEnvironment.getApplication()
+        val sessions = CryptomatorSessions.forApplication(application)
+        val fixture = Fixture()
+        try {
+            val host = Robolectric.buildActivity(TextDialogHost::class.java).create().start().visible()
+            host.use { controller ->
+                val file = fixture.mount(sessions).resolve("private-notes.txt")
+                write(file, "vault text".toByteArray(StandardCharsets.UTF_8))
+                val fragment = CryptomatorFileDialogFragment()
+                    .putArgs(CryptomatorFileDialogFragment.Args(file))
+                fragment.showNow(controller.get().supportFragmentManager, "vault-text")
+                assertFalse(fragment.isResumed)
+                await {
+                    val editor = field<EditText?>(fragment, "editor")
+                    editor?.text?.toString() == "vault text"
+                }
+
+                val editor = field<EditText>(fragment, "editor")
+                assertTrue(fragment.requireDialog().window!!.attributes.flags and
+                    WindowManager.LayoutParams.FLAG_SECURE != 0)
+                assertEquals("vault text", editor.text.toString())
+                assertTrue(editor.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+                assertFalse(editor.isSaveEnabled)
+                assertNotNull(field<Any?>(fragment, "saveButton"))
+                val dialog = fragment.requireDialog()
+
+                fixture.revoke()
+                await { !dialog.isShowing }
+                assertEquals("", editor.text.toString())
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
     @Test
     fun persistedVaultTrailsRequireEachVaultKeyAndStayBoundToTheirPane() {
         TestFileSystemProvider.install()
@@ -1041,6 +1095,21 @@ class CryptomatorFileSystemTest {
 
     private fun read(path: Path): ByteArray = CryptomatorFileSystemProvider.newInputStream(path).use { it.readBytes() }
 
+    private fun <T> field(target: Any, name: String): T {
+        val field = target.javaClass.getDeclaredField(name).apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        return field.get(target) as T
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!condition()) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (System.nanoTime() >= deadline) throw AssertionError("Condition was not met")
+            Thread.sleep(10)
+        }
+    }
+
     private fun write(path: Path, bytes: ByteArray) {
         CryptomatorFileSystemProvider.newOutputStream(path).use { it.write(bytes) }
     }
@@ -1320,8 +1389,11 @@ class CryptomatorFileSystemTest {
             private set
         private var mountedPath: Path? = null
 
-        fun mount(): Path {
-            entry = sessions.create(physicalRoot, session, store, 60) { revoked ->
+        private var activeSessions = sessions
+
+        fun mount(sessionOwner: CryptomatorSessions = sessions): Path {
+            activeSessions = sessionOwner
+            entry = sessionOwner.create(physicalRoot, session, store, 60) { revoked ->
                 CryptomatorFileSystemProvider.unmount(revoked)
             }!!
             return CryptomatorFileSystemProvider.mount(physicalRoot, entry).also { mountedPath = it }
@@ -1330,11 +1402,11 @@ class CryptomatorFileSystemTest {
         fun entryMountId(root: Path): String = root.toUri().rawAuthority
 
         fun revoke() {
-            sessions.revoke(entry, true)
+            activeSessions.revoke(entry, true)
         }
 
         fun close() {
-            if (::entry.isInitialized) sessions.revoke(entry, true)
+            if (::entry.isInitialized) activeSessions.revoke(entry, true)
             password.fill('\u0000')
         }
     }

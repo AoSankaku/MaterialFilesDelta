@@ -134,6 +134,7 @@
     <string name="cryptomator_password_required">Nhập mật khẩu kho.</string>
     <string name="cryptomator_password_too_short">Dùng ít nhất 8 ký tự.</string>
     <string name="cryptomator_preview_failed">Không thể xem trước tập tin này. Các định dạng được hỗ trợ bao gồm văn bản UTF-8 (1 MiB), hình ảnh (16 MiB) và PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">Không thể chỉnh sửa tệp văn bản lớn hơn 1 MiB.</string>
     <string name="cryptomator_recovery_required">Không thể xác nhận kết quả chuyển đổi. Trước khi thử lại hoặc xóa bất cứ thứ gì, hãy kiểm tra thư mục khôi phục không mã hóa %1$s và vị trí ban đầu %2$s.</string>
     <string name="cryptomator_requires_android_8">Các kho Cryptomator yêu cầu Android 8.0 hoặc mới hơn.</string>
     <string name="cryptomator_sessions_notification_channel">Mở khoang</string>

@@ -126,6 +126,7 @@
     <string name="cryptomator_password_required">Masukkan sandi lemari es.</string>
     <string name="cryptomator_password_too_short">Gunakan setidaknya 8 karakter.</string>
     <string name="cryptomator_preview_failed">Tidak dapat memperlihatkan pratinjau berkas ini. Format yang didukung termasuk UTF-8 teks (1 MiB), gambar (16 MiB) dan PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">Berkas teks yang lebih besar dari 1 MiB tidak dapat diedit.</string>
     <string name="cryptomator_recovery_required">Hasil konversi tidak dapat dikonfirmasi. Sebelum mencoba lagi atau menghapus apapun, periksa folder pemulihan yang tidak terenkripsi %1$s dan lokasi asli %2$s.</string>
     <string name="cryptomator_requires_android_8">Cryptomator vault memerlukan Android 8.0 atau lebih baru.</string>
     <string name="cryptomator_sessions_notification_channel">Kebun yang tak terkunci</string>

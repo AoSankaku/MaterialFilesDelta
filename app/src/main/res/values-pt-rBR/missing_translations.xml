@@ -126,6 +126,7 @@
     <string name="cryptomator_password_required">Insira a senha do cofre.</string>
     <string name="cryptomator_password_too_short">Use pelo menos 8 caracteres.</string>
     <string name="cryptomator_preview_failed">Os formatos suportados incluem UTF-8 texto (1 MiB), imagens (16 MiB) e PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">Não é possível editar arquivos de texto maiores que 1 MiB.</string>
     <string name="cryptomator_recovery_required">Antes de tentar novamente ou excluir qualquer coisa, inspecione a pasta de recuperação não criptografada %1$s e o local original %2$s.</string>
     <string name="cryptomator_requires_android_8">Os vaults Cryptomator requerem o Android 8.0 ou mais recente.</string>
     <string name="cryptomator_sessions_notification_channel">Vaults desbloqueados</string>

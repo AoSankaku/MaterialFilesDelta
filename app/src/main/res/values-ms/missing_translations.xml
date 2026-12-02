@@ -265,6 +265,7 @@
     <string name="cryptomator_password_required">Masukkan kata laluan peti simpanan.</string>
     <string name="cryptomator_password_too_short">Guna sekurang-kurangnya 8 aksara.</string>
     <string name="cryptomator_preview_failed">Tidak dapat pralihat fail ini. Format yang disokong termasuk teks UTF-8 (1 MiB), imej (16 MiB) dan PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">Fail teks yang melebihi 1 MiB tidak boleh disunting.</string>
     <string name="cryptomator_recovery_required">Hasil penukaran tidak dapat disahkan. Sebelum cuba lagi atau memadam apa-apa, periksa folder pemulihan tak disulitkan %1$s dan lokasi asal %2$s.</string>
     <string name="cryptomator_requires_android_8">Peti simpanan Cryptomator memerlukan Android 8.0 atau lebih baru.</string>
     <string name="cryptomator_sessions_notification_channel">Peti simpanan yang dikunci</string>

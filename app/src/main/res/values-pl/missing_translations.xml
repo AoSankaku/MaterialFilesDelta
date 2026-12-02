@@ -134,6 +134,7 @@
     <string name="cryptomator_password_required">Wprowadź hasło do przechowalni.</string>
     <string name="cryptomator_password_too_short">Użyj co najmniej 8 znaków.</string>
     <string name="cryptomator_preview_failed">Obsługiwane formaty to: UTF-8 tekst (1 MiB), obrazy (16 MiB) i PDF (256 MiB).</string>
+    <string name="cryptomator_text_too_large">Nie można edytować plików tekstowych większych niż 1 MiB.</string>
     <string name="cryptomator_recovery_required">Przed ponownym podjęciem próby lub usunięciem jakichkolwiek elementów sprawdź niezaszyfrowany folder odzyskiwania %1$s i oryginalną lokalizację %2$s.</string>
     <string name="cryptomator_requires_android_8">Przechowalnie Cryptomator wymagają Android 8.0 lub nowszego.</string>
     <string name="cryptomator_sessions_notification_channel">Odblokowane skarbce</string>

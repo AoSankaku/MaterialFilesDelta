@@ -6,4 +6,5 @@
     <string name="cryptomator_requires_android_8">Cryptomator vaults require Android 8.0 or newer.</string>
     <string name="cryptomator_vault_not_pickable">Open this encrypted vault in Material Files. It cannot be selected as an ordinary folder.</string>
     <string name="cryptomator_use_secure_browser">Unlock the vault to create or import files safely.</string>
+    <string name="cryptomator_text_too_large">Text files larger than 1 MiB cannot be edited.</string>
 </resources>

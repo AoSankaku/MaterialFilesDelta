@@ -126,6 +126,7 @@
     <string name="cryptomator_password_required">Geben Sie das Tresorkennwort ein.</string>
     <string name="cryptomator_password_too_short">Verwenden Sie mindestens 8 Zeichen.</string>
     <string name="cryptomator_preview_failed">Unterstützte Formate sind UTF-8 Text (1 MiB), Bilder (16 MiB) und PDF (256 MiB).Diese Datei wurde nicht gefunden.</string>
+    <string name="cryptomator_text_too_large">Textdateien mit mehr als 1 MiB können nicht bearbeitet werden.</string>
     <string name="cryptomator_recovery_required">Bevor Sie es erneut versuchen oder etwas löschen, überprüfen Sie den unverschlüsselten Wiederherstellungsordner %1$s und den ursprünglichen Speicherort %2$s.</string>
     <string name="cryptomator_requires_android_8">Cryptomator-Tresor benötigt Android 8.0 oder neuer.</string>
     <string name="cryptomator_sessions_notification_channel">Freigeschaltete Tresore</string>

@@ -128,6 +128,7 @@ import me.zhanghai.android.files.file.FileItem
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.asMimeType
 import me.zhanghai.android.files.file.asMimeTypeOrNull
+import me.zhanghai.android.files.file.isEditableTextFileName
 import me.zhanghai.android.files.file.extension
 import me.zhanghai.android.files.file.fileProviderUri
 import me.zhanghai.android.files.file.isApk
@@ -204,6 +205,7 @@ import me.zhanghai.android.files.util.supportsExternalStorageManager
 import me.zhanghai.android.files.util.takeIfNotEmpty
 import me.zhanghai.android.files.util.valueCompat
 import me.zhanghai.android.files.util.viewModels
+import me.zhanghai.android.files.viewer.text.TextEditorActivity
 import me.zhanghai.android.files.util.withChooser
 import me.zhanghai.android.files.viewer.image.ImageViewerActivity
 import me.zhanghai.android.files.viewer.image.MediaViewerPolicy
@@ -2645,6 +2647,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         if (path.isCryptomatorPath) {
             me.zhanghai.android.files.cryptomator.CryptomatorFileDialogFragment.show(this, path)
+            return
+        }
+        if (!withChooser && !path.isArchivePath && file.attributes.isRegularFile &&
+            mimeType.isEditableTextFileName(file.name) &&
+            !path.isRawVaultCiphertextPath) {
+            startActivitySafe(TextEditorActivity.createIntent(requireContext(), path, mimeType))
             return
         }
         if (path.isArchivePath) {

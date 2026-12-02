@@ -265,6 +265,7 @@
     <string name="cryptomator_password_required">भंडार कूटशब्द भरें.</string>
     <string name="cryptomator_password_too_short">कम से कम 8 अक्षर इस्तेमाल करें.</string>
     <string name="cryptomator_preview_failed">इस फ़ाइल का पूर्वावलोकन नहीं कर सका. समर्थित प्रारूपों में UTF-8 पाठ (1 MiB), छवियाँ (16 MiB) और PDF (256 MiB) शामिल हैं.</string>
+    <string name="cryptomator_text_too_large">1 MiB से बड़ी टेक्स्ट फ़ाइलें संपादित नहीं की जा सकतीं।</string>
     <string name="cryptomator_recovery_required">परिवर्तन परिणाम पुष्टि नहीं किया जा सका. फिर कोशिश करने या कुछ भी मिटाने से पहले, अनगुप्त पुनर्प्राप्ति फ़ोल्डर %1$s और मूल स्थान %2$s की जांच करें.</string>
     <string name="cryptomator_requires_android_8">Cryptomator भंडारों को Android 8.0 या उससे अधिक की आवश्यकता होती है।</string>
     <string name="cryptomator_sessions_notification_channel">तालाबंद भंडार</string>

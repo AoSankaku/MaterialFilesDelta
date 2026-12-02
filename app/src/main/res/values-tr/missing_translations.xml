@@ -146,6 +146,7 @@
     <string name="cryptomator_password_required">Kasanın şifresini girin.</string>
     <string name="cryptomator_password_too_short">En az 8 karakter kullanın.</string>
     <string name="cryptomator_preview_failed">Bu dosya önizlenemedi. Desteklenen biçimler UTF-8 metin (1 MiB), resimler (16 MiB) ve PDF (256 MiB) içerir.</string>
+    <string name="cryptomator_text_too_large">1 MiB sınırını aşan metin dosyaları düzenlenemez.</string>
     <string name="cryptomator_recovery_required">Dönüşüm sonucu doğrulanamadı. Yeniden denemeden veya herhangi bir şeyi silmeden önce, şifrelenmemiş geri alma dizinini %1$s ve orijinal konum %2$s\'yi kontrol edin.</string>
     <string name="cryptomator_requires_android_8">Cryptomator kasaları Android 8.0 veya daha yenisini gerektirir.</string>
     <string name="cryptomator_sessions_notification_channel">Kilitsiz kasalar</string>

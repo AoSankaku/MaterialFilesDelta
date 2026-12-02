@@ -32,15 +32,20 @@ public class PreviewImageBoundsTest {
     }
 
     @Test public void sniffsSupportedImageContainersAndRejectsMalformedWebp() throws Exception {
-        assertEquals("png", PreviewImageDecoder.sniff(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0}));
-        assertEquals("jpeg", PreviewImageDecoder.sniff(new byte[]{(byte) 0xff, (byte) 0xd8, (byte) 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
-        byte[] webp = new byte[20];
-        ByteBuffer.wrap(webp).order(ByteOrder.LITTLE_ENDIAN).put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(12)
-                .put("WEBPVP8 ".getBytes(StandardCharsets.US_ASCII)).putInt(0);
-        assertEquals("webp", PreviewImageDecoder.sniff(webp));
-        webp[4] = 11;
-        assertThrows(IOException.class, () -> PreviewImageDecoder.sniff(webp));
-        assertThrows(IOException.class, () -> PreviewImageDecoder.sniff(new byte[32]));
+        int length = 20 * 1024 * 1024;
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 0};
+        byte[] jpeg = {(byte) 0xff, (byte) 0xd8, (byte) 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        assertEquals("png", PreviewImageDecoder.bitmapFactoryKind(png, length));
+        assertEquals("jpeg", PreviewImageDecoder.bitmapFactoryKind(jpeg, length));
+        byte[] webp = new byte[12];
+        ByteBuffer.wrap(webp).order(ByteOrder.LITTLE_ENDIAN).put("RIFF".getBytes(StandardCharsets.US_ASCII))
+                .putInt(length - 8).put("WEBP".getBytes(StandardCharsets.US_ASCII));
+        assertEquals("webp", PreviewImageDecoder.bitmapFactoryKind(webp, length));
+        assertThrows(IOException.class, () -> PreviewImageDecoder.bitmapFactoryKind(webp, length - 1));
+        assertNull(PreviewImageDecoder.bitmapFactoryKind(new byte[12], length));
+        for (String kind : List.of("png", "jpeg", "webp", "avif")) {
+            assertTrue(PreviewImageDecoder.maxEncodedBytes(kind) >= length);
+        }
     }
 
     @Test public void avifPreflightBoundsIsoBmffNestingBoxCountAndSourcePixels() throws Exception {
@@ -72,6 +77,21 @@ public class PreviewImageBoundsTest {
     @Test public void sharedAvifDecoderRejectsEncodedInputOverTheSourceLimitBeforeNativeDecode() {
         byte[] oversized = new byte[AvifBitmapDecoder.MAX_ENCODED_BYTES + 1];
         assertThrows(IOException.class, () -> AvifBitmapDecoder.decode(oversized, 128, 96));
+    }
+
+    @Test public void avifPreflightReadsDirectBufferWithoutChangingItsRange() throws Exception {
+        byte[] image = avifWithLaterCompatibleBrandAndIref();
+        ByteBuffer direct = ByteBuffer.allocateDirect(image.length + 8).order(ByteOrder.LITTLE_ENDIAN);
+        direct.position(4);
+        direct.put(image).flip().position(4);
+        List<AvifBounds.Size> sizes = AvifBounds.inspect(direct);
+        assertEquals(128, sizes.get(0).width);
+        assertEquals(64, sizes.get(0).height);
+        assertEquals(4, direct.position());
+        assertEquals(image.length + 4, direct.limit());
+        assertEquals(ByteOrder.LITTLE_ENDIAN, direct.order());
+        AvifBitmapDecoder.wipeEncodedBuffer(direct);
+        while (direct.hasRemaining()) assertEquals(0, direct.get());
     }
 
     @Test public void displayedBitmapIsWipedWhenReplacedOrCleared() {

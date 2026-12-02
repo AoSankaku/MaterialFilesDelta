@@ -99,15 +99,25 @@ final class DocumentPreview implements DocumentViewer {
     }
 
     DocumentPreview(Activity activity, SecureViews views, RemoteStore.Reader reader, String filename, Runnable failure) throws IOException {
-        this(activity, views, () -> new PreviewSource(activity, reader,
-                        isPdf(filename) ? PreviewSource.MAX_PDF_BYTES : PreviewSource.MAX_IMAGE_BYTES, "Document"),
+        this(activity, views, () -> openMountedPreviewSource(activity, reader, filename),
                 isPdf(filename) ? "pdf" : PreviewImageDecoder.expectedKind(filename), filename, failure);
     }
 
     DocumentPreview(Activity activity, SecureViews views, RemoteStore.Reader reader, String filename,
                     Consumer<Bitmap> decodedImage, Runnable failure) throws IOException {
-        this(activity, views, () -> new PreviewSource(activity, reader, PreviewSource.MAX_IMAGE_BYTES, "Image"),
+        this(activity, views, () -> openMountedPreviewSource(activity, reader, filename),
                 PreviewImageDecoder.expectedKind(filename), filename, failure, decodedImage);
+    }
+
+    private static PreviewSource openMountedPreviewSource(Activity activity, RemoteStore.Reader reader,
+                                                          String filename) throws IOException {
+        if (isPdf(filename)) return new PreviewSource(activity, reader, PreviewSource.MAX_PDF_BYTES, "PDF");
+        String kind = PreviewImageDecoder.expectedKind(filename);
+        if (kind == null) {
+            reader.close();
+            throw new IOException("Unsupported preview format");
+        }
+        return new PreviewSource(activity, reader, PreviewImageDecoder.maxEncodedBytes(kind), "Image");
     }
 
     private DocumentPreview(Activity activity, SecureViews views, SourceFactory sourceFactory, String kind, String filename, Runnable failure) throws IOException {
@@ -223,6 +233,10 @@ final class DocumentPreview implements DocumentViewer {
             acceptInBackground(callbackToken, pages, page);
             return;
         }
+        // BitmapFactory can return a partial image even when a descriptor read failed.
+        if (source != null && source.hasReadFailure()) {
+            PreviewImageDecoder.wipe(bitmap); fail(); return;
+        }
         if (pages <= 0 || pages > 10_000 || page < 0 || page >= pages) {
             PreviewImageDecoder.wipe(bitmap); fail(); return;
         }
@@ -318,7 +332,8 @@ final class DocumentPreview implements DocumentViewer {
 
     private void acceptInBackground(long callbackToken, int pages, int page) {
         if (closed || callbackToken != token) return;
-        if (pages <= 0 || pages > 10_000 || page < 0 || page >= pages
+        if ((source != null && source.hasReadFailure())
+                || pages <= 0 || pages > 10_000 || page < 0 || page >= pages
                 || (!"pdf".equals(kind) && (pages != 1 || page != 0))) { fail(); return; }
         cancelTimeout();
         loading = false;

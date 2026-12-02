@@ -5,9 +5,10 @@ import android.graphics.BitmapFactory;
 import android.os.ParcelFileDescriptor;
 import android.system.ErrnoException;
 import android.system.Os;
-import android.system.StructStat;
 
+import java.io.FileDescriptor;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Locale;
 
@@ -16,6 +17,10 @@ final class PreviewImageDecoder {
     static final int OUTPUT_LIMIT = 2048;
     static final int SOURCE_DIMENSION_LIMIT = AvifBounds.MAX_DIMENSION;
     static final long SOURCE_PIXEL_LIMIT = AvifBounds.MAX_PIXELS;
+    private static final long MAX_STREAMED_IMAGE_BYTES = 128L * 1024 * 1024;
+    // Skia's WebP decoder can retain the entire encoded stream in native memory.
+    private static final long MAX_WEBP_BYTES = 32L * 1024 * 1024;
+    private static final int SIGNATURE_BYTES = 12;
 
     private PreviewImageDecoder() { }
 
@@ -33,66 +38,81 @@ final class PreviewImageDecoder {
         return "png".equals(kind) || "jpeg".equals(kind) || "webp".equals(kind) || "avif".equals(kind);
     }
 
-    static String sniff(byte[] bytes) throws IOException {
-        if (bytes == null || bytes.length < 12) throw new IOException("Unsupported image data");
-        if (bytes.length >= 8 && (bytes[0] & 0xff) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
+    static long maxEncodedBytes(String kind) {
+        return switch (kind) {
+            case "jpeg", "png" -> MAX_STREAMED_IMAGE_BYTES;
+            case "webp" -> MAX_WEBP_BYTES;
+            case "avif" -> AvifBitmapDecoder.MAX_VAULT_PREVIEW_ENCODED_BYTES;
+            default -> throw new IllegalArgumentException("Unsupported image kind");
+        };
+    }
+
+    static String bitmapFactoryKind(byte[] bytes, long length) throws IOException {
+        if ((bytes[0] & 0xff) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
                 && bytes[4] == 0x0d && bytes[5] == 0x0a && bytes[6] == 0x1a && bytes[7] == 0x0a) return "png";
         if ((bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xd8 && (bytes[2] & 0xff) == 0xff) return "jpeg";
         if (bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
                 && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
             long riffSize = Integer.toUnsignedLong((bytes[4] & 0xff) | ((bytes[5] & 0xff) << 8)
                     | ((bytes[6] & 0xff) << 16) | ((bytes[7] & 0xff) << 24));
-            if (riffSize + 8L != bytes.length) throw new IOException("Malformed WebP container length");
+            if (riffSize + 8L != length) throw new IOException("Malformed WebP container length");
             return "webp";
         }
-        try { AvifBounds.inspect(bytes); return "avif"; }
-        catch (IOException ignored) { throw new IOException("Unsupported image data"); }
+        return null;
     }
 
     static Bitmap decode(ParcelFileDescriptor source, String expectedKind) throws IOException {
-        if (source == null || expectedKind == null) throw new IOException("Missing image input");
-        StructStat stat;
-        try { stat = Os.fstat(source.getFileDescriptor()); }
+        if (source == null || !isKind(expectedKind)) throw new IOException("Missing image input");
+        FileDescriptor descriptor = source.getFileDescriptor();
+        long size;
+        try { size = Os.fstat(descriptor).st_size; }
         catch (ErrnoException e) { throw new IOException("Unable to read image descriptor", e); }
-        long size = stat.st_size;
-        if (size <= 0 || size > PreviewSource.MAX_IMAGE_BYTES) throw new IOException("Image exceeds the preview size limit");
-        byte[] bytes = new byte[(int) size];
+        if (size < SIGNATURE_BYTES) throw new IOException("Unsupported image data");
+        if (size > maxEncodedBytes(expectedKind)) throw new IOException("Image exceeds the preview size limit");
+        byte[] prefix = new byte[SIGNATURE_BYTES];
+        String detected;
         try {
-            readFully(source, bytes);
-            String detected = sniff(bytes);
-            if (!detected.equals(expectedKind)) throw new IOException("Image content does not match its filename extension");
-            return switch (detected) {
-                case "avif" -> AvifBitmapDecoder.decode(bytes, OUTPUT_LIMIT, OUTPUT_LIMIT).bitmap;
-                case "png", "jpeg", "webp" -> decodeBitmapFactory(bytes);
-                default -> throw new IOException("Unsupported image data");
-            };
+            readFully(descriptor, ByteBuffer.wrap(prefix));
+            detected = bitmapFactoryKind(prefix, size);
         } finally {
-            Arrays.fill(bytes, (byte) 0);
+            Arrays.fill(prefix, (byte) 0);
         }
+        if (detected == null && "avif".equals(expectedKind)) {
+            // libavif needs contiguous input. Fill its direct buffer from the proxy descriptor
+            // without also holding an encoded copy on the Java heap.
+            ByteBuffer encoded = ByteBuffer.allocateDirect((int) size);
+            try {
+                readFully(descriptor, encoded);
+                encoded.flip();
+                return AvifBitmapDecoder.decodeVaultPreview(encoded, OUTPUT_LIMIT, OUTPUT_LIMIT).bitmap;
+            } finally {
+                AvifBitmapDecoder.wipeEncodedBuffer(encoded);
+            }
+        }
+        if (!expectedKind.equals(detected)) throw new IOException("Image content does not match its filename extension");
+        return decodeBitmapFactory(descriptor);
     }
 
-    private static void readFully(ParcelFileDescriptor source, byte[] destination) throws IOException {
-        int offset = 0;
+    private static void readFully(FileDescriptor source, ByteBuffer destination) throws IOException {
         try {
-            while (offset < destination.length) {
-                int count = Os.pread(source.getFileDescriptor(), destination, offset, destination.length - offset, offset);
+            while (destination.hasRemaining()) {
+                int count = Os.pread(source, destination, destination.position());
                 if (count <= 0) throw new IOException("Unexpected end of image input");
-                offset += count;
             }
         } catch (ErrnoException e) { throw new IOException("Unable to read image input", e); }
     }
 
-    private static Bitmap decodeBitmapFactory(byte[] bytes) throws IOException {
+    private static Bitmap decodeBitmapFactory(FileDescriptor descriptor) throws IOException {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        BitmapFactory.decodeFileDescriptor(descriptor, null, bounds);
         validateSourceSize(bounds.outWidth, bounds.outHeight);
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inPreferredConfig = Bitmap.Config.ARGB_8888;
         options.inMutable = true;
         options.inScaled = false;
         options.inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight);
-        Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        Bitmap decoded = BitmapFactory.decodeFileDescriptor(descriptor, null, options);
         return validateOutput(decoded);
     }
 

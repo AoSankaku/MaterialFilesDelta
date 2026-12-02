@@ -3,7 +3,6 @@ package me.zhanghai.android.files.cryptomator;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -26,17 +25,26 @@ final class AvifBounds {
     private AvifBounds() { }
 
     static List<Size> inspect(byte[] bytes) throws IOException {
-        return inspect(bytes, MAX_DIMENSION, MAX_PIXELS);
+        return inspect(wrap(bytes));
+    }
+
+    static List<Size> inspect(ByteBuffer data) throws IOException {
+        return inspect(data, MAX_DIMENSION, MAX_PIXELS);
     }
 
     static List<Size> inspectForPreview(byte[] bytes) throws IOException {
-        return inspect(bytes, PREVIEW_MAX_DIMENSION, PREVIEW_MAX_PIXELS);
+        return inspect(wrap(bytes), PREVIEW_MAX_DIMENSION, PREVIEW_MAX_PIXELS);
     }
 
-    private static List<Size> inspect(byte[] bytes, int maxDimension, long maxPixels) throws IOException {
-        if (bytes == null || bytes.length < 16) throw new IOException("Truncated AVIF container");
-        Parser parser = new Parser(bytes, maxDimension, maxPixels);
-        parser.boxes(0, bytes.length, 0, true);
+    private static ByteBuffer wrap(byte[] bytes) throws IOException {
+        if (bytes == null) throw new IOException("Truncated AVIF container");
+        return ByteBuffer.wrap(bytes);
+    }
+
+    private static List<Size> inspect(ByteBuffer data, int maxDimension, long maxPixels) throws IOException {
+        if (data.remaining() < 16) throw new IOException("Truncated AVIF container");
+        Parser parser = new Parser(data.slice().order(ByteOrder.BIG_ENDIAN), maxDimension, maxPixels);
+        parser.boxes(0, data.remaining(), 0, true);
         if (!parser.avifBrand || parser.sizes.isEmpty()) throw new IOException("Missing AVIF image dimensions");
         return List.copyOf(parser.sizes);
     }
@@ -60,7 +68,6 @@ final class AvifBounds {
     }
 
     private static final class Parser {
-        final byte[] bytes;
         final ByteBuffer data;
         final int maxDimension;
         final long maxPixels;
@@ -68,9 +75,8 @@ final class AvifBounds {
         int boxes;
         boolean avifBrand;
 
-        Parser(byte[] bytes, int maxDimension, long maxPixels) {
-            this.bytes = bytes;
-            this.data = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN);
+        Parser(ByteBuffer data, int maxDimension, long maxPixels) {
+            this.data = data;
             this.maxDimension = maxDimension;
             this.maxPixels = maxPixels;
         }
@@ -129,9 +135,9 @@ final class AvifBounds {
             if (boxEnd - payload < 8 || ((boxEnd - payload - 8) & 3) != 0) {
                 throw new IOException("Malformed AVIF file type box");
             }
-            if (isAvifBrand(fourcc(payload))) avifBrand = true;
-            for (int offset = payload + 8; offset + 4 <= boxEnd; offset += 4) {
-                if (isAvifBrand(fourcc(offset))) avifBrand = true;
+            if (isAvifBrand(data.getInt(payload))) avifBrand = true;
+            for (int offset = payload + 8; !avifBrand && offset + 4 <= boxEnd; offset += 4) {
+                avifBrand = isAvifBrand(data.getInt(offset));
             }
         }
 
@@ -147,8 +153,14 @@ final class AvifBounds {
 
         private long u32(int offset) { return Integer.toUnsignedLong(data.getInt(offset)); }
         private String fourcc(int offset) {
-            return new String(bytes, offset, 4, StandardCharsets.ISO_8859_1);
+            int type = data.getInt(offset);
+            return new String(new char[] {
+                    (char) (type >>> 24), (char) (type >>> 16 & 0xff),
+                    (char) (type >>> 8 & 0xff), (char) (type & 0xff)
+            });
         }
-        private static boolean isAvifBrand(String brand) { return "avif".equals(brand) || "avis".equals(brand); }
+        private static boolean isAvifBrand(int brand) {
+            return brand == 0x61766966 || brand == 0x61766973; // avif, avis
+        }
     }
 }

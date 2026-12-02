@@ -14,6 +14,8 @@ import java.util.concurrent.Semaphore;
 /** Shared bounded AVIF decoder for previews, Coil images, and in-memory vault thumbnails. */
 public final class AvifBitmapDecoder {
     public static final int MAX_ENCODED_BYTES = 16 * 1024 * 1024;
+    // The isolated vault viewer reads directly into this buffer, with no heap copy.
+    static final int MAX_VAULT_PREVIEW_ENCODED_BYTES = 2 * MAX_ENCODED_BYTES;
     public static final int MAX_OUTPUT_DIMENSION = 4096;
     private static final int MAX_SNIFF_BYTES = 4096;
     private static final int LARGE_PREVIEW_OUTPUT_DIMENSION = 2048;
@@ -101,20 +103,39 @@ public final class AvifBitmapDecoder {
         if (encodedImage == null || encodedImage.length == 0 || encodedImage.length > MAX_ENCODED_BYTES) {
             throw new IOException("AVIF image exceeds the encoded size limit");
         }
-        if (maxWidth <= 0 || maxHeight <= 0) throw new IOException("Invalid AVIF output dimensions");
-        maxWidth = Math.min(maxWidth, MAX_OUTPUT_DIMENSION);
-        maxHeight = Math.min(maxHeight, MAX_OUTPUT_DIMENSION);
-
         // Bound encoded dimensions and container traversal before calling into native code.
         List<AvifBounds.Size> preflight = ordinaryPreview
                 ? AvifBounds.inspectForPreview(encodedImage) : AvifBounds.inspect(encodedImage);
         ByteBuffer direct = ByteBuffer.allocateDirect(encodedImage.length);
+        try {
+            direct.put(encodedImage).flip();
+            return decodeDirect(direct, preflight, maxWidth, maxHeight, fill, ordinaryPreview);
+        } finally {
+            wipeEncodedBuffer(direct);
+        }
+    }
+
+    /** The isolated caller owns the direct input buffer and wipes it after decoding. */
+    static Result decodeVaultPreview(ByteBuffer encoded, int maxWidth, int maxHeight) throws IOException {
+        if (!encoded.isDirect() || encoded.position() != 0 || !encoded.hasRemaining()
+                || encoded.remaining() > MAX_VAULT_PREVIEW_ENCODED_BYTES) {
+            throw new IOException("AVIF image exceeds the encoded size limit");
+        }
+        return withDecodePermit(() ->
+                decodeDirect(encoded, AvifBounds.inspect(encoded), maxWidth, maxHeight, false, false));
+    }
+
+    private static Result decodeDirect(ByteBuffer direct, List<AvifBounds.Size> preflight, int maxWidth,
+            int maxHeight, boolean fill, boolean ordinaryPreview) throws IOException {
+        if (maxWidth <= 0 || maxHeight <= 0) throw new IOException("Invalid AVIF output dimensions");
+        maxWidth = Math.min(maxWidth, MAX_OUTPUT_DIMENSION);
+        maxHeight = Math.min(maxHeight, MAX_OUTPUT_DIMENSION);
+        int encodedLength = direct.limit();
         Bitmap bitmap = null;
         try {
-            direct.put(encodedImage).position(0);
             if (!AvifDecoder.isAvifImage(direct)) throw new IOException("Unsupported AVIF container");
             AvifDecoder.Info info = new AvifDecoder.Info();
-            if (!AvifDecoder.getInfo(direct, encodedImage.length, info)) {
+            if (!AvifDecoder.getInfo(direct, encodedLength, info)) {
                 throw new IOException("Unable to read AVIF image dimensions");
             }
             if (ordinaryPreview) {
@@ -142,11 +163,11 @@ public final class AvifBitmapDecoder {
             }
             if (ordinaryPreview) {
                 validatePreviewDecodeBudget(sourcePixels, info.depth, info.alphaPresent,
-                        width, height, encodedImage.length);
+                        width, height, encodedLength);
             }
             bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
             // libavif scales into the requested bitmap dimensions. Decode one frame on one native thread.
-            if (!AvifDecoder.decode(direct, encodedImage.length, bitmap, 1)) {
+            if (!AvifDecoder.decode(direct, encodedLength, bitmap, 1)) {
                 throw new IOException("Unable to decode AVIF image");
             }
             validateOutput(bitmap, maxWidth, maxHeight, fill);
@@ -160,10 +181,12 @@ public final class AvifBitmapDecoder {
         } catch (OutOfMemoryError e) {
             wipe(bitmap);
             throw e;
-        } finally {
-            for (int i = 0; i < direct.capacity(); i++) direct.put(i, (byte) 0);
-            direct.clear();
         }
+    }
+
+    static void wipeEncodedBuffer(ByteBuffer buffer) {
+        buffer.clear();
+        for (int index = 0; index < buffer.capacity(); index++) buffer.put(index, (byte) 0);
     }
 
     static int previewOutputLimit(long sourcePixels) {

@@ -697,7 +697,7 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
         } catch (Exception e) { throw new RuntimeException(e); }
     }
 
-    private static Map<String, String> snapshot(Context context) {
+    static Map<String, String> snapshot(Context context) {
         Map<String, String> result = new TreeMap<>();
         snapshotTree(context.getFilesDir(), "files", result);
         snapshotTree(context.getCacheDir(), "cache", result);
@@ -709,6 +709,8 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
         if (!file.exists()) return;
         // AndroidX ProfileVerifier asynchronously stores a fixed-size compilation metadata marker.
         if ("files/profileInstalled".equals(path)) return;
+        // WebView can allocate its browser metrics buffer while the test is running.
+        if ("noBackup/.webview/BrowserMetrics-spare.pma".equals(path)) return;
         result.put(path, file.isDirectory() ? "dir" : Long.toString(file.length()));
         File[] children = file.listFiles();
         if (children != null) for (File child : children) snapshotTree(child, path + "/" + child.getName(), result);
@@ -752,9 +754,11 @@ public final class CryptomatorNativePreviewTest extends InstrumentationTestCase 
             constructor.setAccessible(true);
             session = constructor.newInstance(store, key, cryptor, 220);
             Constructor<VaultSession.Node> node = VaultSession.Node.class.getDeclaredConstructor(VaultSession.class, String.class,
-                    String.class, boolean.class, String.class, String.class, String.class, String.class);
+                    String.class, boolean.class, String.class, String.class, String.class, String.class, Long.class);
             node.setAccessible(true);
-            for (String name : store.files.keySet()) nodes.put(name, node.newInstance(session, name, name, false, null, name, "", name));
+            for (String name : store.files.keySet()) {
+                nodes.put(name, node.newInstance(session, name, name, false, null, name, "", name, null));
+            }
         }
 
         java8.nio.file.Path mountVideo() {

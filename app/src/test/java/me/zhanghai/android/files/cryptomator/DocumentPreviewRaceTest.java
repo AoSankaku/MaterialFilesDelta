@@ -7,6 +7,9 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.ProxyFileDescriptorCallback;
+import android.system.ErrnoException;
+import android.system.OsConstants;
 import android.widget.Button;
 import android.widget.TextView;
 
@@ -20,6 +23,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowLooper;
 
+import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -186,6 +190,33 @@ public class DocumentPreviewRaceTest {
         }
     }
 
+    @Test public void failedSourceReadRejectsPartialBitmapEvenWhenBackgrounded() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            for (boolean foreground : List.of(true, false)) {
+                FakeRenderer renderer = new FakeRenderer();
+                AtomicInteger failures = new AtomicInteger();
+                byte[] buffer = new byte[16];
+                Arrays.fill(buffer, (byte) 7);
+                DocumentPreview preview = preview(controller.get(), "jpeg", renderer, failures, buffer);
+                ProxyFileDescriptorCallback callback =
+                        (ProxyFileDescriptorCallback) get(preview.source, "callback");
+                ErrnoException error = assertThrows(ErrnoException.class,
+                        () -> callback.onRead(0L, buffer.length, buffer));
+                assertEquals(OsConstants.EIO, error.errno);
+                assertArrayEquals(new byte[buffer.length], buffer);
+
+                preview.setForeground(foreground);
+                Bitmap partial = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+                preview.receiveBitmap(0L, 1, 0, partial);
+                mainLooper().idle();
+                assertTrue(partial.isRecycled());
+                assertNull(preview.image.currentImage());
+                assertEquals(1, failures.get());
+                assertEquals(List.of(0L), renderer.closedTokens);
+            }
+        }
+    }
+
     @Test public void staleParcelBitmapIsDiscardedWithoutAffectingCurrentPreview() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             FakeRenderer renderer = new FakeRenderer(); AtomicInteger failures = new AtomicInteger();
@@ -260,7 +291,10 @@ public class DocumentPreviewRaceTest {
         Constructor<?> callbackConstructor = callbackType.getDeclaredConstructor(
                 PreviewSource.RangeRead.class, Runnable.class, long.class);
         callbackConstructor.setAccessible(true);
-        Object callback = callbackConstructor.newInstance(null, (Runnable) () -> {}, (long) buffer.length);
+        PreviewSource.RangeRead read = (position, destination, offset, length) -> {
+            throw new IOException("Injected preview source read failure");
+        };
+        Object callback = callbackConstructor.newInstance(read, (Runnable) () -> {}, (long) buffer.length);
         put(callback, "lastBuffer", buffer);
         put(source, "thread", new HandlerThread("test-preview-read"));
         put(source, "callback", callback);

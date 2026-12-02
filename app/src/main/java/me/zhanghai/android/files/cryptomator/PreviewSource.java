@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Private seekable plaintext FD for the isolated renderer. It creates no plaintext files. */
 final class PreviewSource implements AutoCloseable {
-    static final int MAX_IMAGE_BYTES = 16 * 1024 * 1024;
+    private static final int MAX_BUFFERED_IMAGE_BYTES = 16 * 1024 * 1024;
     static final long MAX_PDF_BYTES = 256L * 1024 * 1024;
     private HandlerThread thread;
     private final ReadCallback callback;
@@ -56,7 +56,7 @@ final class PreviewSource implements AutoCloseable {
     }
 
     PreviewSource(Context context, VaultSession.ReadFile image) throws IOException {
-        if (image == null || image.bytes == null || image.bytes.length > MAX_IMAGE_BYTES) {
+        if (image == null || image.bytes == null || image.bytes.length > MAX_BUFFERED_IMAGE_BYTES) {
             if (image != null) image.close();
             throw new IOException("Image exceeds the preview size limit");
         }
@@ -77,6 +77,8 @@ final class PreviewSource implements AutoCloseable {
         if (current == null) throw new IllegalStateException("Preview source is closed");
         return current;
     }
+
+    boolean hasReadFailure() { return callback != null && callback.readFailed; }
 
     private void open(Context context) throws IOException {
         try {
@@ -125,6 +127,7 @@ final class PreviewSource implements AutoCloseable {
         private final long length;
         private final AtomicBoolean closed = new AtomicBoolean();
         private final Object gate = new Object();
+        private volatile boolean readFailed;
         private byte[] lastBuffer;
 
         ReadCallback(RangeRead read, Runnable release, long length) {
@@ -162,6 +165,7 @@ final class PreviewSource implements AutoCloseable {
                 }
                 return copied;
             } catch (IOException | RuntimeException e) {
+                readFailed = true;
                 Arrays.fill(data, (byte) 0);
                 close();
                 throw new ErrnoException("preview", OsConstants.EIO);

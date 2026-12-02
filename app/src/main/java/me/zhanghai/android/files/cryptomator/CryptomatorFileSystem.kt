@@ -177,10 +177,10 @@ object CryptomatorFileSystemProvider : FileSystemProvider(), PathObservableProvi
         return read
     }
 
-    /** Replace a previously read file only if its ciphertext ETag is still current. */
-    fun overwriteVaultFile(path: Path, bytes: ByteArray, etag: String) {
+    /** Replaces a file conditionally and returns the published ciphertext version. */
+    fun overwriteVaultFile(path: Path, bytes: ByteArray, etag: String): String {
         val cryptomatorPath = path.requireCryptomatorPath()
-        cryptomatorPath.fileSystem.overwrite(cryptomatorPath, bytes, etag)
+        return cryptomatorPath.fileSystem.overwrite(cryptomatorPath, bytes, etag)
     }
 
     /** Renames an unlocked Cryptomator entry in its current directory. */
@@ -793,16 +793,17 @@ internal class CryptomatorFileSystem(
         notifyChanged()
     }
 
-    fun overwrite(path: CryptomatorPath, bytes: ByteArray, etag: String) {
+    fun overwrite(path: CryptomatorPath, bytes: ByteArray, etag: String): String {
         if (path.fileSystem !== this) throw ProviderMismatchException(path.errorDescription())
         ensureWritable(path)
         if (bytes.size > 16 * 1024 * 1024) throw IOException("File exceeds the in-memory edit limit")
         val node = resolveNode(path) ?: throw NoSuchFileException(path.errorDescription())
         if (node.directory) throw IsDirectoryException(path.errorDescription())
         val cryptomator = node.cryptomator ?: throw FileAlreadyExistsException(path.errorDescription())
-        entry!!.session.overwrite(cryptomator, bytes, etag)
+        val newEtag = withStorageAccess { entry!!.session.overwriteAndGetEtag(cryptomator, bytes, etag) }
         ensureOpen(path)
         notifyChanged()
+        return newEtag
     }
 
     internal fun readAttributes(path: CryptomatorPath): CryptomatorFileAttributes {

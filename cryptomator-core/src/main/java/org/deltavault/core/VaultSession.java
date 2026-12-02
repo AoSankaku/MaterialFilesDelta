@@ -369,6 +369,18 @@ public final class VaultSession implements AutoCloseable {
 
 	/** Re-encrypts and conditionally replaces a file using the strong ETag returned by read(). */
 	public synchronized void overwrite(Node node, byte[] plain, String etag) throws IOException {
+		overwriteBytes(node, plain, etag);
+	}
+
+	/** Returns the version of the exact ciphertext published by the local store. */
+	public synchronized String overwriteAndGetEtag(Node node, byte[] plain, String etag) throws IOException {
+		if (!(store instanceof LocalStore)) {
+			throw new IOException("This store does not support local ciphertext version tracking");
+		}
+		return overwriteBytes(node, plain, etag);
+	}
+
+	private String overwriteBytes(Node node, byte[] plain, String etag) throws IOException {
 		ensureOpen();
 		validateNode(node);
 		if (node.directory) {
@@ -380,6 +392,7 @@ public final class VaultSession implements AutoCloseable {
 		try {
 			ensureOpen();
 			store.put(node.contentPath, ciphertext, etag, false);
+			return (store instanceof LocalStore) ? LocalStore.etag(ciphertext) : null;
 		} finally {
 			Arrays.fill(ciphertext, (byte) 0);
 		}

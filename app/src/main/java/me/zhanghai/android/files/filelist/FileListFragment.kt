@@ -102,6 +102,7 @@ import me.zhanghai.android.files.cryptomator.VaultMigrationDialogFragment
 import me.zhanghai.android.files.cryptomator.VaultExitPrompt
 import me.zhanghai.android.files.cryptomator.LocalVaultAccess
 import me.zhanghai.android.files.cryptomator.PdfViewerActivity
+import me.zhanghai.android.files.cryptomator.VaultTextEditorActivity
 import me.zhanghai.android.files.cryptomator.cryptomatorVaultRoot
 import me.zhanghai.android.files.cryptomator.isSolidExplorerFolderLocation
 import me.zhanghai.android.files.cryptomator.supportsSolidExplorerWrites
@@ -2646,7 +2647,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return
         }
         if (path.isCryptomatorPath) {
-            me.zhanghai.android.files.cryptomator.CryptomatorFileDialogFragment.show(this, path)
+            if (file.attributes.isRegularFile && mimeType.isEditableTextFileName(file.name)) {
+                startActivitySafe(VaultTextEditorActivity.createIntent(requireContext(), path))
+            } else {
+                me.zhanghai.android.files.cryptomator.CryptomatorFileDialogFragment.show(this, path)
+            }
             return
         }
         if (!withChooser && !path.isArchivePath && file.attributes.isRegularFile &&

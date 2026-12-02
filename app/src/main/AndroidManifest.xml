@@ -92,6 +92,11 @@
             android:name=".cryptomator.PdfViewerActivity"
             android:exported="false" />
         <activity
+            android:name=".cryptomator.VaultTextEditorActivity"
+            android:exported="false"
+            android:label="@string/text_editor_title"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".storageanalysis.StorageAnalysisActivity"
             android:exported="false"
             android:label="@string/storage_analysis_title" />

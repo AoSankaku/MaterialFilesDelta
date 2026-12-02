@@ -1,13 +1,14 @@
 package me.zhanghai.android.files.cryptomator
 
 import android.app.Application
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.EditText
-import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.Toolbar
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -45,7 +46,6 @@ import me.zhanghai.android.files.filelist.FilePaneStateStore
 import me.zhanghai.android.files.filelist.TrailData
 import me.zhanghai.android.files.filelist.VaultReopenLocation
 import me.zhanghai.android.files.filelist.afterVaultLock
-import me.zhanghai.android.files.util.putArgs
 import me.zhanghai.android.files.provider.common.FileChangeNotifications
 import me.zhanghai.android.files.provider.common.ForeignCopyMove
 import me.zhanghai.android.files.provider.common.ProgressCopyOption
@@ -62,7 +62,6 @@ import org.deltavault.core.VaultSession
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -79,6 +78,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.util.concurrent.TimeUnit
 
 private const val SAMPLE_SEC_KEY_NAME = "cH09dxvNAvxFA47kTOJyGG8nloU"
@@ -91,46 +91,91 @@ private const val SAMPLE_SEC_FILE_BYTES =
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 class CryptomatorFileSystemTest {
-    class TextDialogHost : AppCompatActivity() {
-        override fun onCreate(savedInstanceState: Bundle?) {
-            setTheme(R.style.Theme_MaterialFiles)
-            super.onCreate(savedInstanceState)
+    @Test
+    fun fullScreenVaultEditorAcceptsImeInputAndKeepsEditingAfterSave() {
+        TestFileSystemProvider.install()
+        val application = RuntimeEnvironment.getApplication()
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }.set(null, application)
+        val sessions = CryptomatorSessions.forApplication(application)
+        val fixture = Fixture()
+        try {
+            val file = fixture.mount(sessions).resolve("private-notes.md")
+            write(file, "vault text".toByteArray(StandardCharsets.UTF_8))
+            val intent = VaultTextEditorActivity.createIntent(application, file)
+            Robolectric.buildActivity(VaultTextEditorActivity::class.java, intent).setup()
+                .use { controller ->
+                    val activity = controller.get()
+                    val editor = activity.findViewById<EditText>(R.id.textEdit)
+                    val toolbar = activity.findViewById<Toolbar>(R.id.toolbar)
+                    await { editor.isEnabled && editor.text.toString() == "vault text" }
+                    assertTrue(activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+                    assertEquals(0, activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+                    assertTrue(editor.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+                    assertFalse(editor.isSaveEnabled)
+
+                    val save = checkNotNull(toolbar.menu.findItem(R.id.action_save))
+                    assertFalse(save.isEnabled)
+                    for (suffix in listOf(" 日本語", "\n次の行")) {
+                        val expected = editor.text.toString() + suffix
+                        assertTrue(editor.requestFocus())
+                        editor.setSelection(editor.length())
+                        val input = checkNotNull(editor.onCreateInputConnection(EditorInfo()))
+                        assertTrue(input.commitText(suffix, 1))
+                        assertEquals(expected, editor.text.toString())
+                        assertTrue(save.isEnabled)
+                        assertTrue(toolbar.menu.performIdentifierAction(R.id.action_save, 0))
+                        await { read(file).toString(StandardCharsets.UTF_8) == expected && editor.isEnabled }
+                        assertFalse(save.isEnabled)
+                        assertFalse(activity.isFinishing)
+                    }
+                    editor.append(" unsaved")
+                    fixture.revoke()
+                    await { activity.isFinishing && editor.length() == 0 }
+                }
+        } finally {
+            fixture.close()
         }
     }
 
     @Test
-    fun secureVaultTextDialogLoadsAndWipesTextWhenSessionLocks() {
+    fun vaultEditorKeepsDraftAcrossRecreationAndConfirmsBackAndUpBeforeClosing() {
         TestFileSystemProvider.install()
         val application = RuntimeEnvironment.getApplication()
-        val sessions = CryptomatorSessions.forApplication(application)
+        Class.forName("me.zhanghai.android.files.app.AppProviderKt")
+            .getDeclaredField("application").apply { isAccessible = true }.set(null, application)
         val fixture = Fixture()
         try {
-            val host = Robolectric.buildActivity(TextDialogHost::class.java).create().start().visible()
-            host.use { controller ->
-                val file = fixture.mount(sessions).resolve("private-notes.txt")
-                write(file, "vault text".toByteArray(StandardCharsets.UTF_8))
-                val fragment = CryptomatorFileDialogFragment()
-                    .putArgs(CryptomatorFileDialogFragment.Args(file))
-                fragment.showNow(controller.get().supportFragmentManager, "vault-text")
-                assertFalse(fragment.isResumed)
-                await {
-                    val editor = field<EditText?>(fragment, "editor")
-                    editor?.text?.toString() == "vault text"
+            val file = fixture.mount(CryptomatorSessions.forApplication(application)).resolve("draft.txt")
+            write(file, "original".toByteArray(StandardCharsets.UTF_8))
+            val intent = VaultTextEditorActivity.createIntent(application, file)
+            Robolectric.buildActivity(VaultTextEditorActivity::class.java, intent).setup()
+                .use { controller ->
+                    val initialEditor = controller.get().findViewById<EditText>(R.id.textEdit)
+                    await { initialEditor.isEnabled && initialEditor.text.toString() == "original" }
+                    initialEditor.append(" draft")
+                    controller.recreate()
+                    val activity = controller.get()
+                    val editor = activity.findViewById<EditText>(R.id.textEdit)
+                    await { editor.isEnabled && editor.text.toString() == "original draft" }
+
+                    activity.onBackPressedDispatcher.onBackPressed()
+                    val backDialog = ShadowDialog.getLatestDialog() as AlertDialog
+                    assertTrue(backDialog.isShowing)
+                    backDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                    shadowOf(Looper.getMainLooper()).idle()
+                    assertFalse(activity.isFinishing)
+                    assertEquals("original draft", editor.text.toString())
+                    assertEquals("original", read(file).toString(StandardCharsets.UTF_8))
+
+                    assertTrue(activity.onSupportNavigateUp())
+                    val upDialog = ShadowDialog.getLatestDialog() as AlertDialog
+                    assertTrue(upDialog.isShowing)
+                    assertFalse(activity.isFinishing)
+                    upDialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+                    await { activity.isFinishing }
+                    assertEquals("original", read(file).toString(StandardCharsets.UTF_8))
                 }
-
-                val editor = field<EditText>(fragment, "editor")
-                assertTrue(fragment.requireDialog().window!!.attributes.flags and
-                    WindowManager.LayoutParams.FLAG_SECURE != 0)
-                assertEquals("vault text", editor.text.toString())
-                assertTrue(editor.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
-                assertFalse(editor.isSaveEnabled)
-                assertNotNull(field<Any?>(fragment, "saveButton"))
-                val dialog = fragment.requireDialog()
-
-                fixture.revoke()
-                await { !dialog.isShowing }
-                assertEquals("", editor.text.toString())
-            }
         } finally {
             fixture.close()
         }
@@ -1094,12 +1139,6 @@ class CryptomatorFileSystemTest {
     }
 
     private fun read(path: Path): ByteArray = CryptomatorFileSystemProvider.newInputStream(path).use { it.readBytes() }
-
-    private fun <T> field(target: Any, name: String): T {
-        val field = target.javaClass.getDeclaredField(name).apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        return field.get(target) as T
-    }
 
     private fun await(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

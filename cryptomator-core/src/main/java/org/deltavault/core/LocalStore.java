@@ -1175,7 +1175,7 @@ public final class LocalStore implements RemoteStore {
 
     private static int utf8Length(String value) { return value.getBytes(StandardCharsets.UTF_8).length; }
 
-    private static String etag(byte[] bytes) { return etagForDigest(Base64.getUrlEncoder().withoutPadding().encodeToString(sha256().digest(bytes))); }
+    static String etag(byte[] bytes) { return etagForDigest(Base64.getUrlEncoder().withoutPadding().encodeToString(sha256().digest(bytes))); }
     private static String etagForDigest(String digest) { return "\"sha256-" + digest + "\""; }
     private static MessageDigest sha256() {
         try { return MessageDigest.getInstance("SHA-256"); }

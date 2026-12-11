@@ -1,10 +1,16 @@
-# Material Files
+# MaterialFilesDelta
 
-[本文中文版](README_zh-CN.md)
+MaterialFilesDelta is AoSankaku’s modified fork of [Material Files](https://github.com/zhanghai/MaterialFiles) by Hai Zhang. This version includes changes through 2026-12-08.
+
+[上游项目的中文说明](README_zh-CN.md)
+
+**Upstream project status**
 
 [![Android CI status](https://github.com/zhanghai/MaterialFiles/workflows/Android%20CI/badge.svg)](https://github.com/zhanghai/MaterialFiles/actions) [![GitHub release](https://img.shields.io/github/v/release/zhanghai/MaterialFiles)](https://github.com/zhanghai/MaterialFiles/releases) [![License](https://img.shields.io/github/license/zhanghai/MaterialFiles?color=blue)](LICENSE)
 
 An open source Material Design file manager, for Android 5.0+.
+
+**Upstream Material Files downloads**
 
 [<img alt="Get it on Google Play" src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" width="240">](https://play.google.com/store/apps/details?id=me.zhanghai.android.files) [<img alt="Get it on F-Droid" src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png" width="240">](https://f-droid.org/packages/me.zhanghai.android.files) [<img alt="Get it on GitHub" src="https://raw.githubusercontent.com/Kunzisoft/Github-badge/main/get-it-on-github.png" width="240">](https://github.com/zhanghai/MaterialFiles/releases/latest/download/app-release-universal.apk)
 

@@ -146,20 +146,24 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
             STATE_AUTO_SCROLL_INTERVAL_SECONDS,
             ImageAutoScrollController.DEFAULT_INTERVAL_SECONDS
         ) ?: ImageAutoScrollController.DEFAULT_INTERVAL_SECONDS
-        paths = try {
-            (savedInstanceState?.getState<State>()?.paths ?: args.intent.extraPathList).toMutableList()
+        val originalPaths: List<Path>
+        try {
+            originalPaths = args.intent.extraPathList
+            paths = (savedInstanceState?.getState<State>()?.paths ?: originalPaths).toMutableList()
         } catch (e: RuntimeException) {
             // A Cryptomator path URI stops resolving as soon as its mount is locked or the
             // process is restored without the in-memory vault session.
             e.printStackTrace()
-            mutableListOf()
+            paths = mutableListOf()
+            return
         }
         if (paths.isEmpty() || paths.any { !it.isImageViewerFile }) {
             paths.clear()
             return
         }
+        // The intent's MIME types are indexed by the original list, even after a deletion.
         mimeTypesByPath = MediaViewerPolicy.mimeTypes(
-            paths,
+            originalPaths,
             ImageViewerActivity.mimeTypesFrom(args.intent),
             args.position,
             args.intent.type
@@ -344,8 +348,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
 
         val path = currentPath
         val video = path != null && isCurrentVideo
-        menu.findItem(R.id.action_delete)?.isVisible =
-            path != null && !readOnlyPreview && !video && !path.isArchivePath
+        menu.findItem(R.id.action_delete)?.isVisible = path != null && canDeleteImage(path)
         menu.findItem(R.id.action_video_details)?.isVisible = video
         menu.findItem(R.id.action_share)?.isVisible = path != null && !path.isCryptomatorContentPath
         menu.findItem(R.id.action_image_auto_scroll)?.apply {
@@ -384,18 +387,19 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
             else -> super.onOptionsItemSelected(item)
         }
 
+    private fun canDeleteImage(path: Path): Boolean =
+        !readOnlyPreview && !path.isCryptomatorPath && !path.isArchivePath &&
+            !path.fileSystem.isReadOnly && !isVideo(path)
+
     private fun confirmDelete() {
         val path = currentPath ?: return
-        if (readOnlyPreview || isCurrentVideo || path.isArchivePath) {
-            return
-        }
+        if (!canDeleteImage(path)) return
         imageAutoScroll.stop()
         ConfirmDeleteDialogFragment.show(path, this)
     }
 
     override fun delete(path: Path, trash: Boolean) {
-        if (readOnlyPreview) return
-        if (path !in paths) return
+        if (path !in paths || !canDeleteImage(path)) return
         if (path.isRawVaultCiphertextPath) {
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.raw_vault_warning_title)
@@ -409,8 +413,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     }
 
     private fun deleteConfirmed(path: Path, trash: Boolean) {
-        if (readOnlyPreview) return
-        if (path !in paths) return
+        if (path !in paths || !canDeleteImage(path)) return
         imageAutoScroll.stop()
         if (trash) {
             deletionModel.trash(path)
@@ -427,17 +430,20 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     }
 
     private fun removeDeletedImage(path: Path) {
-        paths.removeAll(listOf(path))
-        mimeTypesByPath = mimeTypesByPath - path
+        val selected = currentPath
+        val previousPosition = binding.viewPager.currentItem
+        paths.removeAll { it == path }
         if (paths.isEmpty()) {
             finish()
             return
         }
+        // A trash job can finish after the user has moved to another image.
+        val position = paths.indexOf(selected).takeIf { it >= 0 }
+            ?: previousPosition.coerceAtMost(paths.lastIndex)
         adapter.replace(paths)
-        // ViewPager corrects its selection asynchronously after the adapter changes.
-        if (binding.viewPager.currentItem > paths.lastIndex) {
-            binding.viewPager.currentItem = paths.lastIndex
-        }
+        binding.viewPager.setCurrentItem(position, false)
+        // Replacing the image at the same index does not trigger onPageSelected().
+        playbackModel.currentPath = paths[position]
         updateTitle()
         activity?.invalidateOptionsMenu()
         // Work around blank screen due to ViewPager2.PageTransformer not being called (and thus the
@@ -611,9 +617,10 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener,
     private val isCurrentVideo: Boolean
         get() = ::binding.isInitialized && isVideoAt(binding.viewPager.currentItem)
 
-    private fun isVideoAt(position: Int): Boolean = paths.getOrNull(position)?.let { path ->
+    private fun isVideoAt(position: Int): Boolean = paths.getOrNull(position)?.let(::isVideo) == true
+
+    private fun isVideo(path: Path): Boolean =
         (mimeTypesByPath[path] ?: MimeType.guessFromPath(path.toString())).isVideo
-    } == true
 
     private fun canAutoAdvance(): Boolean {
         if (!::binding.isInitialized || paths.isEmpty()) return false
